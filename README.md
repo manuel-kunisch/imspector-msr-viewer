@@ -24,7 +24,7 @@ directly. No ImSpector needed.
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.7.1, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.7.2, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -44,8 +44,9 @@ directly. No ImSpector needed.
   MP4 export and in the 3D view
 - 3D view (View ▸ 3D view, 3) of z-stacks and 3D mosaics: interactive volume rendering on the graphics card,
   a Python port of the renderer of the Fiji plugin [3Dscript](https://github.com/bene51/3Dscript); per channel
-  colour or lookup table, min / max, gamma and weight, three rendering algorithms, view presets, z scale, PNG
-  snapshots; several channels together with Composite ([how](#several-channels-in-3d))
+  colour or lookup table, min / max, gamma and weight, three rendering algorithms, lighting with a light you
+  place and shadows ([how](#lighting-and-shadows)), view presets, z scale, PNG snapshots; several channels
+  together with Composite ([how](#several-channels-in-3d))
 - 3D animations (View ▸ 3D animation…): scripts in the language of 3Dscript, e.g. `From frame 0 to frame 100
   rotate by 360 degrees horizontally`, with autocompletion, key frames recorded from the 3D view (turn it,
   click, the motion is written), a preview in the 3D view and export as MP4, PNG or TIFF frames
@@ -302,6 +303,10 @@ The *3D* tab next to *Display*:
   (0.1–99.9 % of the volume), Full, 2D (the Min / Max of the 2D view and gamma 1) and Reset; Shift+click
   on Auto or 2D does all channels. *Follow 2D* keeps Min / Max of every channel equal to its 2D levels, both
   ways: a change in the Display tab moves the 3D window, a change here moves the 2D levels.
+- **Lighting**: *Light* shades the volume (all channels), the material (*Object*, *Diffuse*, *Specular* light
+  and *Shininess*), where the light comes from (drag the spot on the ball, or type the azimuth and elevation),
+  whether it stays fixed to the view or turns with the sample, and *Shadows* with their strength
+  ([below](#lighting-and-shadows)).
 - **Rendering**: algorithm, sampling (samples per voxel along each ray: Fast, Normal, Fine), *While moving*
   (below), background colour, bounding box, scale bar and axes; the position and length of the scale bar.
 - **View**: the presets 3D (oblique, from above the front), XY (as the 2D view), XZ, YZ and Fit; the rotation
@@ -330,6 +335,14 @@ so ("z ×2"); it is kept per file until the file is closed. When the file has no
 and the z step is taken equal to the pixel size; to show the true depth, set the factor to the true z step
 divided by the pixel size, or set the z step in Tools ▸ Calibration.
 
+**Flip upward scans** (under Z scale): ImSpector counts z downward (z > 0: the objective, and so the focal
+plane, moves down). A stack with a negative z length was scanned upward, so its first plane is the deepest;
+the Info tab says so in *Z scan* (e.g. "xyz-Table Z, 0 → -555 µm (scanned upward), 556 planes"). Shown as
+recorded, such a stack is the mirror image in z of the same sample scanned downward. Ticked, the 3D view
+shows the planes of upward scans in reverse order, the first plane on top, so both look the same (the volume
+loads again). It is off at first and kept between sessions; it changes nothing for stacks scanned downward,
+the 2D view or exports, which keep the recorded order.
+
 Rendering algorithms, as in 3Dscript:
 
 - **Independent transparency**: every channel is composited front to back with its own opacity, so a channel
@@ -348,8 +361,49 @@ per channel and 1 G over all channels (beyond that x and y are averaged further;
 volume again. When 3D is switched off, a volume of up to 1 GB stays loaded, so it is back at once; a larger
 one is released.
 
-Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ), lighting,
-interactive cropping (animation scripts can crop and clip) and perspective projection.
+Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ), interactive
+cropping (animation scripts can crop and clip) and perspective projection.
+
+### Lighting and shadows
+
+*Light* (3D tab, Lighting) shades the volume by the direction of its intensity gradients, as 3Dscript does:
+parts that face the light get brighter, parts that face away keep only the *object light* (the share of the
+unlit colour); *specular* light adds highlights, *shininess* makes them smaller. A channel that still has
+3Dscript's start values (1, 0, 0), which show nothing, gets object 0.4, diffuse 0.8, specular 0.3 and
+shininess 12 when Light is switched on (or the material of the other channels); channels new to the 3D view,
+e.g. added with Composite, are lit too. The first time, the normals of each channel are computed in the
+background ("Computing the lighting…" in the 3D tab); saved images and videos always wait for them.
+
+![The liver stack unlit, lit, and lit with shadows, and the Lighting group of the 3D tab with the light ball](docs/3d_lighting.png)
+
+Unlike in 3Dscript, the light can come from any direction. At first it comes from the upper left front, as
+in 3Dscript; drag the bright spot on the ball, or type the *azimuth* (around the screen: 0° from the right,
+90° from above) and the *elevation* (90° from the front, negative from behind). *Fixed to the view* (the
+default) keeps the light where it is on the screen while the sample turns, so light and shadows move over
+the sample; *Turns with the sample* keeps them on the sample.
+
+![The liver stack turning once with the light fixed to the view: the lit side stays at the upper left, the shadows move over the nuclei](docs/3d_lighting_turn.gif)
+
+*Shadows*: what lies between a point and the light blocks the light, as far as it is opaque and drawn: what
+the crop or front/back clipping cuts away casts no shadow. The shadows are computed on the graphics card from
+the same opacity as the picture (a shadow volume at half the resolution of the data, at most 128 cells per
+side), again for every frame of an animation and while the sample turns with the light fixed to the view;
+where one pass takes longer than 30 ms (slow or software graphics) the shadows follow when the turn stops.
+*Strength* weakens them. In dense, semi-transparent tissue a light from the front (a high elevation) works
+best, as tissue between the light and a point shadows it; a steeper opacity (Opacity γ) gives crisper
+surfaces and shadows. Lighting is not drawn with *Maximum intensity*, which has no depth. With 16 texture
+units (OpenGL on macOS), 8 channels cannot all be lit at once; the 3D tab says how many are.
+
+Known limits: shadows are looked up a little away from a surface (1.5 times the depth of a cell of the
+shadow volume along the surface's normal, so about 2 cells on oblique surfaces), so structures closer
+together than that do not shadow each other. With *Shadows* on, translucent tissue also gets darker where
+nothing blocks the light (by 10 to 40 % with a low opacity), from the light absorbed inside it; a steeper
+opacity reduces that. The lighting normals of planes wider than about 2900 pixels need a few times the
+memory of the channel while they are computed.
+
+Lighting and shadows are drawn in saved images, animations and videos too. Scripts switch lighting per
+channel (`change channel 1 lighting to on`) and set the material (`change channel 1 light to (0.4, 0.8, 0.3,
+12)`), as in 3Dscript; the direction of the light and the shadows come from the 3D tab.
 
 ### Animations
 
@@ -434,15 +488,15 @@ wrote yourself; `ease-in-out` at the end of a motion's lines starts and ends it 
 
 #### Autocompletion and Auto-insert
 
-![The animation editor: with Auto-insert off (the default) the completion list opens while a word is typed and Enter or Tab inserts the selected offer; with Auto-insert on, typing F gives "From frame <frame>"](docs/animation_autoinsert.png)
+![The animation editor: with Auto-insert off (the default) the completion list opens while a word is typed and Enter, Tab or a click inserts the selected offer; with Auto-insert on, typing F gives "From frame <frame>"](docs/animation_autoinsert.png)
 
 The editor offers what may come next at the caret, with the current value and the range of a property.
 
 - **Auto-insert off (the default), keys as in VS Code:** the list opens while you type a word, and Ctrl+Space
   (or Ctrl+K) opens it anywhere, e.g. after a blank to see what can follow. Up / Down choose, **Enter or Tab
-  inserts** the selected offer, Esc closes the list. The list closes when the word ends, so Enter after a
-  blank or after a word you typed in full is a line break; nothing is ever inserted unless you press Enter or
-  Tab.
+  inserts** the selected offer, and so does a **click** on an offer; Esc closes the list. The list closes when
+  the word ends, so Enter after a blank or after a word you typed in full is a line break; nothing is ever
+  inserted unless you press Enter or Tab or click an offer.
 - **Auto-insert on** (the *Auto-insert* button in the toolbar, or Edit ▸ Auto-insert; the choice is kept):
   completion as in 3Dscript. The list also opens after a blank or Enter, a single fitting offer is inserted
   at once and the next one follows, so typing `F` gives `From frame <frame>` with `<frame>` selected: type the
@@ -543,16 +597,17 @@ every channel.
 | `front clipping` | `<front>` | `change all channels' front clipping to 0` | cuts off what lies in front of this depth |
 | `back clipping` | `<back>` | `change all channels' back clipping to 10` | cuts off what lies behind this depth |
 | `front/back clipping` | `(<front>, <back>)` | `change all channels' front/back clipping to (-5, 5)` | both: a slab |
-| `lighting` | `<on/off>`, `on`, `off` | `change channel 1 lighting to on` | lighting (not drawn) |
-| `object light` | `<weight>` | `change channel 1 object light to 1` | (not drawn) |
-| `diffuse light` | `<weight>` | `change channel 1 diffuse light to 0.5` | (not drawn) |
-| `specular light` | `<weight>` | `change channel 1 specular light to 0.5` | (not drawn) |
-| `shininess` | `<shininess>` | `change channel 1 shininess to 5` | (not drawn) |
-| `light` | `(<object>, <diffuse>, <specular>, <shininess>)` | `change channel 1 light to (1, 0.5, 0.5, 5)` | the four above at once (not drawn) |
+| `lighting` | `<on/off>`, `on`, `off` | `change channel 1 lighting to on` | lighting on or off; in between blends ([lighting](#lighting-and-shadows)) |
+| `object light` | `<weight>` | `change channel 1 object light to 0.4` | the share of the unlit colour |
+| `diffuse light` | `<weight>` | `change channel 1 diffuse light to 0.8` | light on parts that face the light |
+| `specular light` | `<weight>` | `change channel 1 specular light to 0.3` | highlights |
+| `shininess` | `<shininess>` | `change channel 1 shininess to 12` | smaller highlights the higher it is |
+| `light` | `(<object>, <diffuse>, <specular>, <shininess>)` | `change channel 1 light to (0.4, 0.8, 0.3, 12)` | the four above at once |
 
 Bounding boxes are in voxels of the original data (before binning). Front/back clipping is a depth along the view
 ray from the volume centre, in about voxels, negative towards the viewer; ± half the diagonal of the stack
-(≈ 724 for 1024 × 1024 × 38 voxels) cuts nothing. The lighting values are accepted and kept but not drawn yet.
+(≈ 724 for 1024 × 1024 × 38 voxels) cuts nothing. Lighting is drawn as in 3Dscript (not with maximum
+intensity); where the light comes from and the shadows are set in the 3D tab ([Lighting and shadows](#lighting-and-shadows)).
 As in the 3D tab, a channel's opacity range follows its intensity Min/Max until a line sets `min alpha`,
 `max alpha` or `alpha` for that channel (or for all channels); then the two are separate for the whole movie, and
 the opacity range starts from the 3D tab's Min/Max.

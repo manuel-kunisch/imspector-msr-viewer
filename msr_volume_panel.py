@@ -2,11 +2,13 @@
 # Copyright (c) 2026 Manuel Kunisch (MIT License, see LICENSE). Portions derived from 3Dscript,
 # Copyright (c) 2016, Benjamin Schmid (BSD 2-Clause License, see THIRD_PARTY_NOTICES.md).
 """
-msr_volume_panel.py -- the 3D tab of the viewer: channels, contrast, rendering and view of the 3D view.
+msr_volume_panel.py -- the 3D tab of the viewer: channels, contrast, lighting, rendering and view of the 3D view.
 
 Controls for msr_volume_view.VolumeView: the resolution of the volume; per channel
 visibility, colour or lookup table, intensity window (min / max / gamma, edited on the
-histogram with the transfer function drawn on top), opacity gamma and weight; the
+histogram with the transfer function drawn on top), opacity gamma and weight; lighting
+(on or off and the material of every channel, the direction of the light on a ball or as
+angles, fixed to the view or turning with the sample, and shadows); the
 rendering algorithm, sampling, what is drawn while the view moves, background and
 overlays (scale bar position and length); view presets, rotation, zoom and the z scale;
 snapshots and the animation window.  The panel edits the view's ChannelSettings /
@@ -34,9 +36,10 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
-from msr_volume import (ALGORITHM_LABELS, ALGORITHMS, DEFAULT_BUDGET, MAX_CHANNELS, MAX_VOXELS_CHANNEL,
-                        MAX_VOXELS_TOTAL, PREVIEW_LABELS, PREVIEW_MODES, SCALEBAR_DEFAULT, SCALEBAR_POSITIONS,
-                        ChannelSettings, Volume, VolumeChannel, z_scale_text)
+from msr_volume import (ALGORITHM_LABELS, ALGORITHMS, DEFAULT_BUDGET, LIGHT_FRAME_LABELS, LIGHT_FRAMES,
+                        LIGHT_FROM_DEFAULT, MAX_CHANNELS, MAX_VOXELS_CHANNEL, MAX_VOXELS_TOTAL, PREVIEW_LABELS,
+                        PREVIEW_MODES, SCALEBAR_DEFAULT, SCALEBAR_POSITIONS, ChannelSettings, Volume, VolumeChannel,
+                        light_angles, light_from_angles, light_from_in_frame, z_scale_text)
 from msr_widgets import LUTS, ElidedLabel, nice_length, rgb_to_qimage
 
 # colour menu of a channel: plain colours (black to colour ramps) ...
@@ -51,6 +54,11 @@ HINT_STYLE = "color: #9a9a9a;"
 NOTICE_STYLE = "color: #e0a040;"
 HANDLE_COLOR = QtGui.QColor(255, 196, 0)     # as the 2D histogram's handles
 ALPHA_COLOR = QtGui.QColor(79, 140, 255)     # opacity curve (3Dscript draws it blue)
+# lighting: the material of a channel (ChannelSettings fields) ...
+MATERIAL_FIELDS = ("k_object", "k_diffuse", "k_specular", "shininess")
+MATERIAL_3DSCRIPT = (1.0, 0.0, 0.0, 5.0)     # ... 3Dscript's default, which looks unlit
+LIGHT_MATERIAL = (0.4, 0.8, 0.3, 12.0)       # ... what "Light" sets over that default: visible shading
+MIP_LIGHT_TIP = "Lighting needs a transparency algorithm (Maximum intensity has no depth)"
 
 
 # -----------------------------------------------------------------------------
@@ -190,6 +198,9 @@ def _volume_text(v: Volume) -> str:
         sv = v.source_voxel
         lines.append(f"binned {_factor_text(v.factor)} from {sw} × {sh} × {sd} voxels of "
                      f"{sv[0]:.4g} × {sv[1]:.4g} × {sv[2]:.4g} {unit}")
+    if getattr(v, "upward", False):
+        lines.append("scanned upward: planes in reverse order (Flip upward scans)" if v.reversed_z else
+                     "scanned upward: first plane the deepest (as recorded)")
     if v.note:
         lines.append(v.note)
     return "\n".join(lines)
@@ -198,6 +209,20 @@ def _volume_text(v: Volume) -> str:
 def _z_unknown(v: Volume | None) -> bool:
     """The z step of *v* was guessed (not stored in the file)."""
     return v is not None and ("z step unknown" in (v.note or "") or not v.calibrated)
+
+
+def _material(cs: ChannelSettings) -> tuple[float, float, float, float]:
+    """(k_object, k_diffuse, k_specular, shininess) of a channel."""
+    return tuple(float(getattr(cs, f)) for f in MATERIAL_FIELDS)
+
+
+def _unit3(v) -> np.ndarray:
+    """*v* as a (3,) unit vector; LIGHT_FROM_DEFAULT when it has no direction."""
+    a = np.asarray(v, dtype=np.float64).reshape(3)
+    n = float(np.linalg.norm(a))
+    if not (math.isfinite(n) and n > 1e-12):
+        return np.asarray(LIGHT_FROM_DEFAULT, dtype=np.float64)
+    return a / n
 
 
 class _ValueSpin(QtWidgets.QDoubleSpinBox):
@@ -224,6 +249,19 @@ class _AngleSpin(QtWidgets.QDoubleSpinBox):
         self.interpretText()      # a typed value not yet committed (keyboard tracking off): step from it
         v = (self.value() + steps * self.singleStep() + 180.0) % 360.0 - 180.0
         self.setValue(180.0 if v == -180.0 and steps > 0 else v)   # 175 + 5 = 180, not -180
+
+
+class _AzimuthSpin(QtWidgets.QDoubleSpinBox):
+    """Azimuth in degrees, 0..360; stepping past either end wraps round (355 + 10 = 5)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setRange(0.0, 360.0)
+        self.setWrapping(True)    # keeps the arrows enabled at the ends; stepBy does the wrapping
+
+    def stepBy(self, steps: int) -> None:
+        self.interpretText()
+        self.setValue((self.value() + steps * self.singleStep()) % 360.0)
 
 
 # -----------------------------------------------------------------------------
@@ -553,6 +591,122 @@ class TransferFunctionWidget(QtWidgets.QWidget):
 
 
 # -----------------------------------------------------------------------------
+# light direction
+# -----------------------------------------------------------------------------
+
+class _LightBall(QtWidgets.QWidget):
+    """A sphere seen from the viewer, lit from where the light comes from; a click or drag moves the light.
+
+    The direction is (azimuth, elevation) in degrees relative to the view, as
+    msr_volume.light_from_angles: the dot is at (cos el cos az, cos el sin az) of the disc
+    (x right, y up), the centre is light from the front, the rim light from the side, and a
+    hollow dot light from behind (elevation below 0).  A drag sets the elevation from the
+    distance to the centre (acos r): the front hemisphere, or the back one when the light
+    was behind at the press.  *directionEdited* reports every step; set_direction does not emit.
+    """
+
+    directionEdited = QtCore.pyqtSignal(float, float)   # azimuth, elevation, while dragging
+    SIZE = 84                                            # px, square
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.setFocusPolicy(Qt.NoFocus)                  # the 3D view keeps its keys
+        self.setCursor(Qt.CrossCursor)
+        self._az, self._el = light_angles(LIGHT_FROM_DEFAULT)
+        self._drag = False
+        self._behind = False                             # the drag keeps the light behind the sample
+        self.setToolTip("Where the light comes from, as seen in the view: click or drag the dot.\n"
+                        "Centre: light from the front. Rim: light from the side. A hollow dot is light from\n"
+                        "behind (Elevation below 0); dragging keeps it behind.")
+
+    def set_direction(self, azimuth: float, elevation: float) -> None:
+        """Show the light at *azimuth*, *elevation* (degrees, relative to the view) without emitting."""
+        az, el = float(azimuth) % 360.0, min(max(float(elevation), -90.0), 90.0)
+        if (az, el) != (self._az, self._el):
+            self._az, self._el = az, el
+            self.update()
+
+    def direction(self) -> tuple[float, float]:
+        return self._az, self._el
+
+    def _disc(self) -> tuple[QtCore.QPointF, float]:
+        return QtCore.QPointF(self.width() / 2.0, self.height() / 2.0), min(self.width(), self.height()) / 2.0 - 5.0
+
+    def dot(self) -> QtCore.QPointF:
+        """Widget position of the dot (also for tests)."""
+        c, r = self._disc()
+        a, e = math.radians(self._az), math.radians(self._el)
+        return QtCore.QPointF(c.x() + r * math.cos(e) * math.cos(a), c.y() - r * math.cos(e) * math.sin(a))
+
+    def paintEvent(self, ev) -> None:
+        p = QtGui.QPainter(self)
+        p.fillRect(self.rect(), QtGui.QColor(24, 24, 26))
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        c, r = self._disc()
+        dot = self.dot()
+        on, behind = self.isEnabled(), self._el < 0.0
+        grad = QtGui.QRadialGradient(c, r, c + (dot - c) * 0.85)   # bright where the light comes from
+        if not on:
+            stops = ((0.0, (112, 112, 116)), (1.0, (44, 44, 48)))
+        elif behind:                                               # lit from behind: the front stays dim
+            stops = ((0.0, (128, 128, 134)), (0.55, (64, 64, 70)), (1.0, (36, 36, 40)))
+        else:
+            stops = ((0.0, (250, 250, 250)), (0.4, (164, 164, 170)), (1.0, (42, 42, 46)))
+        for t, rgb in stops:
+            grad.setColorAt(t, QtGui.QColor(*rgb))
+        p.setPen(QtGui.QPen(QtGui.QColor(96, 96, 102), 1.0))
+        p.setBrush(QtGui.QBrush(grad))
+        p.drawEllipse(c, r, r)
+        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255, 40), 1.0))   # the screen axes
+        p.drawLine(QtCore.QPointF(c.x() - r, c.y()), QtCore.QPointF(c.x() + r, c.y()))
+        p.drawLine(QtCore.QPointF(c.x(), c.y() - r), QtCore.QPointF(c.x(), c.y() + r))
+        color = QtGui.QColor(HANDLE_COLOR) if on else QtGui.QColor(140, 140, 146)
+        if behind:
+            p.setPen(QtGui.QPen(color, 2.0))
+            p.setBrush(Qt.NoBrush)
+        else:
+            p.setPen(QtGui.QPen(QtGui.QColor(24, 24, 26), 1.2))
+            p.setBrush(color)
+        p.drawEllipse(dot, 4.5, 4.5)
+
+    def mousePressEvent(self, ev) -> None:
+        if ev.button() != Qt.LeftButton:
+            return
+        self._drag = True
+        self._behind = self._el < 0.0
+        self._drag_to(ev.localPos())
+
+    def mouseMoveEvent(self, ev) -> None:
+        if self._drag:
+            if ev.buttons() & Qt.LeftButton:
+                self._drag_to(ev.localPos())
+            else:
+                self._drag = False   # the release was missed
+
+    def mouseReleaseEvent(self, ev) -> None:
+        if ev.button() == Qt.LeftButton and self._drag:
+            self._drag_to(ev.localPos())
+            self._drag = False
+
+    def wheelEvent(self, ev) -> None:
+        ev.ignore()                  # the tab scrolls
+
+    def _drag_to(self, pos: QtCore.QPointF) -> None:
+        c, r = self._disc()
+        x, y = (pos.x() - c.x()) / r, (c.y() - pos.y()) / r
+        d = math.hypot(x, y)
+        el = math.degrees(math.acos(min(d, 1.0)))
+        if self._behind:
+            el = -el
+        az = math.degrees(math.atan2(y, x)) % 360.0 if d > 1e-9 else self._az
+        if (az, el) != (self._az, self._el):
+            self._az, self._el = az, el
+            self.update()
+            self.directionEdited.emit(az, el)
+
+
+# -----------------------------------------------------------------------------
 # channel list
 # -----------------------------------------------------------------------------
 
@@ -631,7 +785,8 @@ class VolumePanel(QtWidgets.QWidget):
 
     *view* needs the VolumeView attributes channels, settings, camera, volume, the
     signal cameraChanged and the methods settings_changed() and set_preset(name);
-    preview / set_preview and z_scale / set_z_scale are used when it has them.  The
+    preview / set_preview, z_scale / set_z_scale and the signal lightNotice(str) (a
+    notice under Lighting, "" for none) are used when it has them.  The
     info line shows the volume (set_volume) and, below it, the text of set_info (e.g.
     the GPU or an error).  The viewer tells the Resolution row which factors Auto and
     Full mean (set_resolution_info) and the 2D histogram axis of each channel (set_axes).
@@ -651,6 +806,7 @@ class VolumePanel(QtWidgets.QWidget):
     compositeRequested = QtCore.pyqtSignal(bool)  # composite line: True all channels of this size, False selected only
     previewChanged = QtCore.pyqtSignal(str)       # "While moving" (PREVIEW_MODES), already set on the view
     zScaleChanged = QtCore.pyqtSignal(float)      # "Z scale", already set on the view
+    flipUpwardChanged = QtCore.pyqtSignal(bool)   # "Flip upward scans" switched (the volume is loaded again)
 
     def __init__(self, view, parent=None):
         super().__init__(parent)
@@ -658,7 +814,9 @@ class VolumePanel(QtWidgets.QWidget):
         self.volume: Volume | None = None
         self.current = 0                          # channel shown in the contrast editor
         self.rows: list[_ChannelRow] = []
-        self._initial: dict = {}                  # snapshot key -> ChannelSettings when first shown (Reset)
+        self._initial: dict = {}                  # snapshot key -> ChannelSettings when first shown (Reset; also
+                                                  # the channels seen in 3D: set_volume lights only new ones)
+        self._shown: list[ChannelSettings] = []   # the channels of the last volume shown (set_volume: were they lit)
         self._axes: dict = {}                     # snapshot key -> 2D histogram axis (set_axes)
         self._auto_factor: tuple | None = None    # set_resolution_info: what Auto and Full load ...
         self._full_factor: tuple | None = None
@@ -858,12 +1016,132 @@ class VolumePanel(QtWidgets.QWidget):
                                  "Maximum intensity on a black background then looks as in 2D. The transparency\n"
                                  "modes look darker: dim voxels are also more transparent (dashed curve).",
                                  self._from_2d)
-        self.b_reset = _tool_button("Reset", "Every channel back to the colour, window, gamma, weight and visibility\n"
-                                    "it had when it was first shown in 3D", self._reset)
+        self.b_reset = _tool_button("Reset", "Every channel back to the colour, window, gamma, weight, visibility and\n"
+                                    "lighting (on or off, material) it had when it was first shown in 3D.\n"
+                                    "The direction of the light and the shadows stay.", self._reset)
         for b in (self.b_auto, self.b_full, self.b_2d, self.b_reset):
             brow.addWidget(b)
         vl.addLayout(brow)
         lay.addWidget(self.contrast_box)
+
+        # -- lighting --------------------------------------------------------------------
+        self.light_box = QtWidgets.QGroupBox("Lighting")
+        ll = QtWidgets.QVBoxLayout(self.light_box)
+        self._light_parts: list[QtWidgets.QWidget] = []   # enabled while Light is on
+        self.light_on = QtWidgets.QCheckBox("Light")
+        o, d, s, n = LIGHT_MATERIAL
+        self._light_tip = ("Light every channel (3Dscript's lighting), from the direction below.\n"
+                           "Switched on while every channel has 3Dscript's default material (object 1, diffuse 0,\n"
+                           f"specular 0, which shows no light), every channel gets object {o:g}, diffuse {d:g},\n"
+                           f"specular {s:g} and shininess {n:g}.\n"
+                           "Scripts can light channels one by one (change channel 1 lighting to on).")
+        self.light_on.setToolTip(self._light_tip)
+        # clicked, not toggled: a click on the partly ticked box (some channels lit) lights every channel
+        self.light_on.clicked.connect(lambda *_: self._on_light(self.light_on.checkState() != Qt.Unchecked))
+        ll.addWidget(self.light_on)
+        mgrid = QtWidgets.QGridLayout()
+        mgrid.setHorizontalSpacing(6)
+        self.material: dict[str, QtWidgets.QDoubleSpinBox] = {}
+        materials = (("k_object", "Object", 2.0, 0.05, 2,
+                      "Object light (3Dscript): the share of the unlit colour that is kept (1: all of it)"),
+                     ("k_diffuse", "Diffuse", 2.0, 0.05, 2,
+                      "Diffuse light (3Dscript): brightness of the surfaces that face the light"),
+                     ("k_specular", "Specular", 2.0, 0.05, 2,
+                      "Specular light (3Dscript): strength of the highlights that reflect the light to the viewer"),
+                     ("shininess", "Shininess", 100.0, 1.0, 1,
+                      "Shininess (3Dscript): higher values make the highlights smaller and sharper"))
+        for k, (attr, label, top, step, decimals, tip) in enumerate(materials):
+            sb = QtWidgets.QDoubleSpinBox()
+            sb.setRange(0.0, top)
+            sb.setSingleStep(step)
+            sb.setDecimals(decimals)
+            sb.setKeyboardTracking(False)
+            sb.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            sb.setToolTip(tip + ".\nShows the channel chosen under Contrast; an edit applies to every channel.")
+            sb.valueChanged.connect(lambda v, attr=attr: self._on_material(attr, v))
+            text = QtWidgets.QLabel(label)
+            text.setToolTip(sb.toolTip())
+            mgrid.addWidget(text, k // 2, 2 * (k % 2))
+            mgrid.addWidget(sb, k // 2, 2 * (k % 2) + 1)
+            self.material[attr] = sb
+            self._light_parts += [text, sb]
+        mgrid.setColumnStretch(1, 1)
+        mgrid.setColumnStretch(3, 1)
+        ll.addLayout(mgrid)
+        drow = QtWidgets.QHBoxLayout()   # direction: the ball, the angles relative to the view, the frame
+        drow.setSpacing(8)
+        self.light_ball = _LightBall()
+        self.light_ball.directionEdited.connect(self._on_light_ball)
+        drow.addWidget(self.light_ball, 0, Qt.AlignTop)
+        dgrid = QtWidgets.QGridLayout()
+        dgrid.setHorizontalSpacing(6)
+        self.light_az = _AzimuthSpin()
+        self.light_az.setToolTip("Where the light comes from in the plane of the screen, counter-clockwise from the\n"
+                                 "right: 0° from the right, 90° from above, 180° from the left, 270° from below")
+        self.light_el = QtWidgets.QDoubleSpinBox()
+        self.light_el.setRange(-90.0, 90.0)
+        self.light_el.setToolTip("Height of the light towards the viewer: 90° from the front, 0° from the side,\n"
+                                 "below 0 from behind the sample (-90° from straight behind)")
+        for sb in (self.light_az, self.light_el):
+            sb.setDecimals(1)
+            sb.setSingleStep(5.0)
+            sb.setSuffix("°")
+            sb.setKeyboardTracking(False)
+            sb.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            sb.valueChanged.connect(self._on_light_angles)
+        self.light_frame = QtWidgets.QComboBox()
+        for frame in LIGHT_FRAMES:
+            self.light_frame.addItem(LIGHT_FRAME_LABELS[frame], frame)
+        tip = ("Fixed to the view: the light keeps its place on the screen while the sample turns.\n"
+               "Turns with the sample: the light turns with the sample, as if fixed to it.\n"
+               "The ball and the angles always show the light as seen in the view now.")
+        self.light_frame.setToolTip(tip)
+        self.light_frame.currentIndexChanged.connect(self._on_light_frame)
+        az_label, el_label = QtWidgets.QLabel("Azimuth"), QtWidgets.QLabel("Elevation")
+        az_label.setToolTip(self.light_az.toolTip())
+        el_label.setToolTip(self.light_el.toolTip())
+        dgrid.addWidget(az_label, 0, 0)
+        dgrid.addWidget(self.light_az, 0, 1)
+        dgrid.addWidget(el_label, 1, 0)
+        dgrid.addWidget(self.light_el, 1, 1)
+        dgrid.addWidget(self.light_frame, 2, 0, 1, 2)
+        dgrid.setColumnStretch(1, 1)
+        dgrid.setRowStretch(3, 1)
+        drow.addLayout(dgrid, 1)
+        ll.addLayout(drow)
+        self._light_parts += [self.light_ball, az_label, self.light_az, el_label, self.light_el, self.light_frame]
+        shrow = QtWidgets.QHBoxLayout()
+        shrow.setSpacing(4)
+        self.shadows = QtWidgets.QCheckBox("Shadows")
+        self.shadows.setToolTip("The light is blocked by the volume between a point and the light (not in 3Dscript).\n"
+                                "The shadow volume is recomputed while the sample turns with the light fixed to the "
+                                "view;\non slow graphics it follows when the turn stops.\n"
+                                "With dense tissue, light from the front (high Elevation) works best.")
+        self.shadows.toggled.connect(self._on_shadows)
+        self.strength_label = QtWidgets.QLabel("Strength")
+        self.shadow_strength = QtWidgets.QSlider(Qt.Horizontal)
+        self.shadow_strength.setRange(0, 100)
+        self.shadow_strength.setValue(100)
+        self.shadow_strength.setToolTip("Strength of the shadows: 100 % blocks the light fully, 0 % casts no shadow")
+        self.shadow_strength.valueChanged.connect(self._on_shadow_strength)
+        self.shadow_label = QtWidgets.QLabel("100 %")
+        self.shadow_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.shadow_label.setFixedWidth(self.shadow_label.fontMetrics().horizontalAdvance("100 %") + 4)
+        for w in (self.strength_label, self.shadow_label):
+            w.setToolTip(self.shadow_strength.toolTip())
+        shrow.addWidget(self.shadows)
+        shrow.addSpacing(6)
+        shrow.addWidget(self.strength_label)
+        shrow.addWidget(self.shadow_strength, 1)
+        shrow.addWidget(self.shadow_label)
+        ll.addLayout(shrow)
+        self._light_parts.append(self.shadows)
+        self.light_notice = QtWidgets.QLabel()   # the renderer's notices (set_light_notice)
+        self.light_notice.setWordWrap(True)
+        self.light_notice.setStyleSheet(NOTICE_STYLE)
+        self.light_notice.hide()
+        ll.addWidget(self.light_notice)
+        lay.addWidget(self.light_box)
 
         # -- rendering -------------------------------------------------------------------
         self.render_box = QtWidgets.QGroupBox("Rendering")
@@ -998,6 +1276,10 @@ class VolumePanel(QtWidgets.QWidget):
         self.zscale_label = QtWidgets.QLabel("Z scale")
         vf.addRow(self.zscale_label, self.zscale)
         self._z_scale_tip()
+        self.flip_up = QtWidgets.QCheckBox("Flip upward scans")
+        self.flip_up.toggled.connect(self._on_flip_up)
+        vf.addRow("", self.flip_up)
+        self._flip_tip()
         hint = QtWidgets.QLabel("In the view: drag rotates · Shift+drag moves · wheel zooms")
         hint.setWordWrap(True)
         hint.setStyleSheet(HINT_STYLE)
@@ -1024,7 +1306,7 @@ class VolumePanel(QtWidgets.QWidget):
         lay.addWidget(self.volume_box)
 
         for combo in (self.algorithm, self.sampling, self.preview, self.sb_position, self.res_combo,
-                      self.ch_combo):   # long entries must not widen the tab
+                      self.ch_combo, self.light_frame):   # long entries must not widen the tab
             combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
             combo.setMinimumContentsLength(8 if combo is self.sb_position else 12)
         foot = QtWidgets.QLabel("Rendering after 3Dscript (Schmid et al., Nat. Methods 2019; BSD-2)")
@@ -1036,6 +1318,9 @@ class VolumePanel(QtWidgets.QWidget):
         lay.addStretch(1)
 
         view.cameraChanged.connect(self._camera_to_widgets)
+        notice = getattr(view, "lightNotice", None)   # VolumeView: when lighting cannot be drawn as set
+        if notice is not None:
+            notice.connect(self.set_light_notice)
         _no_drops(self)
         _quiet_focus(self, self._wheel_guard)
         self.set_volume(getattr(view, "volume", None))
@@ -1043,21 +1328,43 @@ class VolumePanel(QtWidgets.QWidget):
     # -- public ------------------------------------------------------------------------
 
     def set_volume(self, volume: Volume | None) -> None:
-        """Show *volume*: channel rows from view.channels, histograms from volume.channels (same order)."""
+        """Show *volume*: channel rows from view.channels, histograms from volume.channels (same order).
+
+        While the channels shown before were lit, channels new to the 3D view (Composite,
+        another stack: no Reset snapshot yet) that still have 3Dscript's unlit default are lit
+        too, with the material of the others (in place, without a repaint: the view draws them
+        on its next frame).  A channel shown before that comes back (Composite off and on)
+        keeps its own state.
+        """
         self.volume = volume
         chans = list(self.view.channels)
+        prev = self._shown
+        new = []                # channels without a snapshot: new to the 3D view
         if volume is not None:  # the first snapshot of every channel, for Reset (until forget())
             for i, cs in enumerate(chans):
-                self._initial.setdefault(self._snapshot_key(i, cs), cs.copy())
+                k = self._snapshot_key(i, cs)
+                if k not in self._initial:
+                    self._initial[k] = cs.copy()
+                    new.append(cs)
             self.reload.hide()
         self._show_info()
         self.current = min(max(self.current, 0), max(len(chans) - 1, 0))
+        if volume is not None and chans:   # (after the snapshots: Reset goes back to unlit)
+            if any(c.use_light for c in prev):
+                ref = self._reference_material(prev)
+                for cs in new:
+                    if not cs.use_light and _material(cs) == MATERIAL_3DSCRIPT:
+                        cs.use_light, cs.light_weight = True, 1.0
+                        for f, v in zip(MATERIAL_FIELDS, ref):
+                            setattr(cs, f, v)
+            self._shown = chans
         has_vol = volume is not None
         for w in (self.view_box, self.b_save, self.b_copy, self.b_animate):
             w.setEnabled(has_vol)
         unit = (volume.unit if volume is not None else "") or "µm"
         self.sb_length.setSuffix(f" {unit}")
         self._z_scale_tip()
+        self._flip_tip()
         self._sync_binning()
         self.refresh()        # new rows only for another number of channels (a T step keeps them)
 
@@ -1151,8 +1458,15 @@ class VolumePanel(QtWidgets.QWidget):
         self.extra.setText(text or "")
         self.extra.setVisible(bool(text))
 
+    def set_light_notice(self, text: str | None) -> None:
+        """The renderer's notice under Lighting (view.lightNotice), e.g. when not every channel can be lit;
+        empty: none."""
+        self.light_notice.setText(text or "")
+        self.light_notice.setVisible(bool(text))
+
     def forget(self, file_key) -> None:
-        """Drop the Reset snapshots of the channels of file *file_key* (closed: its settings are gone)."""
+        """Drop the Reset snapshots of the channels of file *file_key* (closed: its settings are gone; opened
+        again, its channels are new to the 3D view)."""
         self._initial = {k: v for k, v in self._initial.items()
                          if not (isinstance(k, tuple) and k and k[0] == file_key)}
 
@@ -1176,6 +1490,7 @@ class VolumePanel(QtWidgets.QWidget):
             for j, row in enumerate(self.rows):
                 row.set_selected(j == i)
             self._sync_contrast()     # also the channel combo
+            self._sync_lighting()     # the material shown is that of the selected channel
 
     def current_channel(self) -> int:
         return self.current
@@ -1311,6 +1626,35 @@ class VolumePanel(QtWidgets.QWidget):
         if self.zscale_label.styleSheet() != style:
             self.zscale_label.setStyleSheet(style)
             self.zscale.setStyleSheet(f"QDoubleSpinBox {{ {style} }}" if style else "")
+
+    # -- flip upward scans -----------------------------------------------------------------
+
+    def set_flip_upward(self, on: bool) -> None:
+        """The state of Flip upward scans (kept by the main window), without the signal."""
+        blocker = QtCore.QSignalBlocker(self.flip_up)
+        self.flip_up.setChecked(bool(on))
+        del blocker
+        self._flip_tip()
+
+    def _on_flip_up(self, on: bool) -> None:
+        self._flip_tip()
+        self.flipUpwardChanged.emit(bool(on))
+
+    def _flip_tip(self) -> None:
+        """Enabled for a volume scanned upward; the tooltip says what it does and why."""
+        v = self.volume
+        upward = bool(v is not None and v.channels and getattr(v, "upward", False))
+        tip = ("ImSpector counts z downward (z > 0: the objective moves down), so a stack with a negative z length\n"
+               "was scanned upward: its first plane is the deepest. Ticked, the 3D view shows the planes of such\n"
+               "stacks in reverse order, the first plane on top, like a stack scanned downward; unticked, as\n"
+               "recorded (a mirror image in z of the same sample scanned downward). The 2D view and exports keep\n"
+               "the recorded order. Kept for every stack scanned upward; switching loads the volume again.")
+        if v is not None and v.channels:
+            tip = (("This stack was scanned upward (negative z length).\n\n" if upward else
+                    "This stack was scanned downward (or has no z direction): its planes are shown as recorded,\n"
+                    "the option applies to stacks scanned upward only.\n\n") + tip)
+        self.flip_up.setEnabled(upward)
+        self.flip_up.setToolTip(tip)
 
     # -- channel rows --------------------------------------------------------------------
 
@@ -1655,6 +1999,7 @@ class VolumePanel(QtWidgets.QWidget):
             self.sb_length.setValue(float(s.scalebar_length) if s.scalebar_length else 0.0)
         self._scalebar_enabled()
         self.background.setIcon(_color_icon(_qcolor(s.background)))
+        self._sync_lighting()     # depends on the algorithm
 
     def _scalebar_enabled(self) -> None:
         on = self.show_scalebar.isChecked()
@@ -1663,6 +2008,7 @@ class VolumePanel(QtWidgets.QWidget):
 
     def _on_algorithm(self, *_) -> None:
         self.view.settings.algorithm = self.algorithm.currentData()
+        self._sync_lighting()     # no lighting with Maximum intensity
         self._changed()
 
     def _on_sampling(self, *_) -> None:
@@ -1703,6 +2049,146 @@ class VolumePanel(QtWidgets.QWidget):
         self._pick_color(_qcolor(old), "Background colour", self._set_background,
                          lambda: self._set_background(_qcolor(old)))
 
+    # -- lighting ------------------------------------------------------------------------
+
+    def _sync_lighting(self) -> None:
+        """Lighting controls from the view's channels and settings (no signals).
+
+        Light is ticked when every channel is fully lit, partly ticked when only some are lit or
+        some only partly (scripts: lighting below 1; channels that joined unlit); the material is
+        that of the selected channel.
+        """
+        chans, s = self.view.channels, self.view.settings
+        mip = s.algorithm == "mip"
+        n = sum(1 for c in chans if c.use_light)
+        weak = sum(1 for c in chans if c.use_light and float(c.light_weight) < 1.0)   # a script's lighting < 1
+        partial = 0 < n < len(chans) or weak > 0
+        self.light_box.setEnabled(bool(chans) and self.volume is not None and not mip)
+        self.light_box.setToolTip(MIP_LIGHT_TIP if mip else "")
+        tip = self._light_tip
+        if partial:
+            part = f" ({weak} only partly: a script's lighting below 1)" if weak else ""
+            tip = f"{n} of {len(chans)} channels are lit{part}; a click lights every channel fully.\n\n{tip}"
+        self.light_on.setToolTip(f"{MIP_LIGHT_TIP}.\n\n{tip}" if mip else tip)
+        cs = self._channel()
+        strength = int(round(min(max(float(s.shadow_strength), 0.0), 1.0) * 100))
+        with _blocked(self.light_on, self.shadows, self.shadow_strength, self.light_frame, *self.material.values()):
+            if partial:
+                self.light_on.setTristate(True)
+                self.light_on.setCheckState(Qt.PartiallyChecked)
+            else:
+                self.light_on.setCheckState(Qt.Checked if n else Qt.Unchecked)
+                self.light_on.setTristate(False)
+            if cs is not None:
+                for attr, sb in self.material.items():
+                    sb.setValue(float(getattr(cs, attr)))
+            self.shadows.setChecked(bool(s.shadows))
+            self.shadow_strength.setValue(strength)
+            self.light_frame.setCurrentIndex(max(0, self.light_frame.findData(s.light_frame)))   # else drawn as "view"
+        self.shadow_label.setText(f"{strength} %")
+        self._sync_light_direction()
+        self._light_enabled()
+
+    def _light_enabled(self) -> None:
+        """Direction, material and shadows only while Light is on (or partly); the strength only with shadows."""
+        on = self.light_on.checkState() != Qt.Unchecked
+        for w in self._light_parts:
+            w.setEnabled(on)
+        for w in (self.strength_label, self.shadow_strength, self.shadow_label):
+            w.setEnabled(on and self.shadows.isChecked())
+
+    def _reference_material(self, extra=()) -> tuple[float, float, float, float]:
+        """The material for channels at 3Dscript's default: the selected channel's own, else that of the first
+        channel with its own (view.channels, then *extra*), else LIGHT_MATERIAL."""
+        cs = self._channel()
+        for c in ([cs] if cs is not None else []) + list(self.view.channels) + list(extra):
+            m = _material(c)
+            if m != MATERIAL_3DSCRIPT:
+                return m
+        return LIGHT_MATERIAL
+
+    def _light_view(self) -> np.ndarray:
+        """The direction towards the light relative to the view (screen axes: x right, y down, z into the screen)."""
+        s = self.view.settings
+        v = _unit3(s.light_from)
+        if s.light_frame == "sample":    # model -> screen
+            v = _unit3(np.asarray(self.view.camera.rotation, dtype=np.float64) @ v)
+        return v
+
+    def _set_light_view(self, v) -> None:
+        """Store the direction *v*, relative to the view, in the frame of the settings (a tuple of floats)."""
+        s = self.view.settings
+        v = _unit3(v)
+        if s.light_frame == "sample":    # screen -> model
+            v = _unit3(np.asarray(self.view.camera.rotation, dtype=np.float64).T @ v)
+        s.light_from = tuple(float(x) for x in v)
+
+    def _sync_light_direction(self) -> None:
+        """Ball and angles: the light as seen in the view now (moves with the camera when it turns with the sample)."""
+        v = self._light_view()
+        az, el = light_angles(v)
+        if abs(el) < 1e-6:                    # a rim light after a rotation: not "behind" by rounding
+            el = 0.0
+        if math.hypot(v[0], v[1]) < 1e-9:     # straight from the front or behind: the azimuth shown stays
+            az = self.light_ball.direction()[0]
+        with _blocked(self.light_az, self.light_el):
+            self.light_az.setValue(az)
+            self.light_el.setValue(el)
+        self.light_ball.set_direction(az, el)
+
+    def _on_light(self, on: bool) -> None:
+        """Light on or off for every channel.  On: full lighting (a script's partial lighting weight becomes 1,
+        as the box shows), and channels at 3Dscript's default material, which looks unlit, get the reference
+        material (_reference_material); channels with their own keep it."""
+        chans = self.view.channels
+        ref = self._reference_material() if on else None
+        for cs in chans:
+            cs.use_light = bool(on)
+            if on:
+                cs.light_weight = 1.0
+                if _material(cs) == MATERIAL_3DSCRIPT:
+                    for f, v in zip(MATERIAL_FIELDS, ref):
+                        setattr(cs, f, v)
+        self._sync_lighting()
+        self._changed()
+
+    def _on_material(self, attr: str, v: float) -> None:
+        for cs in self.view.channels:   # one material for every channel
+            setattr(cs, attr, float(v))
+        self._changed()
+
+    def _on_light_ball(self, az: float, el: float) -> None:
+        self._set_light_view(light_from_angles(az, el))
+        with _blocked(self.light_az, self.light_el):
+            self.light_az.setValue(az)
+            self.light_el.setValue(el)
+        self._changed()
+
+    def _on_light_angles(self, *_) -> None:
+        az, el = self.light_az.value(), self.light_el.value()
+        self._set_light_view(light_from_angles(az, el))
+        self.light_ball.set_direction(az, el)
+        self._changed()
+
+    def _on_light_frame(self, *_) -> None:
+        s, frame = self.view.settings, self.light_frame.currentData()
+        if frame not in LIGHT_FRAMES:
+            return
+        s.light_from = light_from_in_frame(s, self.view.camera, frame)   # the light stays where it is
+        s.light_frame = frame
+        self._sync_light_direction()
+        self._changed()
+
+    def _on_shadows(self, on: bool) -> None:
+        self.view.settings.shadows = bool(on)
+        self._light_enabled()
+        self._changed()
+
+    def _on_shadow_strength(self, v: int) -> None:
+        self.view.settings.shadow_strength = v / 100.0
+        self.shadow_label.setText(f"{v} %")
+        self._changed()
+
     # -- view ----------------------------------------------------------------------------
 
     def _camera_to_widgets(self) -> None:
@@ -1720,9 +2206,11 @@ class VolumePanel(QtWidgets.QWidget):
                 self.zscale.setValue(k)
             self._z_scale_tip()
             self._show_info()
+        self._sync_light_direction()   # a light that turns with the sample moves in the view
 
     def _on_rotation(self, *_) -> None:
         self.view.camera.set_euler_deg(self.rot_x.value(), self.rot_y.value(), self.rot_z.value())
+        self._sync_light_direction()   # no cameraChanged here: a light that turns with the sample moves in the view
         self._changed()
 
     def _on_zoom(self, v: float) -> None:

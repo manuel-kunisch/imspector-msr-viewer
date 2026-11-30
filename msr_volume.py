@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import threading
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable
 
@@ -89,6 +90,19 @@ MAX_RAY_STEPS = 65536            # safety cap on the samples per ray (a 16384^3 
 MAX_VOXELS_CHANNEL = 512 * 2 ** 20   # hard cap of a loaded volume, per channel (any resolution mode) ...
 MAX_VOXELS_TOTAL = 2 ** 30           # ... and over all channels (load_volume bins x/y further)
 _CHUNK = 1 << 22                 # voxels per step of the histogram and NaN passes (bounded temporaries)
+# lighting (3Dscript's model) and shadows (not in 3Dscript)
+LIGHT_FRAMES = ("view", "sample")   # the light keeps its place on the screen / turns with the sample
+LIGHT_FRAME_LABELS = {"view": "Fixed to the view", "sample": "Turns with the sample"}
+_S3 = 1.0 / math.sqrt(3.0)
+LIGHT_FROM_DEFAULT = (-_S3, -_S3, -_S3)   # towards the light, screen axes: 3Dscript's light travels along (1, 1, 1)
+LIGHT_EPS = 1e-6                 # shorter gradients have no direction (no light)
+GRADIENT_SLAB_VOXELS = 1 << 21   # half-resolution voxels per step of gradient_volume (bounded temporaries)
+SHADOW_GRID = 128                # cells per side of the shadow volume at most (half the data grid below that)
+SHADOW_STEP = 2.0                # data voxels per step of the march towards the light
+SHADOW_MAX_STEPS = 4096          # cap on the steps of one march
+SHADOW_T_MIN = 1.0 / 512.0       # a march stops below this transmittance
+SHADOW_BIAS = 1.0                # steps a march skips first: a surface does not shadow itself
+SHADOW_OFFSET = 1.5              # a lookup moves this many shadow cells (their extent along the normal) outwards
 
 
 # -----------------------------------------------------------------------------
@@ -99,13 +113,18 @@ _CHUNK = 1 << 22                 # voxels per step of the histogram and NaN pass
 class ChannelSettings:
     """Rendering settings of one channel (3Dscript's per-channel properties).
 
-    All intensities are raw data values.  In this version the opacity window
-    follows the colour window (alpha_linked, like 3Dscript's start state); the
-    opacity and lighting fields are kept for the next version.  crop is this
+    All intensities are raw data values.  The opacity window follows the colour
+    window while alpha_linked (like 3Dscript's start state).  crop is this
     channel's bounding box (fractions of the volume box, intersected with
     RenderSettings.crop); near / far clip it in depth: model µm along the viewing
     direction from the volume centre, negative towards the viewer (3Dscript's front
     and back clipping).
+
+    Lighting (3Dscript's): with use_light, the colour of a ray becomes
+    ko * colour + (kd * max(0, L.N) + ks * max(0, H.N)^shininess) * tint, N the
+    opacity-weighted sum of the normalized intensity gradients along the ray
+    (light_coefficients, light_tint, render_cpu).  light_weight is 3Dscript's
+    "lighting" value: 1 lit, 0 unlit, in between a blend (scripts).
     """
     name: str = ""
     color: tuple[float, float, float] = (1.0, 1.0, 1.0)   # 0..1, used when lut is None
@@ -119,11 +138,12 @@ class ChannelSettings:
     amax: float = 1.0
     agamma: float = 2.0
     alpha_linked: bool = True    # amin/amax follow cmin/cmax
-    use_light: bool = False      # lighting (next version; stored, not rendered yet)
-    k_object: float = 1.0
-    k_diffuse: float = 0.0
-    k_specular: float = 0.0
+    use_light: bool = False      # lighting (3Dscript's model; light direction and shadows: RenderSettings)
+    k_object: float = 1.0        # 3Dscript's "object light": the share of the unlit colour
+    k_diffuse: float = 0.0       # "diffuse light"
+    k_specular: float = 0.0      # "specular light"
     shininess: float = 5.0
+    light_weight: float = 1.0    # 3Dscript's "lighting" value while use_light: 0..1 blends from unlit to lit
     crop: tuple[float, float, float, float, float, float] = (0.0, 1.0, 0.0, 1.0, 0.0, 1.0)  # x0 x1 y0 y1 z0 z1
     near: float | None = None    # front clipping depth (µm), None: none
     far: float | None = None     # back clipping depth (µm), None: none
@@ -145,6 +165,27 @@ class ChannelSettings:
         rgb = np.clip(np.asarray(self.color[:3], dtype=np.float64), 0.0, 1.0)[None, :]
         return np.rint(x * rgb).astype(np.uint8)
 
+    def light_coefficients(self) -> tuple[float, float, float, float]:
+        """(ko, kd, ks, shininess) as 3Dscript's ray caster uses them: the lighting weight w (light_weight
+        while use_light, else 0) blends from unlit (1, 0, 0) to (k_object, k_diffuse, k_specular)."""
+        w = min(max(float(self.light_weight), 0.0), 1.0) if self.use_light else 0.0
+        return (1.0 + (float(self.k_object) - 1.0) * w, float(self.k_diffuse) * w, float(self.k_specular) * w,
+                float(self.shininess))
+
+    def lit(self) -> bool:
+        """True if lighting changes this channel's picture (else it is drawn exactly as unlit)."""
+        ko, kd, ks, _ = self.light_coefficients()
+        return ko != 1.0 or kd != 0.0 or ks != 0.0
+
+    def light_tint(self) -> np.ndarray:
+        """(3,) 0..1: the colour of the diffuse and specular light.  3Dscript adds them as one intensity,
+        coloured like the channel for a fixed colour and white for a lookup table."""
+        if self.lut:
+            from msr_widgets import LUTS  # lazy, as lut_table
+            if self.lut in LUTS:
+                return np.ones(3)
+        return np.clip(np.asarray(self.color[:3], dtype=np.float64), 0.0, 1.0)
+
     def copy(self) -> "ChannelSettings":
         return replace(self)
 
@@ -156,6 +197,13 @@ class RenderSettings:
     The scale bar: scalebar_position is one of SCALEBAR_POSITIONS; scalebar_length is in
     volume units (None: a 1-2-5 length that follows the zoom); width and offset are in
     logical pixels (see scalebar_geometry).  box_width is the line width of the box.
+
+    The light of the lit channels (ChannelSettings.use_light): light_from is the
+    direction towards the light, in screen axes (x right, y down, z into the screen)
+    when light_frame is "view" (the light keeps its place while the sample turns), in
+    model axes when it is "sample" (the light turns with it); the default is
+    3Dscript's light from the upper left front.  shadows: the light is attenuated by
+    the volume between a sample and the light (light_volume), shadow_strength 0..1.
     """
     algorithm: str = "independent"                         # one of ALGORITHMS
     background: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -172,6 +220,10 @@ class RenderSettings:
     show_axes: bool = True
     crop: tuple[float, float, float, float, float, float] = (0.0, 1.0, 0.0, 1.0, 0.0, 1.0)  # x0 x1 y0 y1 z0 z1 (box fractions)
     double_alpha: bool = True    # 3Dscript's final A*C + (1-A)*bg (transparency modes); False: C + (1-A)*bg
+    light_frame: str = "view"                                       # one of LIGHT_FRAMES
+    light_from: tuple[float, float, float] = LIGHT_FROM_DEFAULT     # towards the light (unit), see the docstring
+    shadows: bool = False
+    shadow_strength: float = 1.0                                    # 0 no shadow .. 1 full
 
     def copy(self) -> "RenderSettings":
         return replace(self)
@@ -390,6 +442,7 @@ class VolumeChannel:
     hist_hi: float = 1.0
     window: tuple[float, float] = (0.0, 1.0)   # suggested display range (0.1 / 99.9 percentiles)
     key: Any = None              # the caller's identifier of the source stack
+    gradient: np.ndarray | None = field(default=None, repr=False, compare=False)   # channel_gradient's cache
 
     @property
     def value_scale(self) -> float:
@@ -417,6 +470,8 @@ class Volume:
     note: str = ""                             # e.g. "z step unknown, assumed equal to x"
     z_scale: float = 1.0                       # display factor of z (VolumeView.set_z_scale)
     z_fraction: float = 1.0                    # source planes / (planes * factor z): the filled part of the texture
+    upward: bool = False                       # the stack was scanned upward (negative z length: scanned_upward)
+    reversed_z: bool = False                   # its planes were loaded in reverse order (Flip upward scans)
 
     @property
     def shape(self) -> tuple[int, int, int]:
@@ -638,11 +693,22 @@ def _channel(name: str, data: np.ndarray, key) -> VolumeChannel:
                          window=(float(p_lo), float(p_hi)), key=key)
 
 
+def scanned_upward(stack) -> bool:
+    """The stack's z length is negative: ImSpector counts z downward (z > 0: the objective moves down),
+    so the stack was scanned upward and its first plane is the deepest."""
+    try:   # (stacks of other kinds: no axis_info, or no length in it)
+        info = stack.axis_info("Z") if stack is not None else None
+        length = float(info.get("length", 0.0)) if info else 0.0
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+    return bool(math.isfinite(length) and length < 0)
+
+
 def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
                 max_dim: int = DEFAULT_MAX_DIM, budget: int = DEFAULT_BUDGET,
                 factor: tuple[int, int, int] | None = None,
                 progress: Callable[[int, int], None] | None = None,
-                cancelled: Callable[[], bool] | None = None) -> Volume:
+                cancelled: Callable[[], bool] | None = None, reverse_z: bool = False) -> Volume:
     """Read the (Z, Y, X) volume of each source at *index*.
 
     *sources*: (name, stack, key) per channel; stack is an msr_reader.DataStack (mosaics
@@ -657,8 +723,9 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
     *progress(done, total)* /
     *cancelled()* are called per plane (InterruptedError when cancelled).  uint8/uint16
     data stay integer (rounded means), everything else becomes float32 (NaN and inf are
-    replaced by the smallest finite value).  Raises ValueError if the stacks have no Z axis
-    or differ in axes or shape.
+    replaced by the smallest finite value).  *reverse_z* reads the planes last to first (Flip upward
+    scans: a stack scanned upward shown like one scanned downward); Volume.upward and reversed_z say
+    so.  Raises ValueError if the stacks have no Z axis or differ in axes or shape.
     """
     if not sources:
         raise ValueError("no channels to load")
@@ -694,7 +761,7 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
         for z in range(nz):
             if cancelled is not None and cancelled():
                 raise InterruptedError("loading the volume was cancelled")
-            idx[zi] = z
+            idx[zi] = nz - 1 - z if reverse_z else z
             plane = np.asarray(arr[tuple(idx)])
             if fx == fy == fz == 1:
                 out[z] = plane                       # casts float64 etc. to float32
@@ -719,7 +786,8 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
         channels.append(_channel(name, out, key))
     return Volume(channels=channels, voxel=(voxel[0] * fx, voxel[1] * fy, voxel[2] * fz), unit=unit,
                   factor=(fx, fy, fz), source_shape=(nz, ny, nx), source_voxel=voxel, calibrated=calibrated,
-                  note=note, z_fraction=1.0 if nz % fz == 0 else nz / (cz * fz))
+                  note=note, z_fraction=1.0 if nz % fz == 0 else nz / (cz * fz),
+                  upward=scanned_upward(first), reversed_z=bool(reverse_z))
 
 
 # -----------------------------------------------------------------------------
@@ -816,6 +884,242 @@ def ranges_shared(ranges: list[tuple[np.ndarray, np.ndarray, float, float]]) -> 
     lo, hi, near, far = ranges[0] if ranges else (None, None, None, None)
     return all(np.array_equal(r[0], lo) and np.array_equal(r[1], hi) and r[2] == near and r[3] == far
                for r in ranges[1:])
+
+
+# -----------------------------------------------------------------------------
+# lighting and shadows (shared by the shader and render_cpu)
+# -----------------------------------------------------------------------------
+
+def light_from_angles(azimuth: float, elevation: float) -> tuple[float, float, float]:
+    """The direction towards the light (screen or model axes, see RenderSettings) from angles in degrees:
+    azimuth in the screen plane counter-clockwise from the right (90 = from above, 180 = from the left),
+    elevation towards the viewer (90 = from the front, -90 = from behind)."""
+    a, e = math.radians(float(azimuth)), math.radians(float(elevation))
+    return (math.cos(e) * math.cos(a), -math.cos(e) * math.sin(a), -math.sin(e))
+
+
+def light_angles(light_from) -> tuple[float, float]:
+    """(azimuth, elevation) in degrees of a direction towards the light (the inverse of light_from_angles)."""
+    v = _unit(light_from, LIGHT_FROM_DEFAULT)
+    el = math.degrees(math.asin(max(-1.0, min(1.0, -float(v[2])))))
+    az = math.degrees(math.atan2(-float(v[1]), float(v[0]))) if math.hypot(v[0], v[1]) > 1e-12 else 90.0
+    return az % 360.0, el
+
+
+def _unit(v, default) -> np.ndarray:
+    a = np.asarray(v, dtype=np.float64).reshape(3)
+    n = float(np.linalg.norm(a))
+    if not (math.isfinite(n) and n > 1e-12):
+        a, n = np.asarray(default, dtype=np.float64), 1.0
+    return a / n
+
+
+def light_vectors(camera: Camera, settings: RenderSettings) -> tuple[np.ndarray, np.ndarray]:
+    """(L, H) in model space: L the direction the light travels (3Dscript's L), H = normalize(L + V) with V
+    the viewing direction (3Dscript's half vector; zero when L points back at the viewer)."""
+    rot = np.asarray(camera.rotation, dtype=np.float64)
+    toward = _unit(settings.light_from, LIGHT_FROM_DEFAULT)
+    if settings.light_frame != "sample":
+        toward = rot.T @ toward                 # screen -> model
+    L = -toward
+    h = L + rot[2]                              # rot[2]: the viewing direction in model space
+    n = float(np.linalg.norm(h))
+    return L, (h / n if n > 1e-9 else np.zeros(3))
+
+
+def light_from_in_frame(settings: RenderSettings, camera: Camera, frame: str) -> tuple[float, float, float]:
+    """settings.light_from expressed in another light_frame, so switching the frame keeps the light where it is."""
+    v = _unit(settings.light_from, LIGHT_FROM_DEFAULT)
+    have = "sample" if settings.light_frame == "sample" else "view"    # anything else is drawn as "view"
+    want = "sample" if frame == "sample" else "view"
+    if want == have:
+        return tuple(float(x) for x in v)
+    rot = np.asarray(camera.rotation, dtype=np.float64)
+    w = rot.T @ v if want == "sample" else rot @ v      # view -> model / model -> view
+    return tuple(float(x) for x in _unit(w, LIGHT_FROM_DEFAULT))
+
+
+@dataclass
+class LightSetup:
+    """What the lit ray casters need, per frame."""
+    L: np.ndarray        # (3,) model space: the direction the light travels (unit)
+    H: np.ndarray        # (3,) model space: 3Dscript's half vector
+    gscale: np.ndarray   # (3,) index-space gradient -> model-space gradient: 1 / scaled voxel
+    gtex: np.ndarray     # (3,) data texture coordinate -> gradient texture coordinate
+
+
+def light_setup(camera: Camera, volume: Volume, settings: RenderSettings) -> LightSetup:
+    L, H = light_vectors(camera, settings)
+    vox = np.array([_positive(v) for v in volume.scaled_voxel], dtype=np.float64)
+    d, h, w = volume.shape
+    gtex = np.array([n / (2.0 * -(-n // 2)) if n > 0 else 1.0 for n in (w, h, d)], dtype=np.float64)
+    return LightSetup(L=L, H=H, gscale=1.0 / vox, gtex=gtex)
+
+
+def _half_plane(data: np.ndarray, z: int) -> np.ndarray:
+    """Plane z of the half-resolution grid: 2 x 2 x 2 block means (blocks at odd ends: the voxels that exist)."""
+    a = _block_mean(data[2 * z], 2, 2)
+    if 2 * z + 1 < data.shape[0]:
+        a = (a + _block_mean(data[2 * z + 1], 2, 2)) * 0.5
+    return a.astype(np.float32, copy=False)
+
+
+_GRADIENT_CANCEL = threading.local()   # per thread: the predicate of set_gradient_cancel
+
+
+def set_gradient_cancel(cancelled: Callable[[], bool] | None) -> None:
+    """gradient_volume in the calling thread raises InterruptedError before a slab once *cancelled()* is True (a
+    worker that may be cancelled, msr_volume_view.GradientThread); None: it runs to the end (the default)."""
+    _GRADIENT_CANCEL.cancelled = cancelled
+
+
+def gradient_volume(data: np.ndarray) -> np.ndarray:
+    """3Dscript's lighting normals of a (Z, Y, X) channel: (ceil(Z/2), ceil(Y/2), ceil(X/2), 4) uint8.
+
+    The data are averaged in 2 x 2 x 2 blocks, then differentiated with 3Dscript's 3 x 3 x 3 kernel (the sums
+    of the nine neighbours on either side, edges clamped) and normalized in index space; the voxel size enters
+    per sample (LightSetup.gscale), so the texture stays valid when z_scale changes.  RGB = 128 + rint(127 g),
+    g pointing to increasing intensity (0 where there is no gradient), A = 255.  Works in z slabs of about
+    GRADIENT_SLAB_VOXELS half-resolution voxels; a thread can stop it between slabs (set_gradient_cancel).
+    """
+    d, h, w = (int(n) for n in data.shape)
+    d2, h2, w2 = -(-d // 2), -(-h // 2), -(-w // 2)
+    slab = max(1, GRADIENT_SLAB_VOXELS // max(1, h2 * w2))
+    out = np.empty((d2, h2, w2, 4), np.uint8)
+    out[..., 3] = 255
+    planes: dict[int, np.ndarray] = {}
+    cancelled = getattr(_GRADIENT_CANCEL, "cancelled", None)
+
+    def half(z: int) -> np.ndarray:
+        z = min(max(z, 0), d2 - 1)
+        if z not in planes:
+            planes[z] = _half_plane(data, z)
+        return planes[z]
+
+    for z0 in range(0, d2, slab):
+        if cancelled is not None and cancelled():
+            raise InterruptedError("computing the lighting normals was cancelled")
+        z1 = min(d2, z0 + slab)
+        a = np.stack([half(z) for z in range(z0 - 1, z1 + 1)])          # (n + 2, h2, w2), clamped halo
+        for z in [k for k in planes if k < z1 - 1]:
+            del planes[z]
+        ap = np.pad(a, ((0, 0), (1, 1), (1, 1)), mode="edge")             # (n + 2, h2 + 2, w2 + 2)
+        sz = ap[:-2] + ap[1:-1] + ap[2:]                                  # sum over z: (n, h2 + 2, w2 + 2)
+        szy = sz[:, :-2] + sz[:, 1:-1] + sz[:, 2:]                        # ... and y: (n, h2, w2 + 2)
+        gx = szy[:, :, 2:] - szy[:, :, :-2]
+        szx = sz[:, :, :-2] + sz[:, :, 1:-1] + sz[:, :, 2:]               # z and x: (n, h2 + 2, w2)
+        gy = szx[:, 2:] - szx[:, :-2]
+        syx = ap[:, :-2] + ap[:, 1:-1] + ap[:, 2:]
+        syx = syx[:, :, :-2] + syx[:, :, 1:-1] + syx[:, :, 2:]            # y and x: (n + 2, h2, w2)
+        gz = syx[2:] - syx[:-2]
+        norm = np.sqrt(gx * gx + gy * gy + gz * gz)
+        scale = np.divide(127.0, norm, out=np.zeros_like(norm), where=norm > 0)
+        for k, g in enumerate((gx, gy, gz)):
+            out[z0:z1, :, :, k] = (np.rint(g * scale) + 128.0).astype(np.uint8)
+    return out
+
+
+def channel_gradient(channel: VolumeChannel) -> np.ndarray:
+    """gradient_volume of the channel's data, computed once (the data of a VolumeChannel never change)."""
+    if channel.gradient is None:
+        channel.gradient = gradient_volume(channel.data)
+    return channel.gradient
+
+
+@dataclass
+class ShadowSetup:
+    """The shadow volume: T in (0, 1], the light that reaches each cell (shader pass and light_volume)."""
+    shape: tuple[int, int, int]   # (Ds, Hs, Ws) cells over the whole texture ([0, 1]^3 texture space)
+    step: np.ndarray              # (3,) texture-space step towards the light
+    alphacorr: float              # opacity correction of a step (as RaySetup.alphacorr)
+    max_steps: int
+    zf: float                     # the box ends at w = z_fraction
+    depth: np.ndarray = field(default_factory=lambda: np.zeros(4))   # (a, b): model depth = a . p + b (clipping)
+    cells: np.ndarray = field(default_factory=lambda: np.ones(3))    # (3,) shadow cells per model µm (lookup offset)
+
+
+def shadow_setup(volume: Volume, light: np.ndarray, camera: Camera | None = None) -> ShadowSetup:
+    """The march of light_volume: cells of half the data grid (at most SHADOW_GRID per side), from each cell
+    centre towards the light in steps of SHADOW_STEP data voxels, inside the volume box.  *camera*: the
+    viewing direction, for the depth that near / far clipping refers to (ChannelSettings.near / far)."""
+    d, h, w = volume.shape
+    shape = tuple(min(SHADOW_GRID, max(1, -(-int(n) // 2))) for n in (d, h, w))
+    ext = _extent(volume.extent)
+    zf, k = _z_fraction(volume), _z_scale(volume)
+    span = np.array([ext[0], ext[1], ext[2] / zf])                  # model µm per texture unit
+    view = np.asarray(camera.rotation, dtype=np.float64)[2] if camera is not None else np.array([0.0, 0.0, 1.0])
+    a = view * span
+    depth = np.array([a[0], a[1], a[2], -float(a @ np.array([0.5, 0.5, 0.5 * zf]))])
+    cells = np.array([shape[2], shape[1], shape[0]], dtype=np.float64) / span
+    toward = -_unit(light, (0.0, 0.0, 1.0))
+    vox = np.array([_positive(v) for v in volume.scaled_voxel], dtype=np.float64)
+    base = 1.0 / math.sqrt(float(np.sum((toward / vox) ** 2)))   # one data voxel along the march, µm
+    step_um = SHADOW_STEP * base
+    step = np.array([toward[0] / ext[0], toward[1] / ext[1], toward[2] * zf / ext[2]]) * step_um
+    ref = _positive(volume.source_voxel[0], float(vox[0]))
+    true_um = step_um if k == 1.0 else step_um * math.sqrt(toward[0] ** 2 + toward[1] ** 2 + (toward[2] / k) ** 2)
+    max_steps = int(min(SHADOW_MAX_STEPS, math.ceil(float(np.linalg.norm(ext)) / step_um) + 2))
+    return ShadowSetup(shape=shape, step=step, alphacorr=true_um / ref, max_steps=max_steps, zf=zf, depth=depth,
+                       cells=cells)
+
+
+def shadow_casters(volume: Volume, channels: list[ChannelSettings], active: list[int],
+                   settings: RenderSettings) -> list[tuple[int, np.ndarray, np.ndarray, float, float]]:
+    """(volume channel index, lo, hi, near, far) of the channels that cast shadows: every rendered channel, in
+    its box and its near / far clipping (model µm, -inf / inf when not clipped), as the ray caster draws it:
+    what is cut away does not cast shadows either."""
+    out = []
+    for i in active:
+        lo, hi, near, far = channel_range(settings, channels[i], volume, 1.0)
+        out.append((i, lo, hi, near, far))
+    return out
+
+
+def light_volume(volume: Volume, channels: list[ChannelSettings], active: list[int], settings: RenderSettings,
+                 sh: ShadowSetup) -> np.ndarray:
+    """(Ds, Hs, Ws) transmittance towards the light, the numpy twin of the shader's shadow pass (slow).
+
+    From each cell centre q, samples q + (SHADOW_BIAS + n + 0.5) * step inside the volume box (the bias: the
+    cell's own surface does not shadow it); each casting channel adds weight * its opacity ramp (with the
+    step's opacity correction) inside its box and its near / far range (depth = sh.depth . (p, 1)), and
+    T *= 1 - min(sum, 1), until T < SHADOW_T_MIN.  Rounded to 8 bits like the shader's texture.
+    """
+    ds, hs, ws = sh.shape
+    kk, jj, ii = np.meshgrid(np.arange(ds), np.arange(hs), np.arange(ws), indexing="ij")
+    q = np.stack(((ii.ravel() + 0.5) / ws, (jj.ravel() + 0.5) / hs, (kk.ravel() + 0.5) / ds), axis=1)
+    hit, s0, s1 = _slab(q, sh.step, np.zeros(3), np.array([1.0, 1.0, sh.zf]))
+    s0 = np.maximum(s0, 0.0)
+    T = np.ones(q.shape[0])
+    casters = shadow_casters(volume, channels, active, settings)
+    shape = volume.shape
+    for n in range(sh.max_steps):
+        t = SHADOW_BIAS + n + 0.5
+        run = hit & (t < s1) & (T >= SHADOW_T_MIN)
+        if not run.any():
+            break
+        live = np.flatnonzero(run & (t >= s0))
+        if not live.size:
+            continue
+        p = q[live] + t * sh.step
+        asum = np.zeros(live.size)
+        dep = None
+        for i, lo, hi, near, far in casters:
+            cs = channels[i]
+            inside = np.all(p >= lo, axis=1) & np.all(p <= hi, axis=1)
+            if near > -math.inf or far < math.inf:
+                if dep is None:
+                    dep = p @ sh.depth[:3] + sh.depth[3]
+                inside &= (dep >= near) & (dep < far)
+            if not inside.any():
+                continue
+            v = _trilinear(volume.channels[i].data.reshape(-1), shape, p[inside])
+            ra = np.clip((v - cs.amin) / max(cs.amax - cs.amin, TF_EPS), 0.0, 1.0)
+            if cs.agamma != 1.0:
+                ra = ra ** cs.agamma
+            ra = 1.0 - (1.0 - ra) ** sh.alphacorr
+            asum[inside] += cs.weight * ra
+        T[live] *= 1.0 - np.minimum(asum, 1.0)
+    return (np.floor(T * 255.0 + 0.5) / 255.0).reshape(ds, hs, ws)
 
 
 _CORNERS = np.array(list(itertools.product((-0.5, 0.5), repeat=3)))      # index = 4 * ix + 2 * iy + iz
@@ -1070,6 +1374,21 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
     luts = [c.lut_table().astype(np.float64) / 255.0 for c in chans]
     weights = np.array([c.weight for c in chans], dtype=np.float64)
     nch = len(chans)
+    # lighting (transparency modes only): normals N per lit channel; shadows weight each sample's normal
+    lits = [False] * nch if mip else [c.lit() for c in chans]
+    if any(lits):
+        ls = light_setup(camera, volume, settings)
+        gshape = tuple(-(-int(n) // 2) for n in volume.shape)
+        grads = [[channel_gradient(volume.channels[i])[..., k].reshape(-1) for k in range(3)] if lit else None
+                 for i, lit in zip(active, lits)]
+        coefs = [c.light_coefficients() for c in chans]
+        tints = [c.light_tint() for c in chans]
+        tflat = sh = None
+        strength = min(max(float(settings.shadow_strength), 0.0), 1.0)
+        if settings.shadows and strength > 0.0:
+            sh = shadow_setup(volume, ls.L, camera)
+            tflat = light_volume(volume, channels, active, settings, sh).reshape(-1)
+            sgrid = np.array([sh.shape[2], sh.shape[1], sh.shape[0]], dtype=np.float64)
 
     def ramp(v, a, b, gamma):
         t = np.clip((v - a) / max(b - a, TF_EPS), 0.0, 1.0)
@@ -1108,6 +1427,8 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
         else:
             color = np.zeros((n, nch, 3))
             alpha = np.zeros((n, nch))
+            normal = np.zeros((n, nch, 3)) if any(lits) else None
+            shade = np.zeros((n, nch)) if any(lits) and tflat is not None else None
         for k in range(int(nsamp.max(initial=0))):
             live = np.flatnonzero(~done & (nsamp > k))
             if not live.size:
@@ -1139,6 +1460,19 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
                 tmp = cs.weight * np.maximum(1.0 - a, 0.0) * ra
                 color[rays, c] += tmp[:, None] * _lut_lookup(luts[c], rc)
                 alpha[rays, c] += tmp
+                if lits[c]:
+                    pg = p[gate]
+                    g = np.stack([_trilinear(gf, gshape, pg * ls.gtex) for gf in grads[c]], axis=1)
+                    g = (g - 128.0) / 127.0 * ls.gscale
+                    ln = np.linalg.norm(g, axis=1)
+                    g = np.where((ln > LIGHT_EPS)[:, None], g / np.maximum(ln, LIGHT_EPS)[:, None], 0.0)
+                    normal[rays, c] += tmp[:, None] * g
+                    if shade is not None:     # the light that reaches the sample, read SHADOW_OFFSET x the extent
+                        # of a shadow cell along the normal outwards: the trilinear stencil lies outside the surface,
+                        # also with anisotropic cells
+                        reach = SHADOW_OFFSET * (np.abs(g) @ (1.0 / sh.cells))     # µm
+                        off = g * reach[:, None] * (sh.cells / sgrid)
+                        shade[rays, c] += tmp * (1.0 - strength * (1.0 - _trilinear(tflat, sh.shape, pg - off)))
             if wcomb and not mip:
                 done[live] = alpha[live].sum(axis=1) >= SATURATED
             else:
@@ -1157,6 +1491,16 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
             a_tot = np.clip(a_sum, 0.0, 1.0)[:, None]
             out[r0 * w + ids] = col + (1.0 - a_tot) * bg
         else:
+            for c in range(nch):    # 3Dscript lights the accumulated colour before the channel weight
+                if lits[c]:
+                    ko, kd, ks, shin = coefs[c]
+                    dl = np.maximum(normal[:, c] @ ls.L, 0.0)
+                    dh = normal[:, c] @ ls.H
+                    spec = np.where(dh > 0.0, np.maximum(dh, 0.0) ** shin, 0.0)
+                    light = kd * dl + ks * spec
+                    if shade is not None:     # times the ray's opacity-weighted mean light (shadows only darken)
+                        light = light * np.where(alpha[:, c] > 0.0, shade[:, c] / np.maximum(alpha[:, c], 1e-30), 1.0)
+                    color[:, c] = ko * color[:, c] + light[:, None] * tints[c]
             col = np.einsum("c,nck->nk", weights, color)
             a_tot = np.clip(alpha @ weights, 0.0, 1.0)[:, None]
             out[r0 * w + ids] = (a_tot * col if settings.double_alpha else col) + (1.0 - a_tot) * bg

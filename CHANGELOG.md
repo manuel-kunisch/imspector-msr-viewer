@@ -2,6 +2,36 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## v0.7.2 (2026-11-30): lighting with a light you place, and shadows, in 3D
+
+- **3D view: lighting with a light you place, and shadows.** *Light* (3D tab, Lighting) draws 3Dscript's lighting
+  (object, diffuse and specular light, shininess; normals from the intensity gradient at half resolution).
+  Unlike in 3Dscript, the light can come from any direction: drag the spot on a ball or type azimuth and
+  elevation; it stays fixed to the view while the sample turns (light and shadows move over it) or turns with
+  the sample. *Shadows*: the volume between a point and the light blocks it (what the crop or clipping cuts away
+  does not), computed on the graphics card from the same opacity as the picture, again for every animation
+  frame and while the sample turns (on slow graphics once the turn stops). Normals are computed in the
+  background the first time. Drawn in images, animations and videos; scripts' `lighting` and `light` values
+  are drawn now (they were kept but not drawn), `lighting` between 0 and 1 blends as in 3Dscript, and Record ▸
+  Contrast writes such a value as the number. The direction of the light and the shadows set in the 3D tab are
+  kept through a preview; Light on/off and the material follow the script and come back at Stop. Not with
+  maximum intensity. Without lighting the picture is unchanged.
+- Animation editor: a click on an offer of the completion list inserts it, as in VS Code (before, a click
+  closed the list on Windows, and only a double click inserted). A double click inserts the offer once; its
+  second click neither moves the text cursor nor picks from the next list.
+- **Z step of stacks scanned upward**: ImSpector counts z downward (z > 0: the focal plane moves down), so a
+  stack scanned upward has a negative z length (e.g. from 0 to −555 µm). Such stacks had no z step: the 3D
+  view assumed cubic voxels (about 2.3× too flat for a 1 µm step with 0.43 µm pixels), the 2D view showed no
+  z position and exports carried no z spacing. The step is now the length's magnitude; the planes keep the
+  recorded order, and Tools ▸ Calibration keeps the recorded direction. New in the 3D tab: *Flip upward
+  scans* (off at first) shows such stacks in reverse plane order, the first plane on top, like a stack
+  scanned downward (checked on beads scanned both ways: their profiles match on the stage z, r = 0.98).
+- **Axis config**: the reader checks each z-stack against the measurement's axis config (FirAxis … FthAxis,
+  the device of each scan axis, e.g. `xyz-Table Z` in 3D-Scan, `z-Stepper Z` in the Pifoc modes and 2D
+  mosaics, and its Len / Res). A stack without a stored z length or z label gets them from there; one that
+  disagrees keeps its own values, with a warning. The Info tab shows the scan as *Z scan*: device, start →
+  end and direction, planes.
+
 ## v0.7.1 (2026-11-30): key frames for 3D animations, license texts in the apps
 
 - **3D animations: key frames.** *Key frame* (toolbar, Record ▸ Key frame, or Ctrl+Shift+K, also in the main

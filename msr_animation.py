@@ -3141,7 +3141,8 @@ def record_contrast(channels: Sequence[dict[str, Any]], globals_: dict[str, Any]
         out.append(f"- change channel {c} lookup table to {lut}\n")
         out.append(f"- change channel {c} light to ({j(d['object light'])}, {j(d['diffuse light'])}, "
                    f"{j(d['specular light'])}, {j(d['shininess'])})\n")
-        out.append(f"- change channel {c} lighting to {'off' if d['lighting'] == 0 else 'on'}\n")
+        lv = float(d["lighting"])    # 3Dscript writes on / off; a value in between (a blend) as the number
+        out.append(f"- change channel {c} lighting to {'off' if lv == 0 else (j(lv) if 0 < lv < 1 else 'on')}\n")
         out.append(f"- change channel {c} weight to {j(d['weight'])}\n")
     alg = float(globals_["rendering algorithm"])
     name = "maximum intensity" if alg < 0 else ("independent transparency" if _jround(alg) == 0

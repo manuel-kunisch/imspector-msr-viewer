@@ -47,7 +47,7 @@ from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, ElidedLabel, Imag
                          rgb_to_qimage)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
@@ -1127,8 +1127,8 @@ def _recorded_text(s: mr.DataStack) -> str:
         length = rec["lengths"][k] if k < len(rec["lengths"]) else 0.0
         if letter == "T" and len(rec["timestamps"]) > 1:
             parts.append("per-frame times")
-        elif s.sizes[k] and length > 0:
-            parts.append(f"{name} {length / s.sizes[k]:.4g} {(rec['units'][k:k + 1] or [''])[0] or unit}")
+        elif s.sizes[k] and np.isfinite(length) and length != 0:   # negative: counted the other way, same step
+            parts.append(f"{name} {abs(length) / s.sizes[k]:.4g} {(rec['units'][k:k + 1] or [''])[0] or unit}")
         else:
             parts.append(f"{name} unknown")
     return ", ".join(parts)
@@ -1392,6 +1392,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._vol_channels: dict[tuple, object] = {}   # (file, stack) -> its 3D ChannelSettings, kept while open
         self._vol_looks: dict[tuple, tuple] = {}       # (file, stack) -> (colour, lut) last taken from the 2D view
         self._vol_resolution = "auto"            # resolution mode asked for (the 3D tab's Resolution)
+        # 3D tab "Flip upward scans": stacks with a negative z length in reverse plane order (kept between sessions)
+        self._vol_flip_up = self.qsettings.value("volume_flip_upward", False) in (True, "true", "1", 1)
         self._vol_mode = None                    # ... of the volume in the 3D view
         self._vol_load_mode = "auto"             # ... of the volume being loaded
         self._vol_gpu = ""                       # renderer of the 3D view (or why OpenGL failed)
@@ -2254,6 +2256,8 @@ class MainWindow(QtWidgets.QMainWindow):
         panel.overlayChanged.connect(self._sync_scalebar_action)   # the panel's Scale bar box -> B's check mark
         panel.previewChanged.connect(lambda mode: self.qsettings.setValue("volume_preview", mode))
         panel.zScaleChanged.connect(self._volume_z_scale)
+        panel.set_flip_upward(self._vol_flip_up)
+        panel.flipUpwardChanged.connect(self._volume_flip_upward)
         panel.set_composite_menu(self.comp_menu, _composite_icon())
         panel.compositeRequested.connect(self._composite_from_volume)
         scroll = QtWidgets.QScrollArea()
@@ -2308,8 +2312,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
         The channels are the active composite channels while Composite is on, else the
         current stack: what the 2D view shows.  The key changes with anything that changes
-        the volume: stacks, non-Z frame index, mosaic layout, calibration and downsampling
-        (the factors after the memory cap, so modes that give the same volume do not reload).
+        the volume: stacks, non-Z frame index, mosaic layout, calibration, downsampling
+        (the factors after the memory cap, so modes that give the same volume do not reload)
+        and the plane order (Flip upward scans, for a stack scanned upward).
         """
         stacks = self.files[self.cur_key[0]].stacks
         members = self._composite_members()
@@ -2323,7 +2328,9 @@ class MainWindow(QtWidgets.QMainWindow):
             layout = self._layout_versions.get(id(t.mosaic), 0) if isinstance(t, mm.MosaicStack) else 0
             return k, layout, t.axes, tuple(t.shape), t.step("X"), t.step("Y"), t.step("Z"), tuple(t.units)
 
-        return (tuple(ident(k) for k in keys), others, effective), keys, index, factor
+        import msr_volume
+        reverse = bool(self._vol_flip_up and msr_volume.scanned_upward(stacks[keys[0][1]]))
+        return (tuple(ident(k) for k in keys), others, effective, reverse), keys, index, factor
 
     def _volume_factors(self, s: mr.DataStack, mode: str, n: int) -> tuple[tuple, tuple]:
         """(downsampling of resolution *mode*, the same after load_volume's memory cap for *n* channels)."""
@@ -2344,7 +2351,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._stop_volume_loads()
         stacks = self.files[self.cur_key[0]].stacks
         sources = [(_stack_label(k[1], stacks[k[1]]), _frozen(stacks[k[1]]), k) for k in keys]
-        thread = msr_volume_view.VolumeLoadThread(sources, index, factor=factor, key=key, parent=self)
+        thread = msr_volume_view.VolumeLoadThread(sources, index, factor=factor, key=key,
+                                                  reverse_z=bool(key[3]) if len(key) > 3 else False, parent=self)
         thread.progress.connect(lambda done, total, t=thread: self._volume_progress(t, done, total))
         thread.done.connect(lambda volume, t=thread: self._volume_loaded(t, volume))
         thread.failed.connect(lambda msg, t=thread: self._volume_failed(t, msg))
@@ -2440,13 +2448,27 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._vol_key is not None and key[:2] == self._vol_key[:2]:
             self._vol_resolution = self._vol_mode
             self.volume_panel.set_resolution(self._vol_mode)
+            if key[3:] != self._vol_key[3:]:   # Flip upward scans: back to the plane order shown
+                self._set_flip_upward(bool(self._vol_key[3:4] and self._vol_key[3]))
             self.volume_view.set_message(None)
-            self._volume_info(f"{text} The volume keeps its resolution.")
+            self._volume_info(f"{text} The volume stays as it was.")
             return
         self._drop_volume()
         self.volume_view.set_message(f"{text}\nReload in the 3D tab tries again.")
         self.volume_panel.show_reload(True)
         self._volume_info(text)
+
+    def _volume_flip_upward(self, on: bool) -> None:
+        """Flip upward scans in the 3D tab: kept, and the volume loaded again when its plane order changes."""
+        self._set_flip_upward(on)
+        self._vol_skip_key = None  # switched in the 3D tab: always tried, also after a cancel or failure
+        self._update_volume()
+
+    def _set_flip_upward(self, on: bool) -> None:
+        self._vol_flip_up = bool(on)
+        self.qsettings.setValue("volume_flip_upward", self._vol_flip_up)
+        if self.volume_panel is not None:
+            self.volume_panel.set_flip_upward(self._vol_flip_up)
 
     def _reload_volume(self) -> None:
         """Reload in the 3D tab, after a cancelled or failed load."""
@@ -2831,7 +2853,9 @@ class MainWindow(QtWidgets.QMainWindow):
         """Volume of time point *t* (1-based, clamped to 1..T) of the same stacks at the same resolution, shown
         in the 3D view with the same channel settings and camera; None if there is no volume or it cannot be read.
 
-        Synchronous (may take seconds); the interactive volume stays in memory until animation_restore().
+        Synchronous (may take seconds), with the lighting normals of the lit channels: preview and scrubbed
+        frames are lit and shadowed like rendered ones.  The interactive volume stays in memory until
+        animation_restore().
         """
         view = self.volume_view
         s = self._animation_stack()
@@ -2854,7 +2878,8 @@ class MainWindow(QtWidgets.QMainWindow):
             sources = [(_stack_label(k[1], stacks[k[1]]), _frozen(stacks[k[1]]), k) for k in keys]
             QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
-                volume = msr_volume.load_volume(sources, index, factor=tuple(base.factor))
+                volume = msr_volume.load_volume(sources, index, factor=tuple(base.factor),
+                                                reverse_z=bool(getattr(base, "reversed_z", False)))
             except Exception as exc:   # the window carries on without it
                 self.statusBar().showMessage(f"Time point {t} could not be loaded: {exc}", 10000)
                 return None
@@ -2863,6 +2888,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if view.volume is not volume:
             view.set_volume(volume, view.channels, keep_view=True)
             self.volume_panel.set_volume(volume)
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            view.compute_lighting()   # not in the background as for the interactive view
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
         self._anim_t = t
         return volume
 
@@ -2958,7 +2988,7 @@ class MainWindow(QtWidgets.QMainWindow):
                ("Pixel size", f"{px:.4g} × {py:.4g} µm" if px and py
                 else "unknown (set by hand)" if rec_px
                 else "not in the file" + (" (Tools ▸ Calibration)" if tiff else "")),
-               ("Field of view", f"{fov[0]['length']:.4g} × {fov[1]['length']:.4g} µm" if px and py and all(fov)
+               ("Field of view", f"{abs(fov[0]['length']):.4g} × {abs(fov[1]['length']):.4g} µm" if px and py and all(fov)
                 else "")]
         if dt:
             geo.append(("Frame interval", f"{dt * 1000:.3f} ms ({1 / dt:.2f} fps)"))
@@ -2967,6 +2997,14 @@ class MainWindow(QtWidgets.QMainWindow):
                                     f"(first frame at {s.timestamps[0]:.3f} s)"))
         if "Z" in s.axes and s.step("Z"):
             geo.append(("Z step", f"{s.step('Z'):.4g} {(s.axis_info('Z') or {}).get('unit') or 'µm'}"))
+        zs = getattr(s, "z_scan", None) if "Z" in s.axes else None
+        if zs:   # the axis config: device, range and direction (ImSpector counts z downward: z > 0 = focus down)
+            rng = (f"{zs['start']:g} → {zs['end']:g} µm" if zs["start"] is not None and zs["end"] is not None
+                   else f"{zs['length']:g} µm" if zs["length"] is not None else "")
+            way = ("scanned downward" if (zs["length"] or 0) > 0 else "scanned upward" if (zs["length"] or 0) < 0
+                   else "")
+            geo.append(("Z scan", ", ".join(t for t in (zs["device"], rng + (f" ({way})" if way else ""),
+                                                          f"{zs['steps']} planes" if zs["steps"] else "") if t)))
         if _recorded_text(s):
             geo.append(("Calibration", f"set by hand (Tools ▸ Calibration); recorded: {_recorded_text(s)}"))
         geo += [("Dimension labels", ", ".join(s.labels)),

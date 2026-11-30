@@ -45,7 +45,7 @@ from typing import Any, ClassVar, Iterator
 
 import numpy as np
 
-__version__ = "0.7.1"
+__version__ = "0.7.2"
 
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
@@ -211,10 +211,11 @@ def _close(a, b, rel: float = 1e-9) -> bool:
 
 def _same_length(length, unit: str, rec_length, rec_unit: str) -> bool:
     """An axis length as set by hand is the recorded one: both unknown, or equal up to float noise in
-    the same unit (no unit, as after the structure scan, and 'um' count as µm)."""
+    the same unit (no unit, as after the structure scan, and 'um' count as µm).  A negative length
+    (an axis counted downward) is known."""
     def known(x) -> bool:
         try:
-            return bool(np.isfinite(float(x)) and float(x) > 0)
+            return bool(np.isfinite(float(x)) and float(x) != 0)
         except (TypeError, ValueError):
             return False
 
@@ -224,6 +225,14 @@ def _same_length(length, unit: str, rec_length, rec_unit: str) -> bool:
     return known(length) and known(rec_length) and same_unit and _close(length, rec_length)
 
 
+def _signed_negative(x) -> bool:
+    """A recorded length below 0 (an axis counted downward)."""
+    try:
+        return bool(np.isfinite(float(x)) and float(x) < 0)
+    except (TypeError, ValueError):
+        return False
+
+
 def _median_interval(timestamps) -> float | None:
     """Median frame interval of per-frame times (as :attr:`DataStack.time_increment`), None for < 2 times."""
     if len(timestamps) >= 2:
@@ -231,6 +240,40 @@ def _median_interval(timestamps) -> float | None:
         if np.all(np.isfinite(d)):
             return float(np.median(d))
     return None
+
+
+AXIS_CONFIG_KEYS = ("FirAxis", "SecAxis", "ThdAxis", "FthAxis")   # ImSpector's "Axis No 1..4"
+
+
+def axis_config(props: dict) -> list[dict]:
+    """The scan axes of a measurement from its axis config (FirAxis, SecAxis, ThdAxis, FthAxis: "Axis No 1..4").
+
+    Each names the device that drove that axis ("xyz-Table Z", "z-Stepper Z", "xyz-Table X" for the tiles of a
+    mosaic ...; "None" if unused); the device's settings "<device> <letter>Len" and "<letter>Res" give the scan
+    range (µm, negative when the device counted the other way) and the number of steps, PosMin and PosMax its
+    start and end.  One dict per used axis: no (1..4), device, letter, length, steps, start, end (None if absent).
+    """
+    out = []
+    for no, key in enumerate(AXIS_CONFIG_KEYS, 1):
+        dev = props.get(key)
+        if not isinstance(dev, str) or dev.strip().lower() in ("", "none"):
+            continue
+        parts = dev.strip().rsplit(None, 1)
+        if len(parts) != 2:
+            continue
+        prefix, letter = parts
+
+        def num(name, cast=float):
+            v = props.get(f"{prefix} {letter}{name}")
+            try:
+                v = cast(v)
+            except (TypeError, ValueError):
+                return None
+            return v if cast is int or np.isfinite(v) else None
+
+        out.append({"no": no, "device": dev.strip(), "letter": letter.upper(), "length": num("Len"),
+                    "steps": num("Res", int), "start": num("PosMin"), "end": num("PosMax")})
+    return out
 
 
 def _parse_meta(text: str) -> dict[str, str]:
@@ -510,11 +553,27 @@ class DataStack:
         return None
 
     def step(self, letter: str) -> float | None:
-        """Physical step size (length / size) along an axis."""
+        """Physical step size (|length| / size) along an axis.
+
+        ImSpector records a negative length for an axis counted downward (e.g. the stage z of a setup
+        with negative steps per µm: a scan from 0 to -555 µm); the step is the same, the planes keep
+        the recorded order.
+        """
         info = self.axis_info(letter)
-        if not info or info["size"] <= 0 or not np.isfinite(info["length"]) or info["length"] <= 0:
+        if not info or info["size"] <= 0 or not np.isfinite(info["length"]) or info["length"] == 0:
             return None
-        return info["length"] / info["size"]
+        return abs(info["length"]) / info["size"]
+
+    @property
+    def z_scan(self) -> dict | None:
+        """The z axis of the measurement from its axis config (see :func:`axis_config`): device, length (µm,
+        negative when z was counted the other way), steps, start and end; None without a z device."""
+        devices = [a for a in axis_config(self.properties) if a["letter"] == "Z"]
+        if not devices:
+            return None
+        k = self.dim_letters.index("Z") if "Z" in self.dim_letters else None
+        label = self.labels[k].strip() if k is not None and k < len(self.labels) else ""
+        return next((a for a in devices if a["device"] == label), devices[0])
 
     @property
     def pixel_size(self) -> tuple[float | None, float | None]:
@@ -562,14 +621,19 @@ class DataStack:
         rec_units = list(rec["units"]) + [""] * (n - len(rec["units"]))
         self.lengths = list(self.lengths) + [0.0] * (n - len(self.lengths))
         self.units = list(self.units) + [""] * (n - len(self.units))
+        def length(value: float, k: int) -> float:
+            """value per step as the length of dimension k, counted the way ImSpector recorded it"""
+            v = value * self.sizes[k]
+            return -v if _signed_negative(rec_lengths[k]) else v
+
         if pixel_size is not None:
             for k in (0, 1):
-                self.lengths[k] = pixel_size * self.sizes[k] if pixel_size > 0 else 0.0
+                self.lengths[k] = length(pixel_size, k) if pixel_size > 0 else 0.0
                 self.units[k] = "µm" if pixel_size > 0 else ""
         for letter, value, unit in (("Z", z_step, "µm"), ("T", frame_interval, "s")):
             k = next((i for i, c in enumerate(self.dim_letters) if c == letter), None)
             if value is not None and k is not None:
-                self.lengths[k] = value * self.sizes[k] if value > 0 else 0.0
+                self.lengths[k] = length(value, k) if value > 0 else 0.0
                 self.units[k] = unit if value > 0 else ""
                 if letter == "T":
                     median = _median_interval(rec["timestamps"])
@@ -1006,9 +1070,48 @@ class MSRFile:
         props, trailer = self._read_property_list(cur)
         s.properties = self._props_to_dict(props)
         s.header["settings_count"] = len(props)
+        self._apply_axis_config(s)
         if s.dtype == "uint16" and s.sizes[0] >= 14:
             s.camera_stamp = _decode_pco_stamp(s.asarray().reshape(-1)[:14])
         return s
+
+    def _apply_axis_config(self, s: DataStack) -> None:
+        """Check the stack's z axis against the axis config of its measurement (the device that drove z and its
+        Len / Res), and fill what the stack lacks: a z axis without a label (the planes of the z device) gets the
+        device's name, a z axis without a length gets Len / Res per plane.  A stack and an axis config that
+        disagree keep the stack's values (they describe the stored planes), with a warning."""
+        devices = [a for a in axis_config(s.properties) if a["letter"] == "Z" and a["steps"] and a["steps"] > 0]
+        if not devices or len(s.sizes) < 3:
+            return
+        dims = range(2, min(len(s.sizes), 4))
+        k = next((i for i in dims if s.dim_letters[i] == "Z"), None)
+        if k is None:   # no axis labelled z: the planes of a z device (unlabelled, or an unknown label)
+            k = next((i for i in dims if s.sizes[i] > 1 and s.dim_letters[i] in ("", "Q")
+                      and any(a["steps"] == s.sizes[i] for a in devices)), None)
+            if k is None:
+                return
+            dev = next(a for a in devices if a["steps"] == s.sizes[k])
+            s.labels = list(s.labels) + [""] * (len(s.sizes) - len(s.labels))
+            self._warn(f"stack {s.index} ({s.source}): axis {k + 1} ({s.labels[k] or 'no label'!r}, {s.sizes[k]} planes) "
+                       f"taken as z of {dev['device']} (axis config)")
+            s.labels[k] = dev["device"]
+            s.header["z_from_axis_config"] = "label"
+        label = s.labels[k].strip() if k < len(s.labels) else ""
+        dev = next((a for a in devices if a["device"] == label), devices[0])
+        if dev["length"] is None or dev["length"] == 0:
+            return
+        length = s.lengths[k] if k < len(s.lengths) else 0.0
+        known = bool(np.isfinite(length) and length != 0)
+        step_dev = dev["length"] / dev["steps"]
+        if not known:
+            s.lengths = list(s.lengths) + [0.0] * (len(s.sizes) - len(s.lengths))
+            s.lengths[k] = step_dev * s.sizes[k]
+            s.header["z_from_axis_config"] = "length" if "z_from_axis_config" not in s.header else "label, length"
+            self._warn(f"stack {s.index} ({s.source}): no z length stored; {s.lengths[k]:g} from the axis config "
+                       f"({dev['device']}: {dev['length']:g} over {dev['steps']} planes)")
+        elif not _close(length / s.sizes[k], step_dev, 1e-4):
+            self._warn(f"stack {s.index} ({s.source}): z step {length / s.sizes[k]:g} (stored) differs from the axis "
+                       f"config ({dev['device']}: {dev['length']:g} over {dev['steps']} planes); the stored one is used")
 
     def _read_stack_header_v17(self, cur: _Cursor, s: DataStack) -> None:
         """Header fields between the metadata string and the data array.

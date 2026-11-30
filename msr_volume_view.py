@@ -39,10 +39,13 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtCore import Qt
 
-from msr_volume import (ALGORITHMS, DEFAULT_BUDGET, DEFAULT_MAX_DIM, MAX_CHANNELS, PRESETS, PREVIEW_MODES, ROT_SPEED,
-                        SATURATED, TF_EPS, WHEEL_STEP, ZOOM_RANGE, Camera, ChannelSettings, RenderSettings,
-                        ScaleBarGeometry, Volume, axes_tripod, box_edges, channel_range, load_volume, ranges_shared,
-                        ray_setup, rendered_channels, scalebar_geometry, scalebar_suffix, z_scale_text)
+from msr_volume import (ALGORITHMS, DEFAULT_BUDGET, DEFAULT_MAX_DIM, LIGHT_EPS, MAX_CHANNELS, PRESETS, PREVIEW_MODES,
+                        ROT_SPEED, SATURATED, SHADOW_BIAS, SHADOW_OFFSET, SHADOW_T_MIN, TF_EPS, WHEEL_STEP,
+                        ZOOM_RANGE, Camera,
+                        ChannelSettings, RenderSettings, ScaleBarGeometry, Volume, axes_tripod, box_edges,
+                        channel_gradient, channel_range, light_setup, load_volume, ranges_shared, ray_setup,
+                        rendered_channels, scalebar_geometry, scalebar_suffix, set_gradient_cancel, shadow_casters,
+                        shadow_setup, z_scale_text)
 from msr_widgets import fmt_length, paint_scalebar
 
 # GL enums (PyQt5 has no GL constants module)
@@ -56,6 +59,8 @@ GL_MAX_3D_TEXTURE_SIZE = 0x8073
 GL_RGBA8 = 0x8058
 GL_OUT_OF_MEMORY = 0x0505
 GL_UNPACK_ALIGNMENT = 0x0CF5
+GL_TEXTURE_3D, GL_MAX_TEXTURE_IMAGE_UNITS, GL_MAX_TEXTURE_SIZE = 0x806F, 0x8872, 0x0D33
+SHADOW_LIVE_MS = 30.0      # while the view moves, a shadow pass slower than this is not repeated per frame
 
 STRIP_ROWS = 256           # rows per draw call of full-quality passes (keeps each call short: GPU watchdog)
 INTERACTIVE_STEP = 2.5     # step_scale of the passes while the view changes
@@ -169,13 +174,21 @@ bool slab(vec3 u0, vec3 du, vec3 lo, vec3 hi, out float s0, out float s1) {
 _FAR = 1e30   # "no clipping" for the near / far uniforms
 
 
-def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: bool = False) -> str:
+def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: bool = False,
+                    lit: tuple[bool, ...] = (), shadow: bool = False) -> str:
     """GLSL of the ray caster for *n* rendered channels and *algorithm* (per-channel code unrolled).
 
     *ranged*: the channels have boxes or near / far ranges of their own (msr_volume.channel_range),
-    tested per sample; otherwise every channel uses the range of channel 0.
+    tested per sample; otherwise every channel uses the range of channel 0.  *lit*: per channel,
+    3Dscript's lighting (msr_volume.render_cpu: normals N from a half-resolution gradient texture,
+    after the loop ko * colour + (kd max(0, L.N) + ks max(0, H.N)^shininess) * tint); *shadow*: the
+    light terms times the ray's opacity-weighted mean of the shadow texture (msr_volume.light_volume).
+    Not for "mip".  Without lighting the source is that of v0.7.1.
     """
     mip, combined = algorithm == "mip", algorithm == "combined"
+    lit = tuple(bool(x) for x in lit)[:n] if not mip else ()
+    lit = lit + (False,) * (n - len(lit)) if any(lit) else tuple(False for _ in range(n))
+    shadow = bool(shadow and any(lit))
     ch = range(n)
     src = [_FRAG_HEAD.replace("{version}", version).replace("{n}", str(n)).replace("{algorithm}", algorithm)
            .replace("{maxch}", str(MAX_CHANNELS))]
@@ -186,6 +199,18 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
         if ranged or c == 0:
             src.append(f"uniform vec3 u_lo{c}, u_hi{c};   // the channel's box (msr_volume.channel_range)\n"
                        f"uniform vec2 u_clip{c};          // its near and far depth (s units)")
+    if any(lit):
+        src.append("uniform vec3 u_L, u_H;           // the light and 3Dscript's half vector, model space\n"
+                   "uniform vec3 u_gscale, u_gtex;   // index -> model gradient; texture -> gradient coordinates")
+        for c in ch:
+            if lit[c]:
+                src.append(f"uniform sampler3D u_grad{c};\n"
+                           f"uniform float u_ko{c}, u_kd{c}, u_ks{c}, u_shine{c};\n"
+                           f"uniform vec3 u_tint{c};")
+        if shadow:
+            src.append("uniform sampler3D u_shadow;      // transmittance towards the light (light_volume)\n"
+                       "uniform float u_shadowk;         // shadow strength\n"
+                       "uniform vec3 u_shcells, u_shoff; // shadow cells per µm; SHADOW_OFFSET / grid")
     src.append(_FRAG_FUNCS.replace("{maxch}", str(MAX_CHANNELS)))
     src.append("void main() {")
     if n == 0:
@@ -222,6 +247,8 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
     for c in ch:
         src.append(f"    float best{c} = -1.0, vbest{c} = 0.0;" if mip else
                    f"    vec3 color{c} = vec3(0.0);\n    float alpha{c} = 0.0;")
+        if lit[c]:
+            src.append(f"    vec3 N{c} = vec3(0.0);" + (f"\n    float shade{c} = 0.0;" if shadow else ""))
     src.append("""    for (int k = 0; k < u_maxsteps; ++k) {
         float s = s0 + (float(k) + 0.5) * u_step;
         if (s >= s1) break;
@@ -236,6 +263,18 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
         }}""")
         else:
             a = " + ".join(f"alpha{o}" for o in ch) if combined else f"alpha{c}"
+            light = ""
+            if lit[c]:   # the normal of the sample (msr_volume.render_cpu), weighted like its colour
+                light = f"""
+            if (tmp > 0.0) {{
+                vec3 g = (textureLod(u_grad{c}, p * u_gtex, 0.0).xyz * 255.0 - 128.0) / 127.0 * u_gscale;
+                float gn = length(g);
+                vec3 n = gn > {LIGHT_EPS} ? g / gn : vec3(0.0);
+                N{c} += tmp * n;""" + (f"""
+                // the light reaching the sample, read SHADOW_OFFSET x a shadow cell's extent along n outwards
+                vec3 off = n * (dot(abs(n), 1.0 / u_shcells) * u_shcells * u_shoff);
+                shade{c} += tmp * (1.0 - u_shadowk * (1.0 - textureLod(u_shadow, p - off, 0.0).r));""" if shadow else "") + """
+            }"""
             src.append(f"""        if (alpha{c} < {SATURATED}{f' && {inside}' if inside else ''}) {{
             float v = textureLod(u_vol{c}, p, 0.0).r;
             float rc = pow(clamp((v - u_cmin{c}) * u_cscale{c}, 0.0, 1.0), u_cgamma{c});
@@ -243,7 +282,7 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
             ra = 1.0 - pow(1.0 - ra, u_alphacorr);
             float tmp = u_weight{c} * max(1.0 - ({a}), 0.0) * ra;
             color{c} += tmp * lut(rc, {c}.0);
-            alpha{c} += tmp;
+            alpha{c} += tmp;{light}
         }}""")
     # with ranges, a channel past the end of its range is finished too
     past = (lambda c: f" || s >= r1{c}") if ranged else (lambda c: "")
@@ -266,6 +305,14 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
 }
 """)
     else:
+        for c in ch:   # 3Dscript lights the accumulated colour before the channel weight
+            if lit[c]:
+                src.append(f"""    {{
+        float dh = dot(N{c}, u_H);
+        float light = u_kd{c} * max(dot(N{c}, u_L), 0.0) + u_ks{c} * (dh > 0.0 ? pow(dh, u_shine{c}) : 0.0);""" + (f"""
+        light *= alpha{c} > 0.0 ? shade{c} / max(alpha{c}, 1e-30) : 1.0;""" if shadow else "") + f"""
+        color{c} = u_ko{c} * color{c} + light * u_tint{c};
+    }}""")
         src.append("    vec3 outc = " + " + ".join(f"u_weight{c} * color{c}" for c in ch) + ";")
         src.append("    float A = clamp(" + " + ".join(f"u_weight{c} * alpha{c}" for c in ch) + ", 0.0, 1.0);")
         src.append("""    vec3 pixc = mix(outc, A * outc, u_dalpha) + (1.0 - A) * u_bg;
@@ -277,10 +324,77 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
 
 def _uniform_names(n: int) -> list[str]:
     names = ["u_M", "u_size", "u_origin", "u_step", "u_alphacorr", "u_maxsteps", "u_bg", "u_dalpha", "u_lut",
-             "u_tex", "u_viewport"]
+             "u_tex", "u_viewport", "u_L", "u_H", "u_gscale", "u_gtex", "u_shadow", "u_shadowk", "u_shcells", "u_shoff"]
     for c in range(n):
         names += [f"u_{k}{c}" for k in ("vol", "cmin", "cscale", "cgamma", "amin", "ascale", "agamma", "weight",
-                                        "lo", "hi", "clip")]
+                                        "lo", "hi", "clip", "grad", "ko", "kd", "ks", "shine", "tint")]
+    return names
+
+
+def shadow_source(n: int, version: str = GLSL_330) -> str:
+    """GLSL of the shadow pass (msr_volume.light_volume) for *n* casting channels.
+
+    Draws an atlas of the shadow volume's z slices (tiles of u_grid.x x u_grid.y, u_cols per row); each
+    fragment is a cell centre q and marches towards the light: samples q + (bias + n + 0.5) * u_step
+    inside the volume box, each channel adds weight * its opacity ramp inside its box, T *= 1 - min(sum, 1).
+    """
+    src = [f"""{version}
+// shadow pass of msr_volume: {n} casting channel(s)
+out vec4 fragColor;
+uniform vec3 u_grid;      // (Ws, Hs, Ds) cells
+uniform float u_cols;     // tiles per atlas row
+uniform vec3 u_step;      // texture-space step towards the light
+uniform float u_zf;       // the box ends at w = z_fraction
+uniform float u_acorr;    // opacity correction of a step
+uniform int u_maxsteps;
+uniform vec4 u_depth;     // model depth of a texture point: dot(xyz, p) + w (near / far clipping)"""]
+    for c in range(n):
+        src.append(f"uniform sampler3D u_vol{c};\n"
+                   f"uniform float u_amin{c}, u_ascale{c}, u_agamma{c}, u_weight{c};\n"
+                   f"uniform vec3 u_lo{c}, u_hi{c};\n"
+                   f"uniform vec2 u_dclip{c};        // its near and far depth (model µm)")
+    src.append("\nbool slab" + _FRAG_FUNCS.split("bool slab", 1)[1])     # slab() only (no lookup table here)
+    src.append(f"""void main() {{
+    vec2 f = floor(gl_FragCoord.xy);
+    float tx = floor(f.x / u_grid.x), ty = floor(f.y / u_grid.y);
+    float k = ty * u_cols + tx;
+    if (k >= u_grid.z) {{
+        fragColor = vec4(1.0);
+        return;
+    }}
+    vec3 q = vec3((f.x - tx * u_grid.x + 0.5) / u_grid.x, (f.y - ty * u_grid.y + 0.5) / u_grid.y,
+                  (k + 0.5) / u_grid.z);
+    float T = 1.0;
+    float s0, s1;
+    if (slab(q, u_step, vec3(0.0), vec3(1.0, 1.0, u_zf), s0, s1)) {{
+        s0 = max(s0, 0.0);
+        for (int n = 0; n < u_maxsteps; ++n) {{
+            float t = {SHADOW_BIAS} + float(n) + 0.5;
+            if (t >= s1 || T < {SHADOW_T_MIN}) break;
+            if (t < s0) continue;
+            vec3 p = q + t * u_step;
+            float dep = dot(u_depth.xyz, p) + u_depth.w;
+            float asum = 0.0;""")
+    for c in range(n):
+        src.append(f"""            if (all(greaterThanEqual(p, u_lo{c})) && all(lessThanEqual(p, u_hi{c}))
+                    && dep >= u_dclip{c}.x && dep < u_dclip{c}.y) {{
+                float v = textureLod(u_vol{c}, p, 0.0).r;
+                float ra = pow(clamp((v - u_amin{c}) * u_ascale{c}, 0.0, 1.0), u_agamma{c});
+                asum += u_weight{c} * (1.0 - pow(1.0 - ra, u_acorr));
+            }}""")
+    src.append("""            T *= 1.0 - min(asum, 1.0);
+        }
+    }
+    fragColor = vec4(T, T, T, 1.0);
+}
+""")
+    return "\n".join(src)
+
+
+def _shadow_uniform_names(n: int) -> list[str]:
+    names = ["u_grid", "u_cols", "u_step", "u_zf", "u_acorr", "u_maxsteps", "u_depth"]
+    for c in range(n):
+        names += [f"u_{k}{c}" for k in ("vol", "amin", "ascale", "agamma", "weight", "lo", "hi", "dclip")]
     return names
 
 
@@ -329,6 +443,23 @@ def _set_data(gl, tex: QtGui.QOpenGLTexture, pixel_format, pixel_type, data: np.
         gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 4)   # GL's default, which Qt's own uploads expect
 
 
+def _error_text(exc: BaseException) -> str:
+    """An exception as "Type: message" (the type alone when the message is empty, e.g. a bare MemoryError)."""
+    text = str(exc).strip()
+    return f"{type(exc).__name__}: {text}" if text else type(exc).__name__
+
+
+def _gradient_note(i: int, why: str) -> str:
+    """The notice for volume channel *i*, whose lighting normals could not be computed (*why*: _error_text)."""
+    return f"Lighting could not be computed for channel {i + 1}: {why}"
+
+
+def _sentence(text: str) -> str:
+    """*text* with closing punctuation (light_notice joins its notes into one text)."""
+    text = text.strip()
+    return text + "." if text and text[-1] not in ".!?…" else text
+
+
 # -----------------------------------------------------------------------------
 # renderer
 # -----------------------------------------------------------------------------
@@ -353,6 +484,24 @@ class GLRenderer:
         self._uploaded: list[np.ndarray] = []
         self._lut = None
         self._lut_data = None
+        self.max_units = 16               # GL_MAX_TEXTURE_IMAGE_UNITS, after initialize()
+        self.max_tex2d = 4096             # GL_MAX_TEXTURE_SIZE, after initialize()
+        # lighting: gradient textures per volume channel, the shadow volume (prepare) and its atlas
+        self._grads: dict[int, tuple[np.ndarray, QtGui.QOpenGLTexture]] = {}
+        self._shadow_progs: dict[int, tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]] = {}
+        self._shadow_tex = None
+        self._shadow_fbo = None
+        self._shadow_key = None           # (settings part, light part) of the shadow texture's content
+        self._shadow_stale = False        # moving: the texture of a slightly older light direction is used
+        self.shadow_ms = 0.0              # time of the last shadow pass
+        self._shadow_cold = False         # ... which linked its program or allocated its images (not a steady time)
+        self.shadow_error: str | None = None
+        self._shadow_failed = None        # key of the last shadow pass that failed (not repeated)
+        self._shadow_link_failed: dict[int, str] = {}
+        self.async_gradients = False      # True: gradients come from a worker; lit channels wait unlit (VolumeView)
+        self._grad_failed: dict[int, tuple[int, str]] = {}   # volume channel -> (data id, message)
+        self._pending, self._units_note, self._want_shadow = False, None, False   # light_notice, last frame
+        self._wanted_lit: dict[int, int] = {}   # ... channels shown and set lit: volume channel -> data id
 
     # -- set-up ---------------------------------------------------------------------
 
@@ -375,6 +524,13 @@ class GLRenderer:
             self.max_3d = v if v > 0 else DEFAULT_MAX_DIM
         except Exception:
             self.max_3d = DEFAULT_MAX_DIM
+        for attr, enum, default in (("max_units", GL_MAX_TEXTURE_IMAGE_UNITS, 16), ("max_tex2d", GL_MAX_TEXTURE_SIZE, 4096)):
+            try:
+                v = gl.glGetIntegerv(enum)
+                v = int(v[0] if isinstance(v, (tuple, list)) else v)
+                setattr(self, attr, v if v > 0 else default)
+            except Exception:
+                setattr(self, attr, default)
         self._vao = QtGui.QOpenGLVertexArrayObject()
         if not self._vao.create():
             self.release()
@@ -408,7 +564,8 @@ class GLRenderer:
         """Largest 3D texture side of the driver (DEFAULT_MAX_DIM before initialize)."""
         return self.max_3d
 
-    def _link(self, fragment: str, n: int) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
+    def _link(self, fragment: str, n: int,
+              names: list[str] | None = None) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
         prog = QtGui.QOpenGLShaderProgram()
         prog.bindAttributeLocation("a_pos", 0)
         if not (prog.addShaderFromSourceCode(QtGui.QOpenGLShader.Vertex, _VERTEX.replace("{version}", self._glsl))
@@ -416,23 +573,28 @@ class GLRenderer:
             log = prog.log().strip()
             sip.delete(prog)     # GL object: delete while the context is current
             raise RuntimeError(f"The 3D view could not compile its shader:\n{log}")
-        return prog, {name: prog.uniformLocation(name) for name in _uniform_names(n)}
+        return prog, {name: prog.uniformLocation(name) for name in (names or _uniform_names(n))}
 
-    def _program(self, n: int, algorithm: str,
-                 ranged: bool = False) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
-        """The ray caster for *n* channels (*ranged*: see fragment_source); RuntimeError if the
-        driver cannot link it.
+    def _program(self, n: int, algorithm: str, ranged: bool = False, lit: tuple[bool, ...] = (),
+                 shadow: bool = False) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
+        """The ray caster for *n* channels (*ranged*, *lit*, *shadow*: see fragment_source); RuntimeError
+        if the driver cannot link it.
 
-        The first request for *n* channels links every algorithm, so a driver problem shows
-        up as soon as that many channels are rendered; a failed link is not retried.
+        The first request for *n* unlit channels links every algorithm, so a driver problem shows
+        up as soon as that many channels are rendered; lit variants are linked one by one.  A
+        failed link is not retried.
         """
         ranged = bool(ranged and n)
-        key = (n, algorithm if n else "", ranged)
+        lit = tuple(bool(x) for x in lit) if n and algorithm != "mip" and any(lit) else ()
+        shadow = bool(shadow and lit)
+        key = (n, algorithm if n else "", ranged, lit, shadow)
         if key not in self._programs and key not in self._failed:
-            for k in ([(n, a, ranged) for a in ALGORITHMS] if n else [(0, "", False)]):
+            keys = [key] if lit else ([(n, a, ranged, (), False) for a in ALGORITHMS] if n
+                                      else [(0, "", False, (), False)])
+            for k in keys:
                 if k not in self._programs and k not in self._failed:
                     try:
-                        self._programs[k] = self._link(fragment_source(n, k[1], self._glsl, ranged), n)
+                        self._programs[k] = self._link(fragment_source(n, k[1], self._glsl, ranged, k[3], k[4]), n)
                     except RuntimeError as exc:
                         self._failed[k] = str(exc)
         if key in self._failed:
@@ -446,7 +608,9 @@ class GLRenderer:
         arrays = [c.data for c in volume.channels] if volume is not None else []
         if len(arrays) == len(self._uploaded) and all(a is b for a, b in zip(arrays, self._uploaded)):
             return
+        failed = {i: f for i, f in self._grad_failed.items() if i < len(arrays) and f[0] == id(arrays[i])}
         self.release_volume()
+        self._grad_failed = failed   # recorded for these arrays (compute_lighting before the upload): kept
         try:
             for a in arrays:
                 self._textures.append(self._texture3d(a))
@@ -456,12 +620,17 @@ class GLRenderer:
         self._uploaded = arrays
 
     def _texture3d(self, data: np.ndarray) -> QtGui.QOpenGLTexture:
+        """A linear, clamped 3D texture of (Z, Y, X) data, or of (Z, Y, X, 4) uint8 as RGBA8 (gradients)."""
         gl = self.gl
-        if data.dtype not in _TEX_FORMATS:
-            data = data.astype(np.float32)
-        data = np.ascontiguousarray(data)
-        fmt, ptype = _TEX_FORMATS[data.dtype]
-        d, h, w = data.shape
+        if data.ndim == 4:
+            data = np.ascontiguousarray(data, dtype=np.uint8)
+            fmt, ptype, pfmt = QtGui.QOpenGLTexture.RGBA8_UNorm, QtGui.QOpenGLTexture.UInt8, QtGui.QOpenGLTexture.RGBA
+        else:
+            if data.dtype not in _TEX_FORMATS:
+                data = data.astype(np.float32)
+            data = np.ascontiguousarray(data)
+            (fmt, ptype), pfmt = _TEX_FORMATS[data.dtype], QtGui.QOpenGLTexture.Red
+        d, h, w = data.shape[:3]
         for _ in range(16):          # clear stale errors so the check below is about this upload
             if not gl.glGetError():
                 break
@@ -469,8 +638,8 @@ class GLRenderer:
         tex.setFormat(fmt)
         tex.setSize(w, h, d)
         tex.setMipLevels(1)
-        tex.allocateStorage(QtGui.QOpenGLTexture.Red, ptype)
-        _set_data(gl, tex, QtGui.QOpenGLTexture.Red, ptype, data)
+        tex.allocateStorage(pfmt, ptype)
+        _set_data(gl, tex, pfmt, ptype, data)
         tex.setMinMagFilters(QtGui.QOpenGLTexture.Linear, QtGui.QOpenGLTexture.Linear)
         tex.setWrapMode(QtGui.QOpenGLTexture.ClampToEdge)
         err = gl.glGetError()
@@ -489,6 +658,237 @@ class GLRenderer:
             return
         _set_data(self.gl, self._lut, QtGui.QOpenGLTexture.RGBA, QtGui.QOpenGLTexture.UInt8, data)
         self._lut_data = data
+
+    # -- lighting and shadows ---------------------------------------------------------
+
+    def _gradient_ready(self, volume: Volume, i: int) -> bool:
+        """True if channel *i* can be drawn lit now: its gradient did not fail, and with async_gradients it is
+        computed already (a worker computes it meanwhile; the channel is drawn unlit until then)."""
+        vc = volume.channels[i]
+        failed = self._grad_failed.get(i)
+        if failed is not None and failed[0] == id(vc.data):
+            return False
+        return not self.async_gradients or vc.gradient is not None
+
+    def _gradient(self, volume: Volume, i: int) -> QtGui.QOpenGLTexture | None:
+        """The gradient texture of volume channel *i* (msr_volume.channel_gradient), uploaded once per array;
+        None if it is not ready (_gradient_ready) or could not be made (the reason: light_notice)."""
+        if not self._gradient_ready(volume, i):
+            return None
+        vc = volume.channels[i]
+        try:
+            g = channel_gradient(vc)
+            have = self._grads.get(i)
+            if have is not None and have[0] is g:
+                return have[1]
+            if have is not None:
+                have[1].destroy()
+                del self._grads[i]
+            tex = self._texture3d(g)
+        except Exception as exc:    # out of memory etc.: this channel is drawn unlit
+            self._grad_failed[i] = (id(vc.data), _gradient_note(i, _error_text(exc)))
+            return None
+        self._grads[i] = (g, tex)
+        return tex
+
+    def _light_frame(self, channels: list[ChannelSettings], settings: RenderSettings, camera: Camera,
+                     volume: Volume | None, active: list[int]):
+        """(lit flags per active channel, LightSetup, shadow) for this frame, as draw() and prepare() agree:
+        shadow = ((settings key, light key), ShadowSetup, casters) when shadows are wanted, else None.
+
+        Lighting needs a texture unit per lit channel after the volumes and the lookup table (and the shadow
+        volume when shadows are wanted); channels beyond the driver's units are drawn unlit (light_notice).
+        The settings key holds what a shadow volume is made of (data, boxes, clipping, grid), the light key
+        what changes while the view moves (light direction, opacity): see prepare."""
+        self._pending, self._units_note, self._want_shadow, self._wanted_lit = False, None, False, {}
+        algorithm = settings.algorithm if settings.algorithm in ALGORITHMS else "independent"
+        if not active or volume is None or algorithm == "mip":
+            return (), None, None
+        wanted = [channels[i].lit() for i in active]
+        self._wanted_lit = {i: id(volume.channels[i].data) for w, i in zip(wanted, active) if w}
+        lit = [w and self._gradient_ready(volume, i) for w, i in zip(wanted, active)]
+        self._pending = self.async_gradients and any(
+            w and volume.channels[i].gradient is None
+            and self._grad_failed.get(i, (None, ""))[0] != id(volume.channels[i].data)
+            for w, i in zip(wanted, active))
+        strength = min(max(float(settings.shadow_strength), 0.0), 1.0)
+        want_shadow = bool(settings.shadows) and strength > 0.0
+        room = self.max_units - len(active) - 1 - (1 if want_shadow else 0)
+        dropped = 0
+        for j in range(len(lit)):
+            if lit[j]:
+                if room > 0:
+                    room -= 1
+                else:
+                    lit[j] = False
+                    dropped += 1
+        if dropped:   # the channels lit in the end (also without those whose normals are pending or failed)
+            self._units_note = (f"Lighting is drawn for {sum(lit)} of {sum(wanted)} channels: this "
+                                f"graphics driver has {self.max_units} texture units.")
+        if not any(lit):
+            return (), None, None
+        ls = light_setup(camera, volume, settings)
+        if not want_shadow:
+            return tuple(lit), ls, None
+        self._want_shadow = True
+        sh = shadow_setup(volume, ls.L, camera)
+        casters = shadow_casters(volume, channels, active, settings)
+        clipped = any(near > -math.inf or far < math.inf for _, _, _, near, far in casters)
+        base = (tuple(id(volume.channels[i].data) for i, *_ in casters),
+                tuple((tuple(float(v) for v in lo), tuple(float(v) for v in hi), float(near), float(far))
+                      for _, lo, hi, near, far in casters),
+                sh.shape, sh.zf)
+        light = (tuple((float(channels[i].amin), float(channels[i].amax), float(channels[i].agamma),
+                        float(channels[i].weight)) for i, *_ in casters),
+                 tuple(round(float(v), 12) for v in sh.step), round(float(sh.alphacorr), 12), sh.max_steps,
+                 tuple(round(float(v), 9) for v in sh.depth) if clipped else ())
+        return tuple(lit), ls, ((base, light), sh, casters)
+
+    def light_notice(self) -> str:
+        """Why lighting is not drawn as set right now ("" if it is): gradients being computed or failed, a
+        failed shadow pass, channels beyond the texture units.  As of the last frame: a failed gradient only while
+        its channel is shown and set lit."""
+        notes = ["Computing the lighting…"] if self._pending else []
+        notes += [msg for i, (did, msg) in sorted(self._grad_failed.items()) if self._wanted_lit.get(i) == did]
+        if self._want_shadow and self.shadow_error:
+            notes.append(f"Shadows could not be drawn: {self.shadow_error}")
+        if self._units_note:
+            notes.append(self._units_note)
+        return " ".join(dict.fromkeys(_sentence(n) for n in notes))
+
+    def prepare(self, channels: list[ChannelSettings], settings: RenderSettings, camera: Camera,
+                volume: Volume | None, interactive: bool = False) -> None:
+        """Before a frame, with no output framebuffer bound yet: upload the gradients of the lit channels
+        and compute the shadow volume if its key changed (the pass binds framebuffers of its own).
+
+        While the view moves (*interactive*), a shadow pass slower than SHADOW_LIVE_MS is not repeated when
+        only the light direction or the opacity changed: the frame uses the last shadow volume, the settled
+        frame a new one.  The time of a pass that linked its program or allocated its images does not count
+        (the driver's first draw with a new program can take several times as long): a settled frame repeats
+        such a pass when it was slow, to time it.  A failed pass is not repeated for the same settings
+        (light_notice says why)."""
+        self._shadow_stale = False
+        if self.gl is None or volume is None or not self._uploaded:
+            return
+        active = [i for i in rendered_channels(channels, volume) if i < len(self._textures)]
+        lit, ls, shadow = self._light_frame(channels, settings, camera, volume, active)
+        for j, i in enumerate(active):
+            if lit and lit[j]:
+                self._gradient(volume, i)
+        if shadow is None:
+            return
+        key, sh, casters = shadow
+        if key == self._shadow_key:
+            return
+        failed = self._shadow_failed
+        if failed is not None and (failed == key or (interactive and failed[0] == key[0])):
+            return
+        if (interactive and self._shadow_key is not None and self._shadow_key[0] == key[0]
+                and self.shadow_ms > SHADOW_LIVE_MS and not self._shadow_cold):
+            self._shadow_stale = True
+            return
+        try:
+            self._shadow_pass(volume, channels, sh, casters)
+            if self._shadow_cold and self.shadow_ms > SHADOW_LIVE_MS and not interactive:
+                if self.shadow_ms < 4.0 * SHADOW_LIVE_MS:   # the steady time may be below the limit: measure it
+                    self._shadow_pass(volume, channels, sh, casters)
+                else:                                       # far above it also when warm: no second pass
+                    self._shadow_cold = False
+            self._shadow_key, self._shadow_failed, self.shadow_error = key, None, None
+        except Exception as exc:     # drawn without shadows; light_notice says why
+            self._shadow_key, self._shadow_failed, self.shadow_error = None, key, str(exc)
+
+    def _shadow_pass(self, volume: Volume, channels: list[ChannelSettings], sh, casters) -> None:
+        """Render the shadow volume (shadow_source) into an atlas of its z slices and copy each slice into the
+        3D texture (glCopyTexSubImage3D: both function tables have it; no 3D framebuffer attachments)."""
+        gl = self.gl
+        for _ in range(16):          # clear stale errors so the check below is about this pass
+            if not gl.glGetError():
+                break
+        ds, hs, ws = sh.shape
+        cols = max(1, math.ceil(math.sqrt(ds)))
+        if cols * ws > self.max_tex2d:
+            cols = max(1, self.max_tex2d // ws)
+        rows = -(-ds // cols)
+        aw, ah = cols * ws, rows * hs
+        if aw > self.max_tex2d or ah > self.max_tex2d:
+            raise RuntimeError(f"the shadow volume needs a {aw} x {ah} image")
+        tex, cold = self._shadow_tex, False     # cold: a new program (the driver compiles it at its first draw)
+        if tex is None or (tex.width(), tex.height(), tex.depth()) != (ws, hs, ds):
+            if tex is not None:
+                tex.destroy()
+            tex = QtGui.QOpenGLTexture(QtGui.QOpenGLTexture.Target3D)
+            tex.setFormat(QtGui.QOpenGLTexture.RGBA8_UNorm)
+            tex.setSize(ws, hs, ds)
+            tex.setMipLevels(1)
+            tex.allocateStorage(QtGui.QOpenGLTexture.RGBA, QtGui.QOpenGLTexture.UInt8)
+            tex.setMinMagFilters(QtGui.QOpenGLTexture.Linear, QtGui.QOpenGLTexture.Linear)
+            tex.setWrapMode(QtGui.QOpenGLTexture.ClampToEdge)
+            self._shadow_tex = tex
+            self._shadow_key = None
+        fbo = self._shadow_fbo
+        if fbo is None or fbo.width() != aw or fbo.height() != ah:
+            if fbo is not None:
+                sip.delete(fbo)
+            fmt = QtGui.QOpenGLFramebufferObjectFormat()
+            fmt.setAttachment(QtGui.QOpenGLFramebufferObject.NoAttachment)
+            fmt.setInternalTextureFormat(GL_RGBA8)
+            fbo = self._shadow_fbo = QtGui.QOpenGLFramebufferObject(aw, ah, fmt)
+        n = len(casters)
+        if n in self._shadow_link_failed:
+            raise RuntimeError(self._shadow_link_failed[n])
+        if n not in self._shadow_progs:
+            cold = True
+            try:
+                self._shadow_progs[n] = self._link(shadow_source(n, self._glsl), n, _shadow_uniform_names(n))
+            except RuntimeError as exc:
+                self._shadow_link_failed[n] = str(exc)
+                raise
+        prog, loc = self._shadow_progs[n]
+        t0 = time.perf_counter()     # the pass itself (not a first link or allocation): SHADOW_LIVE_MS
+        if not fbo.isValid() or not fbo.bind():
+            raise RuntimeError(f"OpenGL could not create the {aw} x {ah} shadow image")
+        try:
+            self._reset_state()
+            prog.bind()
+            gl.glUniform3f(loc["u_grid"], float(ws), float(hs), float(ds))
+            gl.glUniform1f(loc["u_cols"], float(cols))
+            gl.glUniform3f(loc["u_step"], *[float(v) for v in sh.step])
+            gl.glUniform1f(loc["u_zf"], float(sh.zf))
+            gl.glUniform1f(loc["u_acorr"], float(sh.alphacorr))
+            gl.glUniform1i(loc["u_maxsteps"], int(sh.max_steps))
+            gl.glUniform4f(loc["u_depth"], *[float(v) for v in sh.depth])
+            for j, (i, lo, hi, near, far) in enumerate(casters):
+                cs, vs = channels[i], volume.channels[i].value_scale
+                self._textures[i].bind(j)
+                gl.glUniform1i(loc[f"u_vol{j}"], j)
+                gl.glUniform1f(loc[f"u_amin{j}"], float(cs.amin / vs))
+                gl.glUniform1f(loc[f"u_ascale{j}"], float(vs / max(cs.amax - cs.amin, TF_EPS)))
+                gl.glUniform1f(loc[f"u_agamma{j}"], float(cs.agamma))
+                gl.glUniform1f(loc[f"u_weight{j}"], float(cs.weight))
+                gl.glUniform3f(loc[f"u_lo{j}"], *[float(v) for v in lo])
+                gl.glUniform3f(loc[f"u_hi{j}"], *[float(v) for v in hi])
+                gl.glUniform2f(loc[f"u_dclip{j}"], float(max(near, -_FAR)), float(min(far, _FAR)))
+            self._vao.bind()
+            for r in range(rows):           # a row of tiles per draw call (GPU watchdog)
+                gl.glViewport(0, r * hs, aw, hs)
+                gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+                gl.glFlush()
+            self._vao.release()
+            prog.release()
+            gl.glActiveTexture(GL_TEXTURE0)
+            tex.bind(0)
+            for k in range(ds):             # the atlas tile of slice k -> layer k of the 3D texture
+                gl.glCopyTexSubImage3D(GL_TEXTURE_3D, 0, 0, 0, k, (k % cols) * ws, (k // cols) * hs, ws, hs)
+            tex.release(0)
+            gl.glFinish()
+        finally:
+            fbo.release()
+            gl.glActiveTexture(GL_TEXTURE0)
+        err = gl.glGetError()
+        if err:
+            raise RuntimeError(f"OpenGL error 0x{err:04x} in the shadow pass")
+        self.shadow_ms, self._shadow_cold = (time.perf_counter() - t0) * 1000.0, cold
 
     # -- drawing --------------------------------------------------------------------
 
@@ -518,9 +918,21 @@ class GLRenderer:
         active = [i for i in active if i < len(self._textures)]
         algorithm = settings.algorithm if settings.algorithm in ALGORITHMS else "independent"
         ranges = [channel_range(settings, channels[i], volume, camera.zoom) for i in active]
-        prog, loc = self._program(len(active), algorithm, not ranges_shared(ranges))
-        if active:   # LUT data first: setData may bind the texture to the active unit
+        lit, ls, shadow = self._light_frame(channels, settings, camera, volume, active)
+        grads = {}
+        if active:   # LUT and gradient data first: setData may bind the texture to the active unit
             self._set_luts([channels[i].lut_table() for i in active])
+            for j, i in enumerate(active):
+                if lit and lit[j]:
+                    tex = self._gradient(volume, i)
+                    if tex is not None:
+                        grads[j] = tex
+        lit = tuple(j in grads for j in range(len(active))) if grads else ()   # a failed upload: unlit
+        use_shadow = bool(grads and shadow is not None and self._shadow_tex is not None
+                          and self._shadow_key is not None
+                          and (self._shadow_key == shadow[0]
+                               or (self._shadow_stale and self._shadow_key[0] == shadow[0][0])))
+        prog, loc = self._program(len(active), algorithm, not ranges_shared(ranges), lit, use_shadow)
         prog.bind()
         try:
             bg = [float(min(max(c, 0.0), 1.0)) for c in settings.background[:3]]
@@ -554,6 +966,33 @@ class GLRenderer:
                     gl.glUniform1f(loc[f"u_weight{k}"], float(cs.weight))
                 self._lut.bind(len(active))
                 gl.glUniform1i(loc["u_lut"], len(active))
+                if grads:     # lighting: units after the lookup table (shadow volume, then the gradients)
+                    gl.glUniform3f(loc["u_L"], *[float(v) for v in ls.L])
+                    gl.glUniform3f(loc["u_H"], *[float(v) for v in ls.H])
+                    gl.glUniform3f(loc["u_gscale"], *[float(v) for v in ls.gscale])
+                    gl.glUniform3f(loc["u_gtex"], *[float(v) for v in ls.gtex])
+                    unit = len(active) + 1
+                    if shadow is not None:    # its unit is reserved when shadows are wanted (_light_frame)
+                        if use_shadow:
+                            sh = shadow[1]
+                            self._shadow_tex.bind(unit)
+                            gl.glUniform1i(loc["u_shadow"], unit)
+                            gl.glUniform1f(loc["u_shadowk"], min(max(float(settings.shadow_strength), 0.0), 1.0))
+                            gl.glUniform3f(loc["u_shcells"], *[float(v) for v in sh.cells])
+                            gl.glUniform3f(loc["u_shoff"], *[float(SHADOW_OFFSET / n) for n in
+                                                             (sh.shape[2], sh.shape[1], sh.shape[0])])
+                        unit += 1
+                    for j, tex in grads.items():
+                        cs = channels[active[j]]
+                        ko, kd, ks, shin = cs.light_coefficients()
+                        tex.bind(unit)
+                        gl.glUniform1i(loc[f"u_grad{j}"], unit)
+                        gl.glUniform1f(loc[f"u_ko{j}"], float(ko))
+                        gl.glUniform1f(loc[f"u_kd{j}"], float(kd))
+                        gl.glUniform1f(loc[f"u_ks{j}"], float(ks))
+                        gl.glUniform1f(loc[f"u_shine{j}"], float(shin))
+                        gl.glUniform3f(loc[f"u_tint{j}"], *[float(v) for v in cs.light_tint()])
+                        unit += 1
             self._vao.bind()
             gl.glDrawArrays(GL_TRIANGLES, 0, 3)
             self._vao.release()
@@ -584,29 +1023,41 @@ class GLRenderer:
                         volume: Volume | None, w: int, h: int, step_scale: float = 1.0) -> QtGui.QImage:
         """Ray cast into a framebuffer object of w x h, in strips of STRIP_ROWS rows, and read it back (RGB32)."""
         w, h = max(1, int(w)), max(1, int(h))
-        fmt = QtGui.QOpenGLFramebufferObjectFormat()
-        fmt.setAttachment(QtGui.QOpenGLFramebufferObject.NoAttachment)
-        fmt.setInternalTextureFormat(GL_RGBA8)
-        fbo = QtGui.QOpenGLFramebufferObject(w, h, fmt)
+        sync, self.async_gradients = self.async_gradients, False   # an exported image is always fully lit
         try:
-            if not fbo.isValid() or not fbo.bind():
-                raise RuntimeError(f"OpenGL could not create a {w} x {h} image")
-            for y0 in range(0, h, STRIP_ROWS):
-                self.draw(channels, settings, camera, volume, w, h, step_scale, rows=(y0, min(STRIP_ROWS, h - y0)))
-                self.gl.glFinish()
-            img = fbo.toImage()
-            fbo.release()
+            self.prepare(channels, settings, camera, volume)     # before our framebuffer is bound
+            fmt = QtGui.QOpenGLFramebufferObjectFormat()
+            fmt.setAttachment(QtGui.QOpenGLFramebufferObject.NoAttachment)
+            fmt.setInternalTextureFormat(GL_RGBA8)
+            fbo = QtGui.QOpenGLFramebufferObject(w, h, fmt)
+            try:
+                if not fbo.isValid() or not fbo.bind():
+                    raise RuntimeError(f"OpenGL could not create a {w} x {h} image")
+                for y0 in range(0, h, STRIP_ROWS):
+                    self.draw(channels, settings, camera, volume, w, h, step_scale,
+                              rows=(y0, min(STRIP_ROWS, h - y0)))
+                    self.gl.glFinish()
+                img = fbo.toImage()
+                fbo.release()
+            finally:
+                sip.delete(fbo)      # GL object: delete while the context is current
         finally:
-            sip.delete(fbo)      # GL object: delete while the context is current
+            self.async_gradients = sync
         return img.convertToFormat(QtGui.QImage.Format_RGB32)
 
     # -- clean-up -------------------------------------------------------------------
 
     def release_volume(self) -> None:
-        """Delete the volume textures."""
+        """Delete the volume textures (and the gradient and shadow textures made from them)."""
         for t in self._textures:
             t.destroy()
-        self._textures, self._uploaded = [], []
+        for _, t in self._grads.values():
+            t.destroy()
+        if self._shadow_tex is not None:
+            self._shadow_tex.destroy()
+        self._textures, self._uploaded, self._grads, self._shadow_tex = [], [], {}, None
+        self._shadow_key, self._shadow_stale, self._shadow_failed, self._grad_failed = None, False, None, {}
+        self.shadow_error = None
 
     def release(self) -> None:
         """Delete every GL resource (the context must be current)."""
@@ -619,9 +1070,13 @@ class GLRenderer:
             self._vao.destroy()
         if self._vbo is not None:
             self._vbo.destroy()
-        for prog, _ in list(self._programs.values()) + ([self._copy] if self._copy else []):
+        if self._shadow_fbo is not None:
+            sip.delete(self._shadow_fbo)
+        for prog, _ in (list(self._programs.values()) + list(self._shadow_progs.values())
+                        + ([self._copy] if self._copy else [])):
             sip.delete(prog)
         self._programs, self._copy, self._vao, self._vbo, self._lut, self._lut_data = {}, None, None, None, None, None
+        self._shadow_progs, self._shadow_fbo, self._shadow_link_failed = {}, None, {}
         self._failed = {}
         self.gl = None
 
@@ -830,6 +1285,7 @@ class VolumeView(QtWidgets.QOpenGLWidget):
 
     cameraChanged = QtCore.pyqtSignal()        # after a drag release, wheel, key, preset or set_volume
     glReady = QtCore.pyqtSignal(bool, str)     # GL initialised: ok, renderer description or error text
+    lightNotice = QtCore.pyqtSignal(str)       # why lighting is not drawn as set ("" when it is): GLRenderer.light_notice
 
     _KEYS = {Qt.Key_R, Qt.Key_Home, Qt.Key_F, Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
              Qt.Key_Plus, Qt.Key_Minus, Qt.Key_Equal}
@@ -841,9 +1297,15 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         self.camera = Camera()
         self.volume: Volume | None = None
         self.renderer = GLRenderer()
+        self.renderer.async_gradients = True   # lighting normals in a worker (GradientThread), not in paintGL
+        self._gradient_thread: GradientThread | None = None
+        self._new_volume = False      # set_volume gave another volume, not drawn yet
+        self._final_frame = False     # settings_changed / set_camera with final (animation preview), not drawn yet
+        self._light_notice = ""
         self.last_frame_ms = 0.0      # GPU time of the last frame (glFinish), any quality
         self.last_pass = ""           # "full", "interactive" (larger steps) or "half" (half resolution)
         self.upload_ms = 0.0          # time of the last texture upload
+        self.prepare_ms = 0.0         # time of the last GLRenderer.prepare that did work (gradients, shadows)
         self.preview = "fast"         # passes while the view changes (PREVIEW_MODES, set_preview)
         self.z_scale = 1.0            # z display factor of every volume shown (set_z_scale)
         self._gl_error: str | None = None
@@ -871,11 +1333,16 @@ class VolumeView(QtWidgets.QOpenGLWidget):
     def set_volume(self, volume: Volume | None, channels: list[ChannelSettings], keep_view: bool = False) -> None:
         """Show *volume* with *channels* (one per volume channel); the 3D preset unless the view is kept.
 
-        The volume gets the view's z_scale.
+        The volume gets the view's z_scale.  The lighting normals still being computed for another volume are
+        not computed further.
         """
         old = self.volume
         if volume is not None:
             volume.z_scale = self.z_scale
+        if volume is not old:
+            self._cancel_gradients()
+            self._new_volume = volume is not None
+            self._final_frame = False   # a final frame asked for the old volume (the animation asks after this)
         self.volume = volume
         self.channels = list(channels)
         self._upload_error = self._draw_error = None
@@ -891,7 +1358,7 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         """Repaint after the caller edited channels / settings / camera in place (and try to draw again).
 
         Coarser passes first (see the class), unless *final*: then the next frame is at
-        full quality (animation preview).
+        full quality (animation preview) and lit at once, like a rendered frame (compute_lighting).
         """
         self._draw_error = None
         self._redraw(final)
@@ -946,6 +1413,7 @@ class VolumeView(QtWidgets.QOpenGLWidget):
     def _redraw(self, final: bool) -> None:
         if final:
             self._settle.stop()
+            self._final_frame = True
             self.update()
         else:
             self._burst()
@@ -1013,6 +1481,7 @@ class VolumeView(QtWidgets.QOpenGLWidget):
 
     def release(self) -> None:
         """Drop the volume and its textures (the file was closed); channels and settings stay."""
+        self._cancel_gradients()     # no wait: the thread holds its own references to the data it reads
         self.volume = None
         self._upload_error = self._draw_error = None
         if self.renderer.gl is not None and self.context() is not None and self.context().isValid():
@@ -1058,6 +1527,75 @@ class VolumeView(QtWidgets.QOpenGLWidget):
             self._fitted()
             self.cameraChanged.emit()
 
+    def compute_lighting(self) -> None:
+        """Compute the lighting normals of the lit channels shown now, in the GUI thread (animation frames are lit
+        and shadowed like rendered ones; otherwise a GradientThread computes them while the channels are drawn
+        unlit), under a wait cursor.  A channel whose normals cannot be computed is drawn unlit (lightNotice says
+        why)."""
+        volume = self.volume
+        missing = self._missing_gradients(volume)
+        if not missing:
+            return
+        self._cancel_gradients()     # it would compute the same normals
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            for i in missing:
+                vc = volume.channels[i]
+                try:
+                    channel_gradient(vc)
+                except Exception as exc:     # out of memory etc.
+                    self.renderer._grad_failed[i] = (id(vc.data), _gradient_note(i, _error_text(exc)))
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+
+    def _missing_gradients(self, volume: Volume | None) -> list[int]:
+        """The lit channels shown whose lighting normals are not computed yet (and did not fail)."""
+        if volume is None or self.settings.algorithm == "mip":
+            return []
+        failed = {did for did, _ in self.renderer._grad_failed.values()}
+        return [i for i in rendered_channels(self.channels, volume)
+                if self.channels[i].lit() and volume.channels[i].gradient is None
+                and id(volume.channels[i].data) not in failed]
+
+    def _cancel_gradients(self) -> None:
+        """Stop the GradientThread after its current slab, without waiting (_GRADIENT_THREADS keeps it until it
+        has ended)."""
+        th, self._gradient_thread = self._gradient_thread, None
+        if th is not None:
+            th.cancel()
+
+    def _start_gradients(self, volume: Volume | None) -> None:
+        """Lit channels whose lighting normals are missing: compute them in a GradientThread, one at a time;
+        the view redraws when it is done (meanwhile those channels are drawn unlit: "Computing the lighting…")."""
+        if volume is None or self._gradient_thread is not None or self.renderer.gl is None:
+            return
+        missing = [volume.channels[i] for i in self._missing_gradients(volume)]
+        if not missing:
+            return
+        th = GradientThread(missing)
+        th.finished.connect(lambda th=th: self._gradients_done(th))
+        self._gradient_thread = th
+        _GRADIENT_THREADS.add(th)
+        app = QtWidgets.QApplication.instance()
+        if app is not None and not getattr(app, "_msr_gradient_wait", False):
+            app._msr_gradient_wait = True
+            app.aboutToQuit.connect(wait_gradient_threads)
+        th.start()
+
+    def _gradients_done(self, th: GradientThread) -> None:
+        _GRADIENT_THREADS.discard(th)
+        th.deleteLater()
+        if sip.isdeleted(self):
+            return
+        if self._gradient_thread is th:
+            self._gradient_thread = None
+        if th.errors and self.volume is not None and not th.cancelled:   # cancelled: its data may be gone (ids reused)
+            for i, vc in enumerate(self.volume.channels):
+                msg = th.errors.get(id(vc.data))
+                if msg:
+                    self.renderer._grad_failed[i] = (id(vc.data), _gradient_note(i, msg))
+        self.update()
+
     def _upload(self) -> None:
         t0 = time.perf_counter()
         self.renderer.upload(self.volume)
@@ -1097,7 +1635,21 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         """Ray cast the frame (w x h device pixels): coarser passes while the view changes, else full quality."""
         interactive = self._press is not None or self._settle.isActive()
         gl = self.renderer.gl
+        if self._final_frame and not interactive and volume is not None:
+            self.compute_lighting()   # an animation preview frame: lit at once, like a rendered frame
+        self._final_frame = self._new_volume = False
+        self._start_gradients(volume)
+        # gradients and the shadow volume, before any framebuffer of our own is bound (_draw_half); timed apart
+        # from the frame (as _upload), so a one-time cost does not send the next interaction to coarse passes
+        tp = time.perf_counter()
+        self.renderer.prepare(self.channels, self.settings, self.camera, volume, interactive)
         t0 = time.perf_counter()
+        if (t0 - tp) * 1000.0 > 0.5:
+            self.prepare_ms = (t0 - tp) * 1000.0
+        notice = self.renderer.light_notice() if volume is not None else ""
+        if notice != self._light_notice:
+            self._light_notice = notice
+            QtCore.QTimer.singleShot(0, lambda n=notice: self.lightNotice.emit(n))   # not from inside paintGL
         if interactive and self.preview != "full" and self._full_ms > FAST_FRAME_MS and volume is not None:
             step = INTERACTIVE_STEP if self.preview == "fast" else 1.0
             if self._full_ms > SLOW_FRAME_MS or self.preview == "smooth":
@@ -1243,6 +1795,51 @@ class VolumeView(QtWidgets.QOpenGLWidget):
 # loading
 # -----------------------------------------------------------------------------
 
+_GRADIENT_THREADS: set = set()     # running GradientThreads, also cancelled ones (no Qt parent: a view may go away
+                                   # before they end, and a running QThread must not be destroyed)
+
+
+class GradientThread(QtCore.QThread):
+    """msr_volume.channel_gradient of some channels in the background (lighting normals; never touches GL).
+    errors: id(channel data) -> message, for channels that could not be computed (e.g. out of memory).
+    cancel() stops it before the next slab of a channel (msr_volume.set_gradient_cancel)."""
+
+    def __init__(self, channels: list):
+        super().__init__()
+        self.channels = list(channels)
+        self.errors: dict[int, str] = {}
+        self.cancelled = False
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    def run(self) -> None:
+        set_gradient_cancel(lambda: self.cancelled)
+        try:
+            for vc in self.channels:
+                if self.cancelled:
+                    break
+                try:
+                    channel_gradient(vc)
+                except InterruptedError:     # cancel(): the channel stays without normals
+                    break
+                except Exception as exc:     # drawn unlit; VolumeView passes the reason to the renderer's notice
+                    self.errors[id(vc.data)] = _error_text(exc)
+        finally:
+            set_gradient_cancel(None)
+            self.channels = []
+
+
+def wait_gradient_threads(ms: int = 30000) -> None:
+    """Cancel the running GradientThreads and wait until they have stopped (before the application quits: a
+    running QThread must not be destroyed)."""
+    threads = list(_GRADIENT_THREADS)
+    for t in threads:
+        t.cancel()
+    for t in threads:
+        t.wait(ms)
+
+
 class VolumeLoadThread(QtCore.QThread):
     """msr_volume.load_volume in the background (no GL here: the view uploads in the GUI thread)."""
 
@@ -1251,10 +1848,11 @@ class VolumeLoadThread(QtCore.QThread):
     failed = QtCore.pyqtSignal(str)           # "ExceptionType: message"
 
     def __init__(self, sources: list, index: tuple, *, max_dim: int = DEFAULT_MAX_DIM, budget: int = DEFAULT_BUDGET,
-                 factor: tuple[int, int, int] | None = None, key=None, parent=None):
+                 factor: tuple[int, int, int] | None = None, key=None, reverse_z: bool = False, parent=None):
         super().__init__(parent)
         self.sources, self.index = list(sources), tuple(index)
         self.max_dim, self.budget, self.factor = max_dim, budget, factor
+        self.reverse_z = bool(reverse_z)   # planes last to first (Flip upward scans)
         self.key = key                 # the caller's identifier of this load
         self._cancel = False
         self._last_emit = 0.0
@@ -1271,7 +1869,8 @@ class VolumeLoadThread(QtCore.QThread):
     def run(self) -> None:
         try:
             volume = load_volume(self.sources, self.index, max_dim=self.max_dim, budget=self.budget,
-                                 factor=self.factor, progress=self._progress, cancelled=lambda: self._cancel)
+                                 factor=self.factor, progress=self._progress, cancelled=lambda: self._cancel,
+                                 reverse_z=self.reverse_z)
             self.done.emit(None if self._cancel else volume)
         except InterruptedError:
             self.done.emit(None)

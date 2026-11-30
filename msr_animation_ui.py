@@ -9,7 +9,7 @@ speaks the animation language of the Fiji plugin 3Dscript (msr_animation.py):
 
 * completion with 3Dscript's offers, keys as in VS Code: the offers open by themselves while a word
   is typed (and with Ctrl+K or Ctrl+Space anywhere); Up / Down / PgUp / PgDn choose, Enter or Tab
-  inserts the chosen offer, Esc closes; the list closes when the word ends (a blank, unless a
+  inserts the chosen offer, so does a click on an offer, Esc closes; the list closes when the word ends (a blank, unless a
   keyword of several words goes on), so Enter at the end of a line or after a blank is a line
   break, and so is Enter on an offer that only repeats the word typed.  Nothing is inserted by
   itself unless Auto-insert is on (toolbar and Edit menu, off by default): then it works as in
@@ -47,8 +47,9 @@ How a frame maps onto the 3D view (FrameMapper)
   window stops following the colour window when the script sets alpha); colour / 255 with no
   LUT when "lookup table" is 0, the channel's own LUT while it is 1; weight; bounding box (voxel
   indices of the source data) -> ChannelSettings.crop; front/back clipping (3Dscript's depth in
-  input voxels along the view ray from the volume centre) -> near/far in µm.  Lighting is kept
-  but not rendered (one note).
+  input voxels along the view ray from the volume centre) -> near/far in µm; lighting (0..1),
+  object / diffuse / specular light and shininess -> use_light, light_weight, k_* (drawn as in
+  3Dscript in the transparency modes; the light's direction and shadows come from the 3D tab).
 * globals: background colour, rendering algorithm (< 0 maximum intensity, rounded 0 independent,
   >= 1 combined), scale bar and bounding box properties, time point (loaded through the host when
   its rounded value changes).
@@ -102,7 +103,7 @@ from msr_widgets import qimage_to_rgb, rgb_to_qimage
 AUTO_DELAY_MS = 150          # completion opens this long after a typed letter (Auto-insert: also a blank, Enter)
 CHAIN_LIMIT = 24             # completions inserted one after another without a key press (Auto-insert)
 LIVE_DELAY_MS = 300          # an edited script is evaluated in a session this long after the last edit
-COMPLETION_HINT = "Enter or Tab inserts · Esc closes"   # in the completion list while Auto-insert is off
+COMPLETION_HINT = "Enter, Tab or a click inserts · Esc closes"   # in the completion list while Auto-insert is off
 
 
 def _word_char(ch: str) -> bool:
@@ -121,8 +122,9 @@ ALGORITHM_VALUES = {"independent": 0.0, "combined": 1.0, "mip": -1.0}
 DEFAULT_SCRIPT = ("// 3D animation in the language of 3Dscript: Ctrl+K completes, Ctrl+R previews\n"
                   "From frame 0 to frame 100 rotate by 360 degrees horizontally\n")
 _ALPHA_PROPS = frozenset({"min alpha", "max alpha", "alpha"})
+# RenderSettings of the light that no script sets: frames and the end of a session take the 3D tab's current ones
+_LIGHT_SETTINGS = ("light_frame", "light_from", "shadows", "shadow_strength")
 _VIEW_KINDS = frozenset({"rotate", "zoom", "translate", "reset"})   # script lines that move the view
-_LIGHT_PROPS = frozenset({"lighting", "object light", "diffuse light", "specular light", "shininess", "light"})
 _BOX_KEYS = ("bounding box min x", "bounding box max x", "bounding box min y", "bounding box max y",
              "bounding box min z", "bounding box max z")
 _MIN_ZOOM = 1e-4
@@ -363,7 +365,8 @@ class Baseline:
             "bounding box max y": y1 * h, "bounding box min z": z0 * d, "bounding box max z": z1 * d,
             "front clipping": -self.half_diagonal if cs.near is None else float(cs.near) / unit,
             "back clipping": self.half_diagonal if cs.far is None else float(cs.far) / unit,
-            "lighting": 1.0 if cs.use_light else 0.0, "object light": float(cs.k_object),
+            "lighting": min(max(float(cs.light_weight), 0.0), 1.0) if cs.use_light else 0.0,
+            "object light": float(cs.k_object),
             "diffuse light": float(cs.k_diffuse), "specular light": float(cs.k_specular),
             "shininess": float(cs.shininess), "lookup table": 1.0 if cs.lut else 0.0,
         }
@@ -416,7 +419,6 @@ class FrameMapper:
         self.evaluator = program.evaluator(base.initial, base.center)   # AnimationError: channel out of range
         n = len(base.channels)
         self.alpha_set = [False] * n
-        self.lighting = False
         for a in program.actions:
             if a.kind != "change" or a.prop is None:
                 continue
@@ -424,11 +426,7 @@ class FrameMapper:
                 for c in range(n):
                     if a.scope == "all" or (a.scope == "channel" and a.channel == c):
                         self.alpha_set[c] = True
-            if a.prop.keyword in _LIGHT_PROPS:
-                self.lighting = True
         self.notes: list[str] = []
-        if self.lighting:
-            self.notes.append("Lighting is not rendered by this viewer (the values are kept).")
 
     @property
     def frame_count(self) -> int:
@@ -482,14 +480,18 @@ class FrameMapper:
         if changed("back clipping"):
             v = float(d["back clipping"])
             cs.far = None if not math.isfinite(v) or v >= b.half_diagonal else v * unit
-        if changed("lighting"):
-            cs.use_light = float(d["lighting"]) > 0
+        if changed("lighting"):   # 3Dscript's 0..1 value: in between blends from unlit to lit
+            v = _finite(d["lighting"], 0.0)
+            cs.use_light, cs.light_weight = v > 0, min(max(v, 0.0), 1.0)
         cs.k_object, cs.k_diffuse = float(d["object light"]), float(d["diffuse light"])
         cs.k_specular, cs.shininess = float(d["specular light"]), float(d["shininess"])
         return cs
 
     def _settings(self, g: dict) -> RenderSettings:
         g0, s = self.base.initial.globals, self.base.settings.copy()
+        live = self.base.settings_live
+        for f in _LIGHT_SETTINGS:     # not in the script language: always the 3D tab's light as it is now
+            setattr(s, f, getattr(live, f))
 
         def changed(key: str) -> bool:
             return g[key] != g0[key]
@@ -906,16 +908,112 @@ class ScriptHighlighter(QtGui.QSyntaxHighlighter):
         self.setCurrentBlockState(an.sig(i))
 
 
+class _SecondClickGuard(QtCore.QObject):
+    """After a click on an offer inserted it: the rest of a double click at that spot is dropped.
+
+    The list is gone by then (or shows the next offers, with Auto-insert), so the second click would move
+    the text cursor and select a word, or insert the next offer. Qt's double-click rule decides: a left press
+    within the double-click interval of the click's press, by the events' timestamps (a slow click, or one
+    queued while the GUI thread was busy, counts from when it was made), and within the double-click distance
+    of it on each axis (the double-tap distance for touch and pen); a move off that distance ends it, as in Qt.
+    That press is dropped up to its release; anything else ends it. The timer only removes the filter.
+    """
+
+    _TYPES = (QtCore.QEvent.MouseButtonPress, QtCore.QEvent.MouseButtonDblClick, QtCore.QEvent.MouseButtonRelease,
+              QtCore.QEvent.MouseMove)
+
+    def __init__(self, parent: QtCore.QObject):
+        super().__init__(parent)
+        self.pos = QtCore.QPoint()
+        self.armed = False
+        self._stamp = 0         # the click's press: its timestamp (ms, 0: made by code) ...
+        self._seen = 0.0        # ... and when it arrived (time.monotonic(), for events without a timestamp)
+        self._held = False      # a press was dropped: its moves and release are dropped too
+        self._timer = QtCore.QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.timeout.connect(self._expire)
+
+    def arm(self, press: tuple) -> None:
+        """*press*: (global position, timestamp, time.monotonic()) of the press of the click."""
+        app = QtWidgets.QApplication.instance()
+        if app is None:
+            return
+        self.pos, self._stamp, self._seen = QtCore.QPoint(press[0]), press[1], press[2]
+        self._held = False
+        if not self.armed:
+            app.installEventFilter(self)
+            self.armed = True
+        self._timer.start(max(QtWidgets.QApplication.doubleClickInterval(), 1))
+
+    def disarm(self) -> None:
+        self._timer.stop()
+        self._held = False
+        if self.armed:
+            self.armed = False
+            app = QtWidgets.QApplication.instance()
+            if app is not None:
+                app.removeEventFilter(self)
+
+    def _expire(self) -> None:
+        if self._held:
+            self._timer.start()   # a dropped press is still down: wait for its release
+        else:
+            self.disarm()
+
+    def _soon(self, ev) -> bool:
+        """Within the double-click interval of the click's press (Qt: press to press, by timestamp)."""
+        ts = ev.timestamp()
+        dt = ts - self._stamp if ts and self._stamp else (time.monotonic() - self._seen) * 1000.0
+        return 0 <= dt < QtWidgets.QApplication.doubleClickInterval()
+
+    def _near(self, ev) -> bool:
+        """Within the double-click distance of the click's press on each axis (Qt's rule)."""
+        hints = QtGui.QGuiApplication.styleHints()
+        name = "mouseDoubleClickDistance" if ev.source() == Qt.MouseEventNotSynthesized else "touchDoubleTapDistance"
+        d = getattr(hints, name, QtWidgets.QApplication.startDragDistance)()
+        p = ev.globalPos() - self.pos
+        return abs(p.x()) <= d and abs(p.y()) <= d
+
+    def eventFilter(self, obj, ev) -> bool:
+        t = ev.type()
+        if not self.armed or t not in self._TYPES:
+            return False
+        if t == QtCore.QEvent.MouseMove:
+            if self._held and ev.buttons() & Qt.LeftButton:
+                return True     # the dropped press is dragged
+            if self._held or not self._near(ev):
+                self.disarm()   # (its release was lost) / moved off: the next press is no double click
+            return False
+        if ev.button() != Qt.LeftButton:
+            self.disarm()       # another button: not the rest of the double click
+            return False
+        if t == QtCore.QEvent.MouseButtonRelease:
+            if not self._held:
+                return False
+            self.disarm()       # the double click is over
+            return True
+        if self._held:
+            return True         # the double-click event of the dropped press
+        if not (self._soon(ev) and self._near(ev)):
+            self.disarm()       # another click: not the rest of the double click
+            return False
+        self._held = True
+        return True
+
+
 class CompletionPopup(QtWidgets.QFrame):
     """The completion list (3Dscript's offers, the first selected) with the help of the selected one.
 
-    A tool-tip window: it never takes the focus, the editor handles the keys.
+    A tool-tip window: it never takes the focus, the editor handles the keys; a click on an offer
+    inserts it (as in VS Code), without taking the focus from the editor either.
     """
 
     chosen = QtCore.pyqtSignal(int)
 
     def __init__(self, editor: "ScriptEditor"):
-        super().__init__(editor, Qt.ToolTip | Qt.FramelessWindowHint)
+        # WindowDoesNotAcceptFocus: a click does not activate it (Windows would take the focus from the
+        # editor, which then closes the list before the click arrives)
+        super().__init__(editor, Qt.ToolTip | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setFocusPolicy(Qt.NoFocus)
         self.setObjectName("completion")
@@ -948,7 +1046,22 @@ class CompletionPopup(QtWidgets.QFrame):
         lay.addWidget(self.keys)
         self.items: list[A.Completion] = []
         self.list.currentRowChanged.connect(self._row_changed)
-        self.list.itemDoubleClicked.connect(lambda it: self.chosen.emit(self.list.row(it)))
+        # one click inserts (VS Code); the rest of a double click is dropped (_SecondClickGuard)
+        self._press = (QtCore.QPoint(), 0, 0.0)
+        self._second_click = _SecondClickGuard(self)
+        self.list.viewport().installEventFilter(self)
+        self.list.itemClicked.connect(self._clicked)
+        self.list.viewport().setCursor(Qt.PointingHandCursor)
+
+    def eventFilter(self, obj, ev) -> bool:
+        if ev.type() == QtCore.QEvent.MouseButtonPress and obj is self.list.viewport():
+            # where and when the click was pressed, for _SecondClickGuard (Qt times a double click from it)
+            self._press = (QtCore.QPoint(ev.globalPos()), ev.timestamp(), time.monotonic())
+        return False
+
+    def _clicked(self, item: QtWidgets.QListWidgetItem) -> None:
+        self._second_click.arm(self._press)
+        self.chosen.emit(self.list.row(item))
 
     def set_items(self, items: list[A.Completion]) -> None:
         self.items = list(items)
@@ -1032,8 +1145,8 @@ class ScriptEditor(QtWidgets.QPlainTextEdit):
     *context* is a callable giving a ScriptContext (channel count and names, current values,
     ranges) for the completion; n_channels is used for the channel-number errors.  auto_insert
     (off by default): a single fitting offer is inserted at once and the next offers follow, as in
-    3Dscript; off, offers are shown while a word is typed and Enter or Tab inserts the chosen one,
-    as in VS Code.
+    3Dscript; off, offers are shown while a word is typed and Enter, Tab or a click inserts the chosen
+    one, as in VS Code.
     """
 
     analysed = QtCore.pyqtSignal()
@@ -1417,6 +1530,9 @@ class ScriptEditor(QtWidgets.QPlainTextEdit):
     def _accept(self, c: A.Completion) -> None:
         """Insert an offer; select its first placeholder, else go on completing: the offers at the new
         position are shown (with Auto-insert a single one is inserted at once: 3Dscript chains)."""
+        if self.isReadOnly():   # (while a video renders; a QTextCursor edits a read-only editor too)
+            self.popup.hide()
+            return
         if not self.auto_insert:
             self._auto.stop()   # nothing opens by itself after an insertion (VS Code)
         self.popup.hide()
@@ -1501,6 +1617,8 @@ class ScriptEditor(QtWidgets.QPlainTextEdit):
     def newline(self, plain: bool = False) -> None:
         """Enter: "- " after a "...:" or "- ..." line (an empty "- " line is cleared instead), the
         indentation inside script blocks, and the skeleton of an undefined macro (3Dscript)."""
+        if self.isReadOnly():   # (while a video renders)
+            return
         if not plain and self._leave_template():
             return
         self._template = None
@@ -1950,6 +2068,7 @@ function zoomf(t) {{
 <tr><td>Ctrl+K, Ctrl+Space</td><td>completion here (the offers also open by themselves while you type a
 word)</td></tr>
 <tr><td>Up, Down, Page Up, Page Down</td><td>choose an offer</td></tr>
+<tr><td>Click on an offer</td><td>insert it (as in VS Code)</td></tr>
 <tr><td>Enter, Tab</td><td>insert the chosen offer (as in VS Code). The list closes when the word ends, so
 Enter at the end of a line, after a blank or on a word typed in full is a line break</td></tr>
 <tr><td>Esc</td><td>closes the list</td></tr>
@@ -1979,8 +2098,9 @@ volume turns where it is on the screen.</li>
 <li>Every property other than the view starts from the 3D tab's current settings.</li>
 <li>Bounding boxes are in voxels of the original data (before binning); front/back clipping in voxels along the
 view ray from the volume centre.</li>
-<li>Lighting is accepted but not rendered.  <code>timepoint</code> loads the time point (this may take a while
-per time point).</li>
+<li>Lighting is drawn as in 3Dscript (not with maximum intensity, which has no depth). Where the light comes from
+and whether it casts shadows is set in the 3D tab (Lighting), not in the script: the script language is
+3Dscript's.  <code>timepoint</code> loads the time point (this may take a while per time point).</li>
 <li>After the preview or rendering, the 3D view gets its settings back unless "Keep last frame" is ticked.</li>
 </ul>
 """
@@ -2141,7 +2261,7 @@ class AnimationWindow(QtWidgets.QMainWindow):
         self.a_single.setChecked(self.editor.auto_insert)
         self.a_single.setToolTip('When on, a single fitting offer is inserted at once as in 3Dscript (typing F '
                                  'gives "From frame &lt;frame&gt;"); when off, offers are shown while you type '
-                                 'a word and Enter or Tab inserts the chosen one, as in VS Code.')
+                                 'a word and Enter, Tab or a click inserts the chosen one, as in VS Code.')
         # (rich text: wrapped, &lt; shown as <)
         self.a_single.toggled.connect(self._single_toggled)
         self.a_auto_insert = self.a_single
@@ -2918,8 +3038,9 @@ class AnimationWindow(QtWidgets.QMainWindow):
         if not keep:
             for live, saved in zip(base.live, base.channels):   # also when the view shows others by now
                 _assign(live, saved)
-            if view.settings is base.settings_live:
-                _assign(view.settings, base.settings)
+            if view.settings is base.settings_live:   # the light set in the 3D tab meanwhile stays
+                light = {f: getattr(view.settings, f) for f in _LIGHT_SETTINGS}
+                _assign(view.settings, dataclasses.replace(base.settings, **light))
         try:
             if not keep and view.volume is not None and (not stale or _same_camera(view.camera, last)):
                 view.set_camera(base.camera)

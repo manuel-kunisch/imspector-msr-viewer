@@ -8,6 +8,7 @@
 # stays executable and is signed (ad hoc) with the rest of the app.
 
 import re
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files
@@ -26,8 +27,8 @@ datas = []
 datas += collect_data_files("pyqtgraph")
 # window icon, loaded next to msr_viewer.py
 datas += [(str(project_root / "msr_viewer.ico"), ".")]
-# license of 3Dscript, whose renderer the 3D view ports (BSD 2-Clause: binaries carry the notice);
-# Help > Third-party notices shows it (msr_viewer._resource finds it next to the modules)
+# licenses and sources of the app and the software it bundles (3Dscript, PyQt5 / Qt, ffmpeg, ...);
+# Help > Licenses and third-party notices shows it (msr_viewer._resource finds it next to the modules)
 datas += [(str(project_root / "THIRD_PARTY_NOTICES.md"), ".")]
 
 # ffmpeg for the video export; imageio_ffmpeg looks for it in its own package folder
@@ -41,6 +42,9 @@ excludes = [
     "PyQt6",
     "IPython",
     "pytest",
+    # Pillow's AVIF codec (libavif, libaom, dav1d): nothing in the viewer reads or writes AVIF, and
+    # PIL.AvifImagePlugin works without it
+    "PIL._avif",
 ]
 
 a = Analysis(
@@ -72,6 +76,13 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# license texts of the app, of Python and of the bundled packages: LICENSE.txt and LICENSES/ (GPL / LGPL v3,
+# BUNDLED.txt with versions, each package's own license files); see build_licenses.py
+sys.path.insert(0, str(project_root))
+from build_licenses import license_datas  # noqa: E402
+
+a.datas += license_datas(a, project_root, workpath)
 
 pyz = PYZ(a.pure)
 

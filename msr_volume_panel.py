@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND BSD-2-Clause
+# Copyright (c) 2026 Manuel Kunisch (MIT License, see LICENSE). Portions derived from 3Dscript,
+# Copyright (c) 2016, Benjamin Schmid (BSD 2-Clause License, see THIRD_PARTY_NOTICES.md).
 """
 msr_volume_panel.py -- the 3D tab of the viewer: channels, contrast, rendering and view of the 3D view.
 

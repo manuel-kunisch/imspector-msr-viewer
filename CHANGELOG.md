@@ -2,6 +2,20 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased
+
+- **License**: the viewer's code is under the MIT License (LICENSE). The ready-to-run apps also contain PyQt5
+  (GNU GPL v3) and ffmpeg (GNU GPL), so each app as a whole is conveyed under the GNU GPL v3, as were the
+  earlier apps. The apps now carry the license texts of the app, of Python and of every bundled Python package,
+  and what the bundled ffmpeg says about its build (LICENSE.txt and LICENSES/ with BUNDLED.txt, the list of
+  bundled packages, versions and licenses; made by build_licenses.py during the build, which stops when they
+  are missing); THIRD_PARTY_NOTICES.md lists the bundled software, the third-party parts of Qt and ffmpeg and
+  where the source code of each is. Help ▸ Licenses and
+  third-party notices (was: Third-party notices) has a button that opens the license texts, and the About box
+  names the licenses. The files ported from 3Dscript carry its copyright line.
+- Windows app: no Universal C Runtime files any more (Windows 10 and 11 always use their own); Pillow's AVIF
+  codec, which the viewer does not use, is left out.
+
 ## v0.7.0 (2026-11-30): 3D animations, tester feedback on the 3D view
 
 - **3D animations** (View ▸ 3D animation…, *Animate…* in the 3D tab): scripts in the animation language of

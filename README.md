@@ -19,6 +19,9 @@ directly. No ImSpector needed.
 >
 > The apps are not signed with a developer certificate, so the first start needs one confirmation:
 > *More info* ▸ *Run anyway* on Windows, System Settings ▸ Privacy & Security ▸ *Open Anyway* on macOS.
+>
+> The viewer's code is under the MIT License; the apps also contain PyQt5 (GNU GPL v3) and ffmpeg (GNU GPL), so
+> each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
 > **v0.7.0, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
@@ -104,6 +107,11 @@ create-dmg` optional for a nicer DMG window). `--skip-install` reuses the venv. 
 signed ad hoc only, so macOS asks once: System Settings ▸ Privacy & Security ▸ Open Anyway, or
 `xattr -dr com.apple.quarantine "/Applications/MSR Viewer.app"`. Open With and dropping files onto the Dock
 icon work for .msr and TIFF files.
+
+Both build scripts add the license texts of the app, of Python and of every bundled Python package
+(`LICENSE.txt` and `LICENSES/` with `BUNDLED.txt`, the list of what the app contains with versions and
+licenses; see build_licenses.py), and stop when they are missing. For the third-party parts of Qt and ffmpeg
+see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [License](#license).
 
 ## Usage
 
@@ -602,8 +610,8 @@ macOS has no software renderer.
 **Acknowledgement.** The 3D view is a port of the interactive renderer of 3Dscript by Benjamin Schmid, and
 the animations a port of its animation language, <https://github.com/bene51/3Dscript>, used under the BSD
 2-Clause License (full text in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), also shown by Help ▸ Third-party notices in the viewer and
-the app). If you use the 3D view, please cite:
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), also shown by Help ▸ Licenses and third-party notices in the
+viewer and the app). If you use the 3D view, please cite:
 
 > Schmid B, Tripal P, Fraaß T, Kersten C, Ruder B, Grüneboom A, Huisken J, Palmisano R. 3Dscript: animating
 > 3D/4D microscopy data using a natural-language-based syntax. *Nat Methods* 16, 278–280 (2019).
@@ -671,3 +679,21 @@ The full byte layout, open questions and why Bio-Formats fails are in [MSR_FORMA
 - Only uint16 data seen so far. 8/32-bit data is handled but untested.
 - Some header fields are still unknown (mostly zero; see MSR_FORMAT.md). The reader reports them as
   `unknown_nonzero` when they are not zero.
+
+## License
+
+The MSR Viewer's own code is under the [MIT License](LICENSE). The parts of the 3D view and the animations
+that are ported from 3Dscript are also under its BSD 2-Clause License (see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)); the two licenses fit together, both mainly ask to keep the
+copyright notices.
+
+**The ready-to-run apps** (Windows zip, macOS DMG) also contain Python, Qt, PyQt5, ffmpeg and the Python
+packages the viewer uses. PyQt5 is under the GNU General Public License v3 and the bundled ffmpeg under the GNU
+GPL, so each app as a whole is conveyed under the [GNU GPL v3](LICENSES/GPL-3.0.txt), without any warranty; the
+viewer's code in it stays MIT. This holds for every app released so far. The apps released after v0.7.0 carry
+the license texts (Help ▸ Licenses and third-party notices ▸ *Open license texts*), with `BUNDLED.txt`, the list
+of every bundled package with its version and license; for older apps the GNU texts are in
+[LICENSES](LICENSES). The source code of each version is the tag of the same name in this repository (attached
+to each release as *Source code*);
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md#source-code-of-the-ready-to-run-apps) says where the source
+code of PyQt5, Qt, ffmpeg and the other parts is.

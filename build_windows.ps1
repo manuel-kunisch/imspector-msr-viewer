@@ -81,6 +81,12 @@ $ExePath = Join-Path $StagingDir "MSR_Viewer.exe"
 if (-not (Test-Path $ExePath)) {
     throw "Expected executable was not created: $ExePath"
 }
+# the app is conveyed under the GNU GPL v3 (PyQt5, ffmpeg): it must carry the license texts (build_licenses.py)
+foreach ($LicenseFile in @("LICENSE.txt", "LICENSES\GPL-3.0.txt", "LICENSES\BUNDLED.txt")) {
+    if (-not (Test-Path (Join-Path $StagingDir "_internal\$LicenseFile"))) {
+        throw "License text missing from the build: _internal\$LicenseFile (see build_licenses.py)"
+    }
+}
 
 if (Test-Path $PackageDir) {
     Remove-Item -LiteralPath $PackageDir -Recurse -Force

@@ -1,6 +1,8 @@
 # -*- mode: python ; coding: utf-8 -*-
 # PyInstaller spec for the MSR Viewer (one-folder build), used by build_windows.ps1.
 
+import re
+import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files
@@ -14,8 +16,8 @@ datas += collect_data_files("pyqtgraph")
 datas += collect_data_files("imageio_ffmpeg", subdir="binaries")
 # window / taskbar icon, loaded next to msr_viewer.py (the exe icon is set in EXE below)
 datas += [(str(project_root / "msr_viewer.ico"), ".")]
-# license of 3Dscript, whose renderer the 3D view ports (BSD 2-Clause: binaries carry the notice);
-# Help > Third-party notices shows it (msr_viewer._resource finds it next to the modules)
+# licenses and sources of the app and the software it bundles (3Dscript, PyQt5 / Qt, ffmpeg, ...);
+# Help > Licenses and third-party notices shows it (msr_viewer._resource finds it next to the modules)
 datas += [(str(project_root / "THIRD_PARTY_NOTICES.md"), ".")]
 
 excludes = [
@@ -25,6 +27,9 @@ excludes = [
     "PyQt6",
     "IPython",
     "pytest",
+    # Pillow's AVIF codec (libavif, libaom, dav1d): nothing in the viewer reads or writes AVIF, and
+    # PIL.AvifImagePlugin works without it
+    "PIL._avif",
 ]
 
 a = Analysis(
@@ -56,6 +61,17 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+
+# the Universal C Runtime (ucrtbase.dll, api-ms-win-*.dll) is part of Windows 10 and 11, which always use their
+# own copy; PyInstaller would otherwise take it from whichever program on PATH has one
+a.binaries = [b for b in a.binaries if not re.fullmatch(r"(ucrtbase|api-ms-win-.*)\.dll", Path(b[0]).name, re.I)]
+
+# license texts of the app, of Python and of the bundled packages: LICENSE.txt and LICENSES/ (GPL / LGPL v3,
+# BUNDLED.txt with versions, each package's own license files); see build_licenses.py
+sys.path.insert(0, str(project_root))
+from build_licenses import license_datas  # noqa: E402
+
+a.datas += license_datas(a, project_root, workpath)
 
 pyz = PYZ(a.pure)
 

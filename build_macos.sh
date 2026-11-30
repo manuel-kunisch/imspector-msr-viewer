@@ -110,6 +110,12 @@ fi
 if [[ -z "$(find "$APP/Contents" -name 'ffmpeg-*' -perm -u+x -print -quit)" ]]; then
     echo ">> WARNING: no executable ffmpeg in the app; video export will need ffmpeg on PATH." >&2
 fi
+# the app is conveyed under the GNU GPL v3 (PyQt5, ffmpeg): it must carry the license texts (build_licenses.py)
+if [[ -z "$(find "$APP/Contents" -path '*/LICENSES/BUNDLED.txt' -print -quit)" ||
+      -z "$(find "$APP/Contents" -path '*/LICENSES/GPL-3.0.txt' -print -quit)" ]]; then
+    echo "ERROR: the license texts (LICENSES/) are missing from the app; see build_licenses.py." >&2
+    exit 1
+fi
 
 # --- 4) Pack into a .dmg -------------------------------------------------------------
 DMG="$ROOT/dist/MSR_Viewer_AppleSilicon_v${VERSION}.dmg"

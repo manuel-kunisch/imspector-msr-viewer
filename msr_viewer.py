@@ -253,12 +253,15 @@ def _app_icon() -> QtGui.QIcon:
     return QtGui.QIcon(os.path.join(os.path.dirname(os.path.abspath(__file__)), "msr_viewer.ico"))
 
 
-def _resource(name: str) -> str | None:
-    """Path of a file shipped next to msr_viewer.py (the app bundle's resources when frozen), None if missing."""
+def _resource(name: str, folder: bool = False) -> str | None:
+    """Path of a file (folder=True: a folder) shipped next to msr_viewer.py (the app bundle's resources when
+    frozen), None if missing."""
     dirs = [os.path.dirname(os.path.abspath(__file__)), getattr(sys, "_MEIPASS", "")]
     if getattr(sys, "frozen", False):  # macOS .app: data files are in Contents/Resources
         dirs.append(os.path.join(os.path.dirname(sys.executable), os.pardir, "Resources"))
-    return next((os.path.join(d, name) for d in dirs if d and os.path.isfile(os.path.join(d, name))), None)
+    exists = os.path.isdir if folder else os.path.isfile
+    return next((os.path.normpath(os.path.join(d, name)) for d in dirs if d and exists(os.path.join(d, name))),
+                None)
 
 
 # -----------------------------------------------------------------------------
@@ -1566,8 +1569,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_prev = act("Previous frame", lambda: self.frames.step(-1), ",")
         self.a_next = act("Next frame", lambda: self.frames.step(1), ".")
         self.a_about = act("&About", self.about)
-        self.a_notices = act("&Third-party notices…", self.show_notices,
-                             tip="Licenses of code the viewer is based on (3Dscript for the 3D view)")
+        self.a_notices = act("&Licenses and third-party notices…", self.show_notices,
+                             tip="The viewer's code is under the MIT license; the ready-to-run app bundles PyQt5 "
+                                 "(GNU GPL v3) and ffmpeg (GNU GPL), so the app as a whole is under the GNU GPL v3. "
+                                 "Licenses and sources of 3Dscript and the bundled software")
         self.a_psf = QtWidgets.QAction("&PSF analysis", self)
         self.a_psf.setCheckable(True)
         self.a_psf.setShortcut(QtGui.QKeySequence("Ctrl+Shift+P"))
@@ -3459,15 +3464,23 @@ class MainWindow(QtWidgets.QMainWindow):
             f"Reader: msr_reader.py {mr.__version__} (format notes: MSR_FORMAT.md)<br>"
             "Wheel: zoom · drag: pan · double-click: fit<br>"
             "Left/Right: frame · Space: play · F: fit · 1: 100 % · B: scale bar · 3: 3D view<br><br>"
-            "The 3D view is a Python port of the renderer of the Fiji plugin "
+            "The 3D view and the 3D animations are Python ports of the renderer and the animation language of "
+            "the Fiji plugin "
             "<a href='https://github.com/bene51/3Dscript'>3Dscript</a> (Copyright © 2016, Benjamin Schmid; "
-            "BSD 2-Clause License, see Help ▸ Third-party notices):<br>"
+            "BSD 2-Clause License):<br>"
             "Schmid B et al. 3Dscript: animating 3D/4D microscopy data using a natural-language-based syntax. "
             "<i>Nat Methods</i> 16, 278–280 (2019).<br><br>"
+            "Copyright © 2026 Manuel Kunisch. The viewer's code is under the MIT License. The ready-to-run app "
+            "also contains PyQt5 (GNU GPL v3) and ffmpeg (GNU GPL), so the app as a whole is conveyed under "
+            "the GNU GPL v3; it comes with no warranty. Licenses and sources: Help ▸ Licenses and "
+            "third-party notices, "
+            "<a href='https://github.com/manuel-kunisch/imspector-msr-viewer'>github.com/manuel-kunisch/"
+            "imspector-msr-viewer</a>.<br><br>"
             "Independent project, not affiliated with or endorsed by Miltenyi Biotec.")
 
     def show_notices(self) -> None:
-        """Help ▸ Third-party notices: THIRD_PARTY_NOTICES.md (shipped next to the viewer) in a dialog."""
+        """Help ▸ Licenses and third-party notices: THIRD_PARTY_NOTICES.md (shipped next to the viewer) in a
+        dialog, with a button that opens the folder of license texts (LICENSES)."""
         self._notices_dialog().exec_()
 
     def _notices_dialog(self) -> QtWidgets.QDialog:
@@ -3481,12 +3494,18 @@ class MainWindow(QtWidgets.QMainWindow):
                 text = f"Could not read {path}: {exc}"
         dlg = QtWidgets.QDialog(self)
         dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.setWindowTitle(f"Third-party notices — {APP_NAME}")
+        dlg.setWindowTitle(f"Licenses and third-party notices — {APP_NAME}")
         browser = QtWidgets.QTextBrowser()
         browser.setOpenExternalLinks(True)
         browser.setMarkdown(text)    # read-only; the license itself is a code block, shown verbatim
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close)
         buttons.rejected.connect(dlg.reject)
+        folder = _resource("LICENSES", folder=True)
+        if folder:   # GPL / LGPL v3 texts, and in the app each bundled package's license files
+            b = buttons.addButton("Open license texts", QtWidgets.QDialogButtonBox.ActionRole)
+            b.setToolTip(f"Opens the folder {folder}: the GNU GPL and LGPL v3 and, in the ready-to-run app, "
+                         "BUNDLED.txt and the license files of each bundled package")
+            b.clicked.connect(lambda: QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(folder)))
         lay = QtWidgets.QVBoxLayout(dlg)
         lay.addWidget(browser)
         lay.addWidget(buttons)

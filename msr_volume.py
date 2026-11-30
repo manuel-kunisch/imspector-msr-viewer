@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT AND BSD-2-Clause
+# Copyright (c) 2026 Manuel Kunisch (MIT License, see LICENSE). Portions derived from 3Dscript,
+# Copyright (c) 2016, Benjamin Schmid (BSD 2-Clause License, see THIRD_PARTY_NOTICES.md).
 """
 msr_volume.py -- volume rendering core of the 3D view (numpy only, no Qt).
 

@@ -40,7 +40,9 @@ How a frame maps onto the 3D view (FrameMapper)
   output (the data width fills it when the aspect ratios agree; Renderer3D.setTargetSize);
   translation t in µm along the screen axes (t_z is invisible in an orthographic view).  Frame 0
   starts from the identity (the data's XY view), as in 3Dscript; Record > Transformation writes
-  the current view as script lines.
+  the current view as script lines, Record > Key frame (toolbar) as the view at frame 0 of a script
+  that does not move the view yet, else as a direct motion to it from the script's last frame
+  (msr_animation.record_view / record_motion).
 * channels: min/max/gamma intensity -> cmin/cmax/cgamma; alpha -> amin/amax/agamma (the opacity
   window stops following the colour window when the script sets alpha); colour / 255 with no
   LUT when "lookup table" is 0, the channel's own LUT while it is 1; weight; bounding box (voxel
@@ -108,6 +110,7 @@ def _word_char(ch: str) -> bool:
     return bool(ch) and (ch.isalnum() or ch in "_-'")
 MAX_HIGHLIGHT = 200_000      # no colouring above this many characters (errors are still underlined)
 PREVIEW_FPS = 25.0           # default video frame rate (also the preview's speed limit)
+KEY_FRAME_LENGTH = 100       # frames of a motion added by Record > Key frame (4 s at PREVIEW_FPS)
 AFTER_FRAME_MS = 100         # the 3D panel follows the preview at most this often
 PUT_WAIT_S = 0.0             # a render step does not wait for room in the writer's queue: it yields
 WRITER_POLL_MS = 15          # ... and tries again this much later (the window stays responsive, Cancel works)
@@ -118,6 +121,7 @@ ALGORITHM_VALUES = {"independent": 0.0, "combined": 1.0, "mip": -1.0}
 DEFAULT_SCRIPT = ("// 3D animation in the language of 3Dscript: Ctrl+K completes, Ctrl+R previews\n"
                   "From frame 0 to frame 100 rotate by 360 degrees horizontally\n")
 _ALPHA_PROPS = frozenset({"min alpha", "max alpha", "alpha"})
+_VIEW_KINDS = frozenset({"rotate", "zoom", "translate", "reset"})   # script lines that move the view
 _LIGHT_PROPS = frozenset({"lighting", "object light", "diffuse light", "specular light", "shininess", "light"})
 _BOX_KEYS = ("bounding box min x", "bounding box max x", "bounding box min y", "bounding box max y",
              "bounding box min z", "bounding box max z")
@@ -260,10 +264,10 @@ def script_camera(rotation, scale: float, translation, extent, out_size, view_si
     return Camera(rot.copy(), max(s * k, _MIN_ZOOM), (float(translation[0]) * k, float(translation[1]) * k))
 
 
-def camera_pose(camera: Camera, extent, out_size) -> tuple[np.ndarray, float, tuple[float, float, float]]:
-    """(R, s, t) of 3Dscript's transform that gives *camera* in an output of out_size pixels
-    (the inverse of script_camera; for Record > Transformation)."""
-    k = _camera_scale(extent, out_size)
+def camera_pose(camera: Camera, extent, out_size, view_size=None) -> tuple[np.ndarray, float, tuple[float, float, float]]:
+    """(R, s, t) of 3Dscript's transform that gives *camera* in an output of out_size pixels, shown
+    fitted in a view of view_size if given (the inverse of script_camera; for Record)."""
+    k = _camera_scale(extent, out_size, view_size)
     return (np.asarray(camera.rotation, dtype=np.float64).copy(), float(camera.zoom) / k,
             (float(camera.pan[0]) / k, float(camera.pan[1]) / k, 0.0))
 
@@ -1958,12 +1962,21 @@ list or partly typed.</td></tr>
 <code>- </code></td></tr>
 <tr><td>Ctrl+/</td><td>comment or uncomment the lines</td></tr>
 <tr><td>Ctrl+R</td><td>preview in the 3D view (again: pause)</td></tr>
+<tr><td>Ctrl+Shift+K</td><td>Record ▸ Key frame (also in the toolbar); works in the main window too</td></tr>
 </table>
 <h3>In this viewer</h3>
 <ul>
 <li>Frame 0 starts from the data's XY view at zoom 1 (the data fills the output's width), as in 3Dscript;
 Record ▸ Transformation writes the current view of the 3D tab as script lines.</li>
-<li>Every other property starts from the 3D tab's current settings.</li>
+<li>Key frames (Record ▸ Key frame, or the toolbar) animate from view to view: turn the 3D tab's view and
+click Key frame for each position. In a script that does not move the view yet, the first click writes the
+view as the view from frame 0; every further click adds a motion from the view at the script's last frame
+to the 3D tab's view, over the next {KEY_FRAME_LENGTH} frames, with that end frame selected so typing another
+makes the motion faster or slower. A motion takes the direct way: one turn about a fixed axis by at most 180
+degrees (a longer turn needs a key frame in between), zoom and position changing evenly. If the view was
+moved sideways, two <code>translate</code> lines take that shift out for the turn and put it back, so the
+volume turns where it is on the screen.</li>
+<li>Every property other than the view starts from the 3D tab's current settings.</li>
 <li>Bounding boxes are in voxels of the original data (before binning); front/back clipping in voxels along the
 view ray from the volume centre.</li>
 <li>Lighting is accepted but not rendered.  <code>timepoint</code> loads the time point (this may take a while
@@ -2021,6 +2034,10 @@ class AnimationWindow(QtWidgets.QMainWindow):
         self.last_render: dict | None = None
         self._base: Baseline | None = None
         self._mapper: FrameMapper | None = None
+        # (out_size, view_size) of the frame last put into the 3D view, and of a frame left there by Keep last
+        # frame: Record reads such a camera back with the same framing (_view_pose)
+        self._framing: tuple | None = None
+        self._kept_framing: tuple | None = None
         self._playing = False
         self._play_gen = 0
         self._shown_t: int | None = None
@@ -2108,6 +2125,15 @@ class AnimationWindow(QtWidgets.QMainWindow):
         self.a_keep.setChecked(self._setting_bool("animation_keep", False))
         self.a_keep.setToolTip("After the preview or rendering, leave the 3D view as in the last frame (the time "
                                "point returns to the one chosen in the viewer)")
+        self.a_key = QtWidgets.QAction("Key frame", self)     # toolbar and Record menu
+        self.a_key.setShortcut("Ctrl+Shift+K")
+        # also while the main window is active: turn the 3D view there, press the key, turn on
+        self.a_key.setShortcutContext(Qt.ApplicationShortcut)
+        self.a_key.setToolTip("<p>Record the 3D view as the next key frame: in a script that does not move the view "
+                              "yet as the view at frame 0, then each time as a smooth motion from the view at the "
+                              f"end of the script to the view now, over {KEY_FRAME_LENGTH} frames. Ctrl+Shift+K, "
+                              "also in the main window.</p>")   # rich text: the tooltip wraps
+        self.a_key.triggered.connect(self.record_key_frame)
         self.a_complete = QtWidgets.QAction("Complete", self)
         self.a_complete.setShortcuts([QtGui.QKeySequence("Ctrl+K"), QtGui.QKeySequence("Ctrl+Space")])
         self.a_complete.triggered.connect(lambda: self.editor.complete(manual=True))
@@ -2129,7 +2155,7 @@ class AnimationWindow(QtWidgets.QMainWindow):
         tb.addAction(self.a_stop)
         tb.addSeparator()
         self.slider = QtWidgets.QSlider(Qt.Horizontal)
-        self.slider.setMinimumWidth(220)
+        self.slider.setMinimumWidth(160)
         self.slider.setToolTip("Frame: drag to see the frames in the 3D view")
         self.frame_spin = QtWidgets.QSpinBox()
         self.frame_spin.setKeyboardTracking(False)
@@ -2146,6 +2172,7 @@ class AnimationWindow(QtWidgets.QMainWindow):
         self.a_keep.toggled.connect(self.keep_box.setChecked)
         tb.addWidget(self.keep_box)
         tb.addSeparator()
+        tb.addAction(self.a_key)
         tb.addAction(self.a_render)
         tb.addSeparator()
         tb.addAction(self.a_single)          # Auto-insert (the same action as in the Edit menu)
@@ -2195,6 +2222,8 @@ class AnimationWindow(QtWidgets.QMainWindow):
         m = mb.addMenu("Re&cord")
         m.addAction("Transformation", self.record_transformation).setToolTip(
             "The current view of the 3D tab as script lines (rotation, zoom, translation)")
+        m.addAction(self.a_key)
+        m.addSeparator()
         m.addAction("Contrast", self.record_contrast)
         m.addAction("Cropping", self.record_cropping)
         m.setToolTipsVisible(True)
@@ -2330,10 +2359,15 @@ class AnimationWindow(QtWidgets.QMainWindow):
         an = self.editor.analysis()
         if an.program.ok:
             n = an.program.frame_count
+            # in a session, a slider on the last frame stays on the last frame (e.g. after Key frame, while
+            # another end frame is typed): the next update shows the script's end, not a frame inside it
+            at_end = self._base is not None and self.slider.value() >= self.slider.maximum() > 0
             for w in (self.slider, self.frame_spin):
                 w.blockSignals(True)
                 w.setRange(0, max(n - 1, 0))
                 w.blockSignals(False)
+            if at_end:
+                self._set_frame(max(n - 1, 0))
             self.frame_total.setText(f" / {n - 1}  ")
         if self._mapper is not None and an.program.ok and self._mapper.program is not an.program:
             self._live.start()        # evaluated once typing pauses (a slow macro must not stall every key)
@@ -2530,7 +2564,37 @@ class AnimationWindow(QtWidgets.QMainWindow):
         ed.setTextCursor(cur)
         ed.setFocus()
 
+    def _append_record(self, text: str, title: str, select: tuple[str, str] = ("", "")) -> None:
+        """Append recorded lines at the end of the script, after a blank line (one undo step).  With
+        *select* = (context, part), *part* within the last *context* in the text is selected so typing
+        replaces it; else the caret goes to the end."""
+        ed = self.editor
+        doc = ed.toPlainText()
+        prefix = "" if not doc.strip() or doc.endswith("\n\n") else ("\n" if doc.endswith("\n") else "\n\n")
+        body = f"// {title}\n{text}"
+        cur = QtGui.QTextCursor(ed.document())
+        cur.movePosition(QtGui.QTextCursor.End)
+        start = cur.position() + len(prefix)
+        cur.beginEditBlock()
+        cur.insertText(prefix + body)
+        cur.endEditBlock()
+        context, part = select
+        i = body.rfind(context) if context and part in context else -1
+        if i >= 0:
+            i += context.index(part)
+            cur.setPosition(start + _u16(body, i))
+            cur.setPosition(start + _u16(body, i + len(part)), QtGui.QTextCursor.KeepAnchor)
+        ed.setTextCursor(cur)
+        ed.ensureCursorVisible()
+        ed.setFocus()
+
     def _record_base(self) -> Baseline | None:
+        if self._job is not None:     # the script must stay as it is while the video is written
+            self._say("Recording waits until the video is written (or cancelled).")
+            return None
+        if self._playing:             # the view changes every frame: a record would take whichever frame passes
+            self._say("Pause the preview first (Ctrl+R): while it plays, the 3D view changes every frame.")
+            return None
         if self._session_view() is None:
             self._say_no_view()
             return None
@@ -2551,11 +2615,87 @@ class AnimationWindow(QtWidgets.QMainWindow):
             return
         self._insert_record(text, title)
 
+    def _view_pose(self, base: Baseline) -> tuple[np.ndarray, float, tuple[float, float, float]]:
+        """The 3D view's camera as 3Dscript's (R, s, t).
+
+        The user's own camera maps to the output as the data's fit in the view maps to its fit in the
+        output (so the video shows what the view showed, also for a render size of another aspect ratio).
+        A camera the window put there (a preview frame, in a session or kept by Keep last frame, and
+        turned on from there) is read back with the framing it was made with, so recording an unchanged
+        frame again changes nothing."""
+        framing = self._framing if self._base is not None else self._kept_framing
+        if framing is not None:
+            return camera_pose(base.camera, base.extent, *framing)
+        return camera_pose(base.camera, base.extent, self._out_size(base))
+
     def record_transformation(self) -> None:
         """The 3D view's current rotation, zoom and translation as 3Dscript lines."""
-        self._record(lambda base: A.record_transformation(*camera_pose(base.camera, base.extent,
-                                                                       self._out_size(base))),
-                     "Record transformation")
+        self._record(lambda base: A.record_transformation(*self._view_pose(base)), "Record transformation")
+
+    def record_key_frame(self) -> None:
+        """Record > Key frame: the 3D view as the script's next key frame.  A script that does not move
+        the view yet gets it as its view from frame 0; otherwise a direct motion from the view at the
+        script's last frame to this one is appended (msr_animation.record_motion), over the next
+        KEY_FRAME_LENGTH frames, with the end frame selected so typing gives the motion another length."""
+        an = self.editor.analysis()
+        if not an.program.ok:
+            self._say(f"Key frame: correct the script first ({an.errors[0]}).")
+            return
+        base = self._record_base()
+        if base is None:
+            return
+        program = an.program
+        try:
+            rot, zoom, shift = self._view_pose(base)
+            if not any(a.kind in _VIEW_KINDS for a in program.actions):
+                self._append_record(A.record_view(rot, zoom, shift, 0), "Key frame: the view at the start")
+                self._come_forward()
+                self._say("Start view recorded at frame 0. Turn the 3D view to the next position and click "
+                          "Key frame again.")
+                return
+            first = max(program.frame_count - 1, 0)
+            last = min(first + KEY_FRAME_LENGTH, A.MAX_FRAME)
+            if last <= first:
+                self._say(f"Key frame: the script already ends at frame {A.MAX_FRAME}, the last frame a script can "
+                          "have.")
+                return
+            state = program.evaluator(base.initial, base.center).state(first)
+            start = A.decompose(state.transform, base.center)
+            if start[1] < 0:
+                # a mirrored view (negative zoom) is shown as a 180-degree turn in the screen plane with the
+                # zoom's size (script_camera): the same camera in the script's convention, so the motion
+                # neither turns by 180 degrees nor passes through zoom 0
+                rot, zoom = np.diag([-1.0, -1.0, 1.0]) @ np.asarray(rot, dtype=np.float64), -zoom
+            # the 3D view has no depth translation: the end keeps the script's
+            text = A.record_motion(start, (rot, zoom, (shift[0], shift[1], float(start[2][2]))), first, last)
+        except Exception as exc:   # AnimationError (a macro, a channel out of range), or a failure of the core
+            self._say(f"Key frame: {self._error_text(exc)}", "error")
+            return
+        if not text:
+            self._say(f"The 3D view is as at frame {first}, the end of the script: turn it to the next position "
+                      "first.")
+            return
+        self._append_record(text, "Key frame: motion to the next view", select=(f"to frame {last}:", str(last)))
+        if self._base is not None:
+            # a preview session (scrubbed or paused): its next update shows the slider's frame, so the slider
+            # goes to the new end frame, which is the view just recorded (not back to an older frame)
+            for w in (self.slider, self.frame_spin):
+                w.blockSignals(True)
+                w.setRange(0, max(w.maximum(), last))
+                w.blockSignals(False)
+            self._set_frame(last)
+        self._come_forward()
+        self._say(f"Motion recorded, frames {first} – {last} (type another end frame to change its speed). "
+                  "Next: turn the 3D view, click Key frame.")
+
+    def _come_forward(self) -> None:
+        """After Ctrl+Shift+K in another window of the app (the main window): this window comes to the front
+        with the keyboard focus in the editor, so a typed end frame goes into the script and not to the
+        main window's single-key shortcuts (3 would switch the 3D view off)."""
+        if self.isVisible() and not self.isActiveWindow():
+            self.raise_()
+            self.activateWindow()
+        self.editor.setFocus()
 
     def record_contrast(self) -> None:
         self._record(lambda base: A.record_contrast(base.initial.channels, base.initial.globals), "Record contrast")
@@ -2651,6 +2791,7 @@ class AnimationWindow(QtWidgets.QMainWindow):
                 self._say(self._error_text(exc), "error")
                 return False
             self._base = base
+            self._framing = self._kept_framing = None
             self._last_camera = None
             self._shown_t = base.timepoint
             self._t_loaded = self._t_failed = False
@@ -2681,15 +2822,14 @@ class AnimationWindow(QtWidgets.QMainWindow):
                 self.status.setText(f"{why}: the animation stopped; the view has its own settings back.")
             return False
         try:
-            if mode == "render":
-                fr = self._mapper.frame(t, size)
-            else:
-                fr = self._mapper.frame(t, self._out_size(self._base), self._view_size())
+            framing = (tuple(size), None) if mode == "render" else (self._out_size(self._base), self._view_size())
+            fr = self._mapper.frame(t, *framing)
         except Exception as exc:   # a macro failed (AnimationError), or the language core itself
             self._say(self._error_text(exc, t), "error")
             self.pause()
             return False
         try:
+            self._framing = framing
             self._apply(fr, mode)
         except Exception as exc:   # the view may be half way: back to the interactive state
             self._internal_error(exc, f"Showing frame {t}")
@@ -2757,6 +2897,9 @@ class AnimationWindow(QtWidgets.QMainWindow):
                 self._runtime_error = None
         base = self._base
         stale = base is not None and self._stale(base)   # before the time point goes back (that is ours)
+        if base is not None:     # a kept frame stays in the view with the framing it was shown with
+            self._kept_framing = self._framing if keep and not stale else None
+        self._framing = None
         self._base, self._mapper = None, None
         last, self._last_camera = self._last_camera, None
         self._update_play_action()
@@ -2799,6 +2942,7 @@ class AnimationWindow(QtWidgets.QMainWindow):
         A rendering stops; a session ends first, so the view takes the user's interactive camera,
         channels, settings and time point to the new volume (also with Keep last frame: the frames were
         made for the old one)."""
+        self._kept_framing = None       # the view's camera is the host's again
         if self._job is None and self._base is None:
             return
         why = why or "The 3D view gets another volume."

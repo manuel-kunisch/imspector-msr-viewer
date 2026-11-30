@@ -24,7 +24,7 @@ directly. No ImSpector needed.
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.7.0, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.7.1, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -47,8 +47,9 @@ directly. No ImSpector needed.
   colour or lookup table, min / max, gamma and weight, three rendering algorithms, view presets, z scale, PNG
   snapshots; several channels together with Composite ([how](#several-channels-in-3d))
 - 3D animations (View ▸ 3D animation…): scripts in the language of 3Dscript, e.g. `From frame 0 to frame 100
-  rotate by 360 degrees horizontally`, with autocompletion, a preview in the 3D view and export as MP4, PNG
-  or TIFF frames ([how](#animations))
+  rotate by 360 degrees horizontally`, with autocompletion, key frames recorded from the 3D view (turn it,
+  click, the motion is written), a preview in the 3D view and export as MP4, PNG or TIFF frames
+  ([how](#animations))
 - Timelapse playback in real time (the recorded frame intervals, × speed) or at a fixed frame rate
 - All metadata: pixel size, frame timestamps, objective and every ImSpector setting (filter, compare two stacks)
 - Export to OME-TIFF or ImageJ TIFF with physical pixel size and frame times, plus a `metadata.json`
@@ -375,7 +376,8 @@ towards you at frame 0 and keeps the tilt, because each line acts on the result 
 
 #### Working with the editor
 
-1. **Write** the script, or start from **Examples** (3Dscript's examples) or **Record** (it inserts the 3D
+1. **Write** the script, or start from **Examples** (3Dscript's examples), **Key frame** (motions between
+   views you set in the 3D tab, [below](#key-frames-from-view-to-view)) or **Record** (it inserts the 3D
    tab's current view, contrast or cropping as script lines). Errors are underlined while you type, and the
    line under the editor says what is expected ("In line 2: Expected 'degrees'"). Help (F1) lists every
    keyword; File ▸ Open / Save keep scripts as text files.
@@ -385,6 +387,50 @@ towards you at frame 0 and keeps the tilt, because each line acts on the result 
 3. **Render video…** writes MP4 (needs ffmpeg, as the video export), numbered PNG files or a TIFF stack, at any
    size and frame rate, always at full quality and without the stripes of the moving view. Your view comes
    back afterwards.
+
+#### Key frames: from view to view
+
+To animate from one view to the next without typing numbers, set the views in the 3D tab and record them as
+key frames. Open View ▸ 3D animation… and start an empty script (File ▸ New), then:
+
+1. Turn the 3D view in the main window to a position: drag to rotate, Shift+drag to move, wheel to zoom.
+2. Click **Key frame** in the toolbar of the animation window (or Record ▸ Key frame), or press Ctrl+Shift+K,
+   which also works in the main window. The first click writes this view as the view at frame 0; each further
+   click adds a motion from the view the script ends with to the view now, over the next 100 frames.
+3. The motion's end frame is selected: type another number to make the motion faster or slower.
+4. Repeat 1 and 2 for each further position, then **Preview** plays the motions in the 3D view.
+
+![How to record key frames: turn the 3D view in the main window, click Key frame in the animation window, type another end frame for another speed, then Preview](docs/animation_keyframe_steps.png)
+
+For example, three views of the heart z-stack, recorded this way:
+
+![Three views of the heart z-stack recorded as key frames, and the script Key frame wrote for them](docs/animation_keyframes.png)
+
+The first two key frames above wrote these lines:
+
+```
+// Key frame: the view at the start
+At frame 0:
+- reset transformation
+- rotate by -117.5 degrees vertically
+- rotate by 21.47 degrees around (0, 0, 1)
+- rotate by -13.12 degrees horizontally
+- zoom by a factor of 1.0936
+
+// Key frame: motion to the next view
+From frame 0 to frame 100:
+- rotate by 115 degrees around (0.2414, 0.9656, 0.0966)
+- zoom by a factor of 1.6
+- translate by (30.578, -15.289, 0)
+```
+
+Each motion is one smooth movement of the view, the direct way: a single turn about a fixed axis by the
+smaller angle, while zoom and position change evenly. A turn of more than 180 degrees therefore needs a key
+frame in between (or edit the degrees: `rotate by 360 degrees horizontally` is a full turn). When the view was
+moved sideways at the start of a motion, two `At frame … translate by …` lines around it take that shift out
+for the turn and put it back afterwards, so the volume turns where it is on the screen instead of swinging
+round. Key frame always continues from the view at the script's last frame, so it also extends a script you
+wrote yourself; `ease-in-out` at the end of a motion's lines starts and ends it gently.
 
 #### Autocompletion and Auto-insert
 
@@ -414,8 +460,9 @@ a property to a value (absolute): it goes from the value the property has at the
 target and stays there; when two lines set the same property at a frame, the line further down wins. Frame 0
 starts from the XY view at zoom 1 (the data just fits the output) and from the 3D tab's current contrast,
 colours and settings; to start from the 3D tab's current view instead, Record ▸ Transformation writes it as
-script lines. A transition at the end of a line (`ease-in-out`, …) shapes its speed, `//` starts a comment, and
-a name in place of a number calls a [macro](#macros).
+script lines (in a script that does not move the view yet, Key frame writes it as the view at frame 0, see
+[Key frames](#key-frames-from-view-to-view)). A transition at the end of a line (`ease-in-out`, …) shapes its
+speed, `//` starts a comment, and a name in place of a number calls a [macro](#macros).
 
 ```
 // turn once, then zoom in and fade channel 2 out

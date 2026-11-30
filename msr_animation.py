@@ -24,7 +24,8 @@ What this module offers
 * complete(text, caret, ...) -> [Completion] (3Dscript's offers, filtered by the typed prefix),
   diagnostics(text) / line_errors(text), highlight(text) -> [Span].
 * record_transformation / record_contrast / record_cropping / record_transition: the text of
-  3Dscript's Record menu.
+  3Dscript's Record menu; record_view / record_motion: Record > Key frame of this viewer (a view,
+  then a direct motion from the script's last view to the next one).
 * EXAMPLES: (title, text) pairs from the 3Dscript gallery and wiki.
 
 Conventions (as 3Dscript)
@@ -2978,6 +2979,151 @@ def record_transition(M0: np.ndarray, M1: np.ndarray, center: Sequence[float], s
     R, s, t = decompose(m, center)
     body = _transform_lines(R, abs(s), t, True)
     return f"From frame {start} to frame {end}:\n{body}" if body else ""
+
+
+# Record > Key frame (not in 3Dscript): decimals of the numbers it writes, and the smallest change
+# it writes (smaller ones are rounding: a key frame on the view the script ends with adds nothing)
+_KEY_DEG, _KEY_ZOOM, _KEY_SHIFT, _KEY_AXIS = 2, 4, 3, 4
+_KEY_MIN_DEG, _KEY_MIN_ZOOM, _KEY_MIN_SHIFT = 0.05, 1e-3, 5e-3
+
+
+def _fmt(x: float, decimals: int) -> str:
+    """*x* with at most *decimals* decimals and no trailing zeros ("12.5", "90", never "-0")."""
+    s = f"{float(x):.{decimals}f}"
+    if "." in s:
+        s = s.rstrip("0").rstrip(".")
+    return "0" if s in ("-0", "") else s
+
+
+def _fmt_zoom(f: float) -> str:
+    """A zoom factor with at least _KEY_ZOOM decimals and 5 significant digits ("1.5", "0.11124")."""
+    a = abs(float(f))
+    extra = -math.floor(math.log10(a)) if 0.0 < a < 1.0 else 0
+    return _fmt(f, _KEY_ZOOM + extra)
+
+
+def _triple(v: Sequence[float], decimals: int) -> str:
+    """'(x, y, z)' with _fmt, or '' if all three are 0 at that precision."""
+    parts = [_fmt(x, decimals) for x in v]
+    return "" if all(p == "0" for p in parts) else f"({', '.join(parts)})"
+
+
+def _euler_exact(R: np.ndarray) -> tuple[float, float, float]:
+    """(about x, about y, about z) in radians with R = Ry Rz Rx, like _euler but exact up to the
+    singular case (3Dscript's guessEulerAngles snaps to +-90 degrees about z within 3.6 degrees)."""
+    m = np.asarray(R, dtype=float)
+    ez = math.asin(max(-1.0, min(1.0, float(m[1, 0]))))
+    if math.hypot(m[0, 0], m[2, 0]) > 1e-9:      # cos(ez) > 0
+        return math.atan2(-m[1, 2], m[1, 1]), math.atan2(-m[2, 0], m[0, 0]), ez
+    return 0.0, math.atan2(m[0, 2], m[2, 2]), ez  # +-90 degrees about z: only the sum / difference counts
+
+
+def axis_angle(R: np.ndarray) -> tuple[np.ndarray, float]:
+    """(unit axis, degrees in [0, 180]) of the rotation R, so that rotation_matrix(axis, degrees)
+    gives R (the smaller of the two angles; the identity gives (0, 1, 0) and 0)."""
+    m = np.asarray(R, dtype=float)
+    tr = float(m[0, 0] + m[1, 1] + m[2, 2])
+    if tr >= max(m[0, 0], m[1, 1], m[2, 2]):     # quaternion, Shepperd's method
+        w = 0.5 * math.sqrt(max(1.0 + tr, 0.0))
+        x, y, z = (m[2, 1] - m[1, 2]) / (4 * w), (m[0, 2] - m[2, 0]) / (4 * w), (m[1, 0] - m[0, 1]) / (4 * w)
+    elif m[0, 0] >= m[1, 1] and m[0, 0] >= m[2, 2]:
+        x = 0.5 * math.sqrt(max(1.0 + m[0, 0] - m[1, 1] - m[2, 2], 0.0))
+        w, y, z = (m[2, 1] - m[1, 2]) / (4 * x), (m[0, 1] + m[1, 0]) / (4 * x), (m[0, 2] + m[2, 0]) / (4 * x)
+    elif m[1, 1] >= m[2, 2]:
+        y = 0.5 * math.sqrt(max(1.0 + m[1, 1] - m[0, 0] - m[2, 2], 0.0))
+        w, x, z = (m[0, 2] - m[2, 0]) / (4 * y), (m[0, 1] + m[1, 0]) / (4 * y), (m[1, 2] + m[2, 1]) / (4 * y)
+    else:
+        z = 0.5 * math.sqrt(max(1.0 + m[2, 2] - m[0, 0] - m[1, 1], 0.0))
+        w, x, y = (m[1, 0] - m[0, 1]) / (4 * z), (m[0, 2] + m[2, 0]) / (4 * z), (m[1, 2] + m[2, 1]) / (4 * z)
+    if w < 0:
+        w, x, y, z = -w, -x, -y, -z
+    n = math.sqrt(x * x + y * y + z * z)
+    if n < 1e-15:
+        return np.array([0.0, 1.0, 0.0]), 0.0
+    return np.array([x, y, z]) / n, math.degrees(2.0 * math.atan2(n, w))
+
+
+def _rotate_line(axis: Sequence[float], degrees: float) -> str:
+    """'- rotate by <d> degrees horizontally | vertically | around (x, y, z)' ('' for 0 degrees):
+    horizontally / vertically when the axis is the screen's y / x axis, in either direction."""
+    a = [_fmt(v, _KEY_AXIS) for v in axis]
+    for sign in (1.0, -1.0):
+        one = _fmt(sign, 0)
+        if a == ["0", one, "0"]:
+            return _rotate_text(sign * degrees, HORIZONTALLY)
+        if a == [one, "0", "0"]:
+            return _rotate_text(sign * degrees, VERTICALLY)
+    return _rotate_text(degrees, f"{AROUND} ({', '.join(a)})")
+
+
+def _rotate_text(degrees: float, how: str) -> str:
+    d = _fmt(degrees, _KEY_DEG)
+    return "" if d == "0" else f"- {ROTATE} {d} {DEGREES} {how}\n"
+
+
+def _view_lines(R: np.ndarray, scale: float, translation: Sequence[float]) -> str:
+    """The lines of _transform_lines (zeros left out), exact and with more decimals."""
+    ex, ey, ez = _euler_exact(R)
+    out = [_rotate_text(math.degrees(ex), VERTICALLY), _rotate_text(math.degrees(ez), f"{AROUND} (0, 0, 1)"),
+           _rotate_text(math.degrees(ey), HORIZONTALLY)]
+    zoom = _fmt_zoom(scale)
+    if zoom != "1":
+        out.append(f"- {ZOOM} {zoom}\n")
+    shift = _triple(translation, _KEY_SHIFT)
+    if shift:
+        out.append(f"- {TRANSLATE} {BY} {shift}\n")
+    return "".join(out)
+
+
+def record_view(rotation: np.ndarray, scale: float, translation: Sequence[float], frame: int = 0) -> str:
+    """'Record > Key frame' on a script that does not move the view yet: this view from *frame* on
+    (like record_transformation, with exact angles and more decimals, as the motions recorded next
+    start from it)."""
+    return f"At frame {frame}:\n- {RESET}\n" + _view_lines(rotation, scale, translation)
+
+
+def record_motion(start_pose: tuple[np.ndarray, float, Sequence[float]],
+                  end_pose: tuple[np.ndarray, float, Sequence[float]], start: int, end: int) -> str:
+    """'Record > Key frame': lines that move the view from *start_pose*, the script's view at frame
+    *start*, to *end_pose* over the frames start..end ('' if the two views are the same: a turn
+    below 0.05 degrees, a zoom change below 0.1 % and a shift below 0.005 units count as none).
+    Poses are (R, s, t) as decompose() gives them; the lines belong at the end of the script, after
+    its own transformation lines.
+
+    The path is the direct one: a rotation about one fixed axis by the smaller angle (at most 180
+    degrees: a longer turn needs a key frame in between), zoom and translation changing linearly.
+    The rotation and zoom are about the volume centre where it is on the screen, as when the 3D
+    view is turned: a translation t0 at the start is taken out before them and put back after them
+    (two "At frame" lines), so the translation goes straight from t0 to t1 instead of swinging round
+    with the rotation.  Both poses must use decompose()'s convention: for a mirrored start (s0 < 0) the
+    end's zoom is negative too (a camera shows such a view as a 180-degree turn in the screen plane with
+    zoom |s|: undo that turn first), else the zoom factor passes through 0.  AnimationError if the start
+    view has zoom 0 or the frames are not -MAX_FRAME <= start <= end <= MAX_FRAME.
+    """
+    R0, s0, t0 = start_pose
+    R1, s1, t1 = end_pose
+    s0, s1 = float(s0), float(s1)
+    if not -MAX_FRAME <= start <= end <= MAX_FRAME:
+        raise AnimationError(f"Frames {start} – {end}: a script's frames are -{MAX_FRAME} … {MAX_FRAME}")
+    if s0 == 0.0 or not (math.isfinite(s0) and math.isfinite(s1)):
+        raise AnimationError(f"The view at frame {start} has a zoom of {s0:g}: no motion can start from it")
+    axis, degrees = axis_angle(np.asarray(R1, dtype=float) @ np.asarray(R0, dtype=float).T)
+    t0 = np.asarray(t0, dtype=float).reshape(3)
+    t1 = np.asarray(t1, dtype=float).reshape(3)
+    rotate = _rotate_line(axis, degrees) if degrees >= _KEY_MIN_DEG else ""
+    f = s1 / s0
+    zoom_line = f"- {ZOOM} {_fmt_zoom(f)}\n" if abs(f - 1.0) >= _KEY_MIN_ZOOM else ""
+    d = t1 - t0
+    shift = _triple(d, _KEY_SHIFT) if float(np.max(np.abs(d))) >= _KEY_MIN_SHIFT else ""
+    body = rotate + zoom_line + (f"- {TRANSLATE} {BY} {shift}\n" if shift else "")
+    if not body:
+        return ""
+    out = f"From frame {start} to frame {end}:\n{body}"
+    back = _triple(t0, _KEY_SHIFT)
+    if back and (rotate or zoom_line):
+        out = (f"At frame {start} {TRANSLATE} {BY} {_triple(-t0, _KEY_SHIFT)}\n" + out
+               + f"At frame {start} {TRANSLATE} {BY} {back}\n")
+    return out
 
 
 def record_contrast(channels: Sequence[dict[str, Any]], globals_: dict[str, Any], frame: str | int = "X") -> str:

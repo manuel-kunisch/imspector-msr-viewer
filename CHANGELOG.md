@@ -2,8 +2,21 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
-## Unreleased
+## v0.7.1 (2026-11-30): key frames for 3D animations, license texts in the apps
 
+- **3D animations: key frames.** *Key frame* (toolbar, Record ▸ Key frame, or Ctrl+Shift+K, also in the main
+  window) records the 3D view:
+  in a script that does not move the view yet as its view from frame 0, then each time as a motion from the
+  view at the script's last frame to the 3D view now, over the next 100 frames (the end frame is selected to
+  type another). A motion is the direct way: one turn about a fixed axis by the smaller angle, zoom and
+  position changing evenly; a view moved sideways turns where it is on the screen. The lines are plain
+  3Dscript, so the scripts still run in 3Dscript. The README explains it step by step, with pictures.
+- Animation window: Record waits while a video is written (a recorded line changed the frames still to come)
+  and while the preview plays. Record reads a preview frame in the 3D view (also one kept by *Keep last
+  frame*) with the framing it was shown with, so recording it again changes nothing, also when the render size
+  has another aspect ratio than the view. After Ctrl+Shift+K in the main window the animation window comes to
+  the front, so a typed end frame goes into the script. The frame slider is narrower, so the toolbar keeps
+  Auto-insert in view at the default width.
 - **License**: the viewer's code is under the MIT License (LICENSE). The ready-to-run apps also contain PyQt5
   (GNU GPL v3) and ffmpeg (GNU GPL), so each app as a whole is conveyed under the GNU GPL v3, as were the
   earlier apps. The apps now carry the license texts of the app, of Python and of every bundled Python package,

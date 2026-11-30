@@ -1,7 +1,13 @@
 # imspector-msr-viewer
 
-Viewer and TIFF exporter for LaVision BioTec **ImSpector** `.msr` files (ImSpector Pro 7.x, TriM Scope).
-Bio-Formats rejects these files ("Unknown file format"), so this reads them directly. No ImSpector needed.
+Viewer and TIFF exporter for **ImSpector** `.msr` files of Miltenyi Biotec (formerly LaVision BioTec):
+ImSpector Pro 7.x, TriM Scope. Bio-Formats rejects these files ("Unknown file format"), so this reads them
+directly. No ImSpector needed.
+
+> [!NOTE]
+> Independent project, not affiliated with or endorsed by Miltenyi Biotec. *Imspector* of Abberior Instruments
+> is a different software: its `.msr` files use another format (OBF), which Bio-Formats reads and this viewer
+> does not.
 
 > [!TIP]
 > **Ready-to-run apps, no Python needed:** download them from the
@@ -15,7 +21,7 @@ Bio-Formats rejects these files ("Unknown file format"), so this reads them dire
 > *More info* ▸ *Run anyway* on Windows, System Settings ▸ Privacy & Security ▸ *Open Anyway* on macOS.
 
 
-> **v0.6.1, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.7.0, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -35,8 +41,11 @@ Bio-Formats rejects these files ("Unknown file format"), so this reads them dire
   MP4 export and in the 3D view
 - 3D view (View ▸ 3D view, 3) of z-stacks and 3D mosaics: interactive volume rendering on the graphics card,
   a Python port of the renderer of the Fiji plugin [3Dscript](https://github.com/bene51/3Dscript); per channel
-  colour or lookup table, min / max, gamma and weight, three rendering algorithms, view presets, PNG snapshots;
-  several channels together with Composite ([how](#several-channels-in-3d))
+  colour or lookup table, min / max, gamma and weight, three rendering algorithms, view presets, z scale, PNG
+  snapshots; several channels together with Composite ([how](#several-channels-in-3d))
+- 3D animations (View ▸ 3D animation…): scripts in the language of 3Dscript, e.g. `From frame 0 to frame 100
+  rotate by 360 degrees horizontally`, with autocompletion, a preview in the 3D view and export as MP4, PNG
+  or TIFF frames ([how](#animations))
 - Timelapse playback in real time (the recorded frame intervals, × speed) or at a fixed frame rate
 - All metadata: pixel size, frame timestamps, objective and every ImSpector setting (filter, compare two stacks)
 - Export to OME-TIFF or ImageJ TIFF with physical pixel size and frame times, plus a `metadata.json`
@@ -52,6 +61,9 @@ Bio-Formats rejects these files ("Unknown file format"), so this reads them dire
 - TIFF, OME-TIFF and ImageJ TIFF files open next to `.msr` files for the same viewing and analyses (PSF,
   line scan across both, video, frame times); calibration and frame times are used where the file has them,
   missing ones can be set (Tools ▸ Calibration)
+- Wrong calibration recorded in an `.msr` (pixel size, z step, frame interval) can be overridden in
+  Tools ▸ Calibration, for one stack or all channels of the scan, with a warning; the file is not changed,
+  and *Restore recorded* undoes it
 
 ## Install
 
@@ -181,7 +193,19 @@ ImageJ metadata (unit, spacing, finterval) or the resolution tags (only cm / mm 
 calibration). The exports of this tool come back with all ImSpector metadata and settings. Without any axis
 information the pages are taken as Z slices, as ImageJ and Bio-Formats do. Tools ▸ Calibration makes them
 time points and fills in a missing pixel size, z step or frame interval (until the file is closed; Save
-stack writes it into an OME-TIFF). Uncompressed data are
+stack writes it into an OME-TIFF). A calibrated ImageJ TIFF without a `spacing` entry has a z step of 1 unit,
+as in ImageJ, which writes `spacing` only when it is not 1.
+
+For an `.msr` whose recorded calibration is known to be wrong, Tools ▸ Calibration overrides the pixel size,
+z step or frame interval. *Apply to* chooses the stacks: *this stack*, *the N channels of this scan* (same
+size, recorded calibration and time; the default when there are several, so a 3D composite stays
+consistent), *the N tiles of this mosaic* or *all N stacks of this file*. Only the values changed in the
+dialog are overridden; a warning lists them and the stacks they apply to (a z step only reaches z-stacks)
+before anything changes. The file is not changed: the values hold until it is closed, the tooltip and the
+Info tab show the recorded ones, the 2D view keeps its zoom and frame, open line-scan windows and the 3D
+view follow, saved TIFFs carry the new values and a note that they were set by hand, and `metadata.json`
+marks the stack. Typing the recorded value back, or *Restore recorded*, ends the override. A mosaic keeps the
+calibration its tiles recorded. Uncompressed data are
 memory-mapped, also when written page by page as cameras do; LZW / JPEG compressed TIFFs need
 `pip install imagecodecs`. Export all stacks stays an `.msr` function, single TIFF stacks can be saved again.
 
@@ -253,20 +277,49 @@ Mouse and keys in the view:
 
 The *3D* tab next to *Display*:
 
+- **Resolution** (at the top): the resolution on the graphics card, Auto, Full, ½ or ¼. *Auto (3 × 3 × 1)*
+  names the binning Auto chose for this stack. While the volume is shown binned, an orange line says so and
+  why (Auto's limit of 64 M voxels per channel, the memory cap or the texture size of the graphics card), and
+  *Full resolution* loads every voxel.
 - **Channels**: visibility and colour per channel: a colour, or one of the lookup tables Fire, Viridis, HiLo
   and Inverted. A channel starts with its colour in 2D (composite colour or LUT) and its 2D Min / Max. Click a
   channel to edit its contrast. Below the channels, when the file has more channels of this size: how many
   are shown, *Show all N channels* / *Selected channel only* and *Choose channels*.
-- **Contrast**: the histogram of the whole volume with the transfer function. Drag the yellow lines to set
-  Min / Max, or drag between them to move the window. Below Min a voxel is black and transparent; towards Max
-  it gets its full colour and becomes opaque. Gamma (brightness curve), Weight, and the buttons Auto (0.1–99.9 %
-  of the volume, Shift+click: all channels), Full, 2D (the Min / Max of the 2D view) and Reset.
-- **Rendering**: algorithm, sampling (samples per voxel along each ray: Fast, Normal, Fine), background
-  colour, bounding box, scale bar and axes.
+- **Contrast**: the channel being edited (the list at the top of the group, or click its row above), and the
+  histogram of the whole volume with the transfer function, on the same axis as the 2D histogram. Drag the
+  yellow lines to set Min / Max, or drag between them to move the window. Below Min a voxel is black and
+  transparent; towards Max it gets its full colour and becomes opaque. Gamma (brightness curve), Weight,
+  Opacity γ (how fast the opacity rises between Min and Max; 2 as 3Dscript starts), and the buttons Auto
+  (0.1–99.9 % of the volume), Full, 2D (the Min / Max of the 2D view and gamma 1) and Reset; Shift+click
+  on Auto or 2D does all channels. *Follow 2D* keeps Min / Max of every channel equal to its 2D levels, both
+  ways: a change in the Display tab moves the 3D window, a change here moves the 2D levels.
+- **Rendering**: algorithm, sampling (samples per voxel along each ray: Fast, Normal, Fine), *While moving*
+  (below), background colour, bounding box, scale bar and axes; the position and length of the scale bar.
 - **View**: the presets 3D (oblique, from above the front), XY (as the 2D view), XZ, YZ and Fit; the rotation
-  angles (3Dscript's Euler angles) and the zoom.
-- **Volume**: the resolution on the graphics card; *Save PNG…* (also File ▸ Save view as PNG) and *Copy image*
-  render the view at full quality with its overlays.
+  angles (3Dscript's Euler angles), the zoom and the *Z scale* (below).
+- **Volume**: *Save PNG…* (also File ▸ Save view as PNG) and *Copy image* render the view at full quality
+  with its overlays; *Animate…* opens the [animation](#animations) window.
+
+With the same Min / Max, *Maximum intensity* on a black background looks like the 2D view (in the XY view it
+is the maximum projection). The transparency modes look darker: dim voxels are also more transparent
+(Opacity γ), and thin structures let the background through.
+
+**While moving**: *Fast* (the default) draws coarser while the view turns, zooms or the contrast changes, then
+once at full quality; on large volumes the z planes can show as stripes for that moment. *Smooth* draws at
+half resolution without stripes, *Full quality* always at full quality (slower on large volumes). Saved
+images and animations are always drawn at full quality. The choice is kept for the next start.
+
+**Scale bar**: the positions are 3Dscript's. *view – lower left* (the default) and the other *view* corners
+draw a bar in the plane of the screen; it is exact for lengths parallel to the screen, not along an axis that
+is turned out of it (in an edge-on view the depth is not on the screen). The *object* positions draw bars
+along the x, y and z edges of the box from that corner, all of the same true length, so they stay right in
+any rotation. *Length* Auto picks a round length that follows the zoom.
+
+**Z scale**: stretches the volume in z for display (× 2 shows it twice as deep), without loading it again,
+for stacks whose z step is unknown or wrong, or to see thin stacks better. The box, scale bars and axes say
+so ("z ×2"); it is kept per file until the file is closed. When the file has no z step, the field is orange
+and the z step is taken equal to the pixel size; to show the true depth, set the factor to the true z step
+divided by the pixel size, or set the z step in Tools ▸ Calibration.
 
 Rendering algorithms, as in 3Dscript:
 
@@ -282,11 +335,259 @@ be loaded, the view stays empty (it does not show the previous stack instead) an
 again; only a change of the resolution keeps the volume shown, at its resolution. With resolution *Auto*, a
 channel larger than 64 M voxels is averaged down in x and y (in z only if needed). *Full* keeps every voxel, up to the texture size limit of the graphics card and at most 512 M voxels
 per channel and 1 G over all channels (beyond that x and y are averaged further; the 3D tab says "capped");
-½ and ¼ are faster on large stacks. While the view moves it is drawn coarser, then once at full quality. When
-3D is switched off, a volume of up to 1 GB stays loaded, so it is back at once; a larger one is released.
+½ and ¼ are faster on large stacks. A change between modes that give the same binning does not load the
+volume again. When 3D is switched off, a volume of up to 1 GB stays loaded, so it is back at once; a larger
+one is released.
 
-Not in this version yet: editing the opacity curve (it follows Min / Max with gamma 2, as 3Dscript starts),
-lighting, cropping, animations (3Dscript's scripting) and perspective projection.
+Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ), lighting,
+interactive cropping (animation scripts can crop and clip) and perspective projection.
+
+### Animations
+
+View ▸ 3D animation… (or *Animate…* in the 3D tab) opens an editor for animation scripts in the language of
+the Fiji plugin 3Dscript (Schmid et al., 2019): plain sentences that say what happens at which frame. The same
+scripts run in both. A script plays on the 3D view of the main window: the stack (or the Composite channels)
+it shows, starting from its contrast, colours and settings.
+
+![A 3D animation of the two-channel heart z-stack: one turn about the stack's own axis, a zoom, then channel 2 fades out](docs/3d_animation.gif)
+
+The animation above is this script, on the two-channel heart z-stack with Composite on, rendered with
+*Render video…*:
+
+```
+From frame 0 to frame 90 rotate by 360 degrees around (0, 0, 1) ease-in-out
+At frame 0 rotate by -60 degrees vertically
+From frame 90 to frame 105 zoom by a factor of 1.3 ease
+From frame 105 to frame 125 change channel 2 weight to 0
+```
+
+The first line turns the stack about its own z axis, like a turntable. The second tilts the whole view
+towards you at frame 0 and keeps the tilt, because each line acts on the result of the lines above it (see
+[Transformations](#transformations)). Then the view zooms in and channel 2 fades out.
+
+#### Working with the editor
+
+1. **Write** the script, or start from **Examples** (3Dscript's examples) or **Record** (it inserts the 3D
+   tab's current view, contrast or cropping as script lines). Errors are underlined while you type, and the
+   line under the editor says what is expected ("In line 2: Expected 'degrees'"). Help (F1) lists every
+   keyword; File ▸ Open / Save keep scripts as text files.
+2. **Preview** (Run ▸ Preview, Ctrl+R) plays the script in the 3D view at full quality; the frame slider
+   scrubs through it. Stop (or the end) gives the 3D view back its own camera, contrast and settings, unless
+   *Keep last frame* is ticked.
+3. **Render video…** writes MP4 (needs ffmpeg, as the video export), numbered PNG files or a TIFF stack, at any
+   size and frame rate, always at full quality and without the stripes of the moving view. Your view comes
+   back afterwards.
+
+#### Autocompletion and Auto-insert
+
+![The animation editor: with Auto-insert off (the default) the completion list opens while a word is typed and Enter or Tab inserts the selected offer; with Auto-insert on, typing F gives "From frame <frame>"](docs/animation_autoinsert.png)
+
+The editor offers what may come next at the caret, with the current value and the range of a property.
+
+- **Auto-insert off (the default), keys as in VS Code:** the list opens while you type a word, and Ctrl+Space
+  (or Ctrl+K) opens it anywhere, e.g. after a blank to see what can follow. Up / Down choose, **Enter or Tab
+  inserts** the selected offer, Esc closes the list. The list closes when the word ends, so Enter after a
+  blank or after a word you typed in full is a line break; nothing is ever inserted unless you press Enter or
+  Tab.
+- **Auto-insert on** (the *Auto-insert* button in the toolbar, or Edit ▸ Auto-insert; the choice is kept):
+  completion as in 3Dscript. The list also opens after a blank or Enter, a single fitting offer is inserted
+  at once and the next one follows, so typing `F` gives `From frame <frame>` with `<frame>` selected: type the
+  number over it.
+- In both modes Tab and Shift+Tab move between the `<…>` fields of an inserted template.
+
+#### How a script works
+
+A script describes the frames 0 … N of a movie, N being the largest end frame (N + 1 frames). Each line is one
+action, at one frame (`At frame 10 …`) or spread over a range (`From frame 0 to frame 100 …`). A line ending
+with `:` is a header: each `- ` line below it is an action over the header's frames. Transformations (rotate,
+translate, zoom) are relative: each line adds its own movement, from nothing at its first frame to the full
+amount at its last, and keeps it afterwards; the lines act one after the other, in screen space. A `change` sets
+a property to a value (absolute): it goes from the value the property has at the line's first frame to the
+target and stays there; when two lines set the same property at a frame, the line further down wins. Frame 0
+starts from the XY view at zoom 1 (the data just fits the output) and from the 3D tab's current contrast,
+colours and settings; to start from the 3D tab's current view instead, Record ▸ Transformation writes it as
+script lines. A transition at the end of a line (`ease-in-out`, …) shapes its speed, `//` starts a comment, and
+a name in place of a number calls a [macro](#macros).
+
+```
+// turn once, then zoom in and fade channel 2 out
+From frame 0 to frame 100 rotate by 360 degrees horizontally ease-in-out
+From frame 100 to frame 150:
+- zoom by a factor of 2
+- change channel 2 weight to 0
+```
+
+#### Frames and structure
+
+| Syntax | Example | Meaning |
+|---|---|---|
+| `At frame <frame> <action>` | `At frame 0 zoom by a factor of 0.8` | the action happens at that frame and holds afterwards |
+| `From frame <frame> to frame <frame> <action>` | `From frame 0 to frame 100 rotate by 360 degrees horizontally` | the action runs from the first to the second frame |
+| `<frames>:` and `- <action>` lines | `From frame 100 to frame 150:`<br>`- zoom by a factor of 2`<br>`- change channel 2 weight to 0` | each `- ` line below a header runs over the header's frames |
+| `<action> <transition>` | `From frame 0 to frame 50 rotate by 90 degrees vertically ease-in` | the speed curve of this line (default `linear`) |
+| `// <comment>` | `At frame 0 reset transformation // the XY view` | the rest of the line is ignored |
+
+Frame numbers are whole numbers up to 100000; a transformation may start before frame 0 (it is then partly done
+at frame 0), a `change` may not.
+
+| Transition | Example | Speed |
+|---|---|---|
+| `linear` | `From frame 0 to frame 100 rotate by 360 degrees horizontally linear` | constant (also without a transition) |
+| `ease-in` | `From frame 0 to frame 100 zoom by a factor of 2 ease-in` | starts slowly |
+| `ease-out` | `From frame 0 to frame 100 translate horizontally by 100 ease-out` | ends slowly |
+| `ease-in-out` | `From frame 0 to frame 100 change channel 1 max intensity to 2000 ease-in-out` | starts and ends slowly |
+| `ease` | `From frame 0 to frame 100 rotate by 90 degrees vertically ease` | starts fast, ends slowly |
+
+The transitions are the cubic Bézier timing curves of CSS.
+
+#### Transformations
+
+| Syntax | Example | Meaning |
+|---|---|---|
+| `rotate by <degrees> degrees horizontally` | `From frame 0 to frame 100 rotate by 360 degrees horizontally` | about the vertical screen axis |
+| `rotate by <degrees> degrees vertically` | `At frame 0 rotate by -30 degrees vertically` | about the horizontal screen axis |
+| `rotate by <degrees> degrees around (<vx>, <vy>, <vz>)` | `At frame 0 rotate by 45 degrees around (0, 0, 1)` | about any axis: x right, y down, z into the screen |
+| `translate horizontally by <dx>` | `From frame 0 to frame 50 translate horizontally by 100` | µm to the right (negative: left) |
+| `translate vertically by <dy>` | `From frame 0 to frame 50 translate vertically by -50` | µm down (negative: up) |
+| `translate by (<dx>, <dy>, <dz>)` | `From frame 0 to frame 50 translate by (100, -50, 0)` | µm along the screen axes (dz has no visible effect) |
+| `zoom by a factor of <zoom>` | `From frame 0 to frame 50 zoom by a factor of 2` | about the centre of the view (1 = unchanged) |
+| `reset transformation` | `At frame 200 reset transformation` | from this frame on, drops the transformations of the lines above it |
+
+Rotations and zooms are about the centre of the view (where the volume centre is at frame 0); translations are
+in µm at zoom 1. Each line acts on the result of the lines above it, in screen space: a rotation about the
+object's own axis goes first, above the others, and a rotation or zoom below a translation also turns or scales
+that shift, so a translation that moves the finished view goes last.
+
+#### Channel properties
+
+`change channel <N> <property> to <value>` changes channel N (1, 2, …), `change all channels' <property> to <value>`
+every channel.
+
+| Property | Value | Example | Meaning |
+|---|---|---|---|
+| `min intensity` | `<min>` | `change channel 1 min intensity to 100` | display Min (data value) |
+| `max intensity` | `<max>` | `change channel 1 max intensity to 3000` | display Max (data value) |
+| `intensity gamma` | `<gamma>` | `change channel 1 intensity gamma to 0.8` | gamma of the colour curve (1 = linear) |
+| `intensity` | `(<min>, <max>, <gamma>)` | `change channel 2 intensity to (50, 1500, 1)` | the three above at once |
+| `min alpha` | `<min>` | `change channel 1 min alpha to 200` | below it fully transparent |
+| `max alpha` | `<max>` | `change channel 1 max alpha to 3000` | above it fully opaque |
+| `alpha gamma` | `<gamma>` | `change channel 1 alpha gamma to 2` | Opacity γ: how fast the opacity rises |
+| `alpha` | `(<min>, <max>, <gamma>)` | `change all channels' alpha to (100, 2000, 2)` | the three above at once |
+| `color` | `(<red>, <green>, <blue>)` or a colour name | `change channel 2 color to magenta`<br>`change channel 1 color to (255, 128, 0)` | 0 … 255, shown while `lookup table` is `fixed channel color` |
+| `lookup table` | `<LUT mode>`, `fixed channel color`, `image lookup table` | `change channel 1 lookup table to fixed channel color` | the colour above, or the lookup table the channel has in the 3D tab (Fire, Viridis, …; a channel without one keeps its colour) |
+| `weight` | `<weight>` | `change channel 2 weight to 0` | 0 hides the channel, 1 = full |
+| `bounding box min x` | `<x>` | `change all channels' bounding box min x to 256` | crop: first voxel column (0 = all) |
+| `bounding box max x` | `<x>` | `change all channels' bounding box max x to 768` | crop: end voxel column (width = all) |
+| `bounding box min y` | `<y>` | `change all channels' bounding box min y to 256` | crop: first voxel row (0 = all) |
+| `bounding box max y` | `<y>` | `change all channels' bounding box max y to 768` | crop: end voxel row (height = all) |
+| `bounding box min z` | `<z>` | `change all channels' bounding box min z to 5` | crop: first plane (0 = all) |
+| `bounding box max z` | `<z>` | `change all channels' bounding box max z to 30` | crop: end plane (depth = all) |
+| `bounding box x` | `(<xmin>, <xmax>)` | `change all channels' bounding box x to (256, 768)` | crop in x, both ends |
+| `bounding box y` | `(<ymin>, <ymax>)` | `change channel 1 bounding box y to (0, 512)` | crop in y, both ends |
+| `bounding box z` | `(<zmin>, <zmax>)` | `change channel 2 bounding box z to (0, 19)` | crop in z, both ends |
+| `front clipping` | `<front>` | `change all channels' front clipping to 0` | cuts off what lies in front of this depth |
+| `back clipping` | `<back>` | `change all channels' back clipping to 10` | cuts off what lies behind this depth |
+| `front/back clipping` | `(<front>, <back>)` | `change all channels' front/back clipping to (-5, 5)` | both: a slab |
+| `lighting` | `<on/off>`, `on`, `off` | `change channel 1 lighting to on` | lighting (not drawn) |
+| `object light` | `<weight>` | `change channel 1 object light to 1` | (not drawn) |
+| `diffuse light` | `<weight>` | `change channel 1 diffuse light to 0.5` | (not drawn) |
+| `specular light` | `<weight>` | `change channel 1 specular light to 0.5` | (not drawn) |
+| `shininess` | `<shininess>` | `change channel 1 shininess to 5` | (not drawn) |
+| `light` | `(<object>, <diffuse>, <specular>, <shininess>)` | `change channel 1 light to (1, 0.5, 0.5, 5)` | the four above at once (not drawn) |
+
+Bounding boxes are in voxels of the original data (before binning). Front/back clipping is a depth along the view
+ray from the volume centre, in about voxels, negative towards the viewer; ± half the diagonal of the stack
+(≈ 724 for 1024 × 1024 × 38 voxels) cuts nothing. The lighting values are accepted and kept but not drawn yet.
+As in the 3D tab, a channel's opacity range follows its intensity Min/Max until a line sets `min alpha`,
+`max alpha` or `alpha` for that channel (or for all channels); then the two are separate for the whole movie, and
+the opacity range starts from the 3D tab's Min/Max.
+
+#### Global properties
+
+`change <property> to <value>`
+
+| Property | Value | Example | Meaning |
+|---|---|---|---|
+| `background color` | `(<red>, <green>, <blue>)` or a colour name | `change background color to white` | 0 … 255 |
+| `timepoint` | `<timepoint>` | `From frame 0 to frame 100 change timepoint to 10` | time point (1 = first, rounded, at most the last), loaded when it changes |
+| `rendering algorithm` | `<algorithm>`, `independent transparency`, `combined transparency`, `maximum intensity` | `change rendering algorithm to maximum intensity` | as in the 3D tab |
+| `scalebar visibility` | `<on/off>`, `on`, `off` | `change scalebar visibility to off` | show the scale bar |
+| `scalebar length` | `<length>` | `change scalebar length to 50` | µm (0 = automatic) |
+| `scalebar color` | `(<red>, <green>, <blue>)` or a colour name | `change scalebar color to yellow` | 0 … 255 |
+| `scalebar width` | `<width>` | `change scalebar width to 3` | line width (pixels) |
+| `scalebar position` | `<position>` or a position name | `change scalebar position to view - lower right` | 0 … 11 or a name (below) |
+| `scalebar offset` | `<offset>` | `change scalebar offset to 20` | distance from the corner (pixels) |
+| `bounding box visibility` | `<on/off>`, `on`, `off` | `change bounding box visibility to on` | show the box |
+| `bounding box color` | `(<red>, <green>, <blue>)` or a colour name | `change bounding box color to (128, 128, 128)` | 0 … 255 |
+| `bounding box width` | `<width>` | `change bounding box width to 2` | line width (pixels) |
+
+#### Named values
+
+| Names | Used by |
+|---|---|
+| `red` = (255, 0, 0), `green` = (0, 255, 0), `blue` = (0, 0, 255), `cyan` = (0, 255, 255), `magenta` = (255, 0, 255), `yellow` = (255, 255, 0), `white` = (255, 255, 255) | `color`, `background color`, `scalebar color`, `bounding box color` |
+| `off` = 0, `on` = 1 | `lighting`, `scalebar visibility`, `bounding box visibility` |
+| `fixed channel color` = 0, `image lookup table` = 1 | `lookup table` |
+| `independent transparency` = 0, `combined transparency` = 1, `maximum intensity` = -1 | `rendering algorithm` |
+
+| `scalebar position` | lower left | lower right | upper left | upper right |
+|---|---|---|---|---|
+| `object - … front` | 0 | 1 | 2 | 3 |
+| `object - … back` | 4 | 5 | 6 | 7 |
+| `view - …` | 8 | 9 | 10 | 11 |
+
+*object* positions draw bars along the box edges from that corner, *view* positions a bar in the screen plane.
+
+#### Macros
+
+A name in place of a number of an action (not a frame or channel number) is a macro: a function of the frame
+`t` in a `script` block, in ImageJ macro syntax. Within the line's range it gives the value for each frame (no
+interpolation; transitions are ignored), after the range its last value stays (a transformation also takes its
+first value before the range). Values are rounded to 5 decimals, as in 3Dscript.
+
+```
+From frame 0 to frame 180 zoom by a factor of zoomf
+From frame 0 to frame 180 change channel 2 weight to blink
+
+script
+function zoomf(t) {
+    return 0.6 + 0.3 * abs(sin(2 * PI * t / 180));
+}
+function blink(t) {
+    if (t % 40 < 20) return 1;
+    return 0;
+}
+```
+
+`script` alone on a line starts a block of one or more functions; a script can have several blocks. The function
+a line names takes exactly one parameter (the frame); helper functions can take any number.
+
+| Element | Example | Notes |
+|---|---|---|
+| variables | `x = t / 10; y = x * x; return y;` | numbers only |
+| operators | `return t % 20 < 10 && t > 5;` | `+ - * / %`, `== != < <= > >=`, `&& \|\| !`, `& \| ^ ~ << >>` (`^` is XOR: use `pow`), `++ -- += -= *= /=` |
+| `if`, `else` | `if (t < 50) return 0; else return 1;` | also `else if` |
+| `while`, `do … while` | `i = 0; while (i * i < t) i++; return i;` | |
+| `for`, `break`, `continue` | `s = 0; for (i = 1; i <= 3; i++) s += i * t; return s;` | |
+| functions | `function mix(a, b) { return (a + b) / 2; }`<br>`function half(t) { return mix(t, 0); }` | call each other and themselves; not nested |
+| maths | `return 0.6 + 0.3 * abs(sin(2 * PI * t / 180));` | `sin cos tan asin acos atan atan2 sqrt pow exp log abs floor round minOf maxOf isNaN d2s` |
+| `Math.` functions | `return Math.constrain(t / 100, 0, 1);` | `Math.` + `abs sqr sqrt ceil floor round min max pow log log10 exp sin cos tan asin acos atan atan2 constrain toRadians toDegrees erf signum` |
+| constants | `return PI * t / 180;` | `PI`, `NaN`, `true`, `false` |
+| comments | `return t; // the frame` | `//` and `/* … */` |
+| not supported | | `random()` (a movie must be reproducible), `print()`, strings, arrays, `var`, `?:`, `>>>`, `%=`, `^=` |
+
+| Limit | Value |
+|---|---|
+| frame numbers | −100000 … 100000 |
+| length of an action line | 1000 characters |
+| time for the macros of one frame | 3 s, then an error message instead of a frozen viewer |
+| steps for one macro value | 2,000,000 loop iterations and function calls |
+| nested function calls | 200 |
+| nesting inside a function | 64 levels of blocks, parentheses and prefix operators |
+
+Keywords can be typed in any case and with several blanks, `all channels` also without the apostrophe,
+`reset transform` for `reset transformation`. The old form `change front clipping to …` (no channel) still works,
+for all channels, with a warning.
 
 The 3D view needs OpenGL 3.3 (3.0 is accepted), which every graphics driver of the last decade provides
 (macOS: OpenGL 4.1). Where OpenGL is missing or too old, for example over remote desktop or in a virtual
@@ -298,8 +599,9 @@ Windows app and with PyQt5 from pip, which include it (`opengl32sw.dll`). conda-
 OpenGL only and ignores the variable (Anaconda's own Qt honours it only in an activated environment), and
 macOS has no software renderer.
 
-**Acknowledgement.** The 3D view is a port of the interactive renderer of 3Dscript by Benjamin Schmid,
-<https://github.com/bene51/3Dscript>, used under the BSD 2-Clause License (full text in
+**Acknowledgement.** The 3D view is a port of the interactive renderer of 3Dscript by Benjamin Schmid, and
+the animations a port of its animation language, <https://github.com/bene51/3Dscript>, used under the BSD
+2-Clause License (full text in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), also shown by Help ▸ Third-party notices in the viewer and
 the app). If you use the 3D view, please cite:
 

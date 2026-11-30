@@ -2,6 +2,49 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## v0.7.0 (2026-11-30): 3D animations, tester feedback on the 3D view
+
+- **3D animations** (View ▸ 3D animation…, *Animate…* in the 3D tab): scripts in the animation language of
+  3Dscript, ported from its sources (BSD 2-Clause) and checked against them, so the same scripts run in both.
+  Autocompletion with keys as in VS Code (offers while a word is typed, Enter or Tab inserts the selected one;
+  *Auto-insert*, off at first, inserts a single offer at once as 3Dscript does; `<…>` fields, current values
+  and ranges),
+  error underlining with a message per line, highlighting, Record (view, contrast, cropping), the examples of
+  3Dscript and a keyword reference (F1). Preview in the 3D view with a frame slider; Render video… as MP4,
+  numbered PNGs or a TIFF stack at any size and frame rate, always at full quality; time series via
+  `change timepoint`. Per-channel bounding box and front/back clipping are drawn; lighting is not.
+  Macros (`script` blocks) run with limits (steps, nesting, 3 s per frame) so a script cannot freeze the app;
+  frame numbers go up to 100000; the preview follows an edit once typing pauses; New, Open and Examples ask
+  before replacing unsaved edits.
+  See [Animations](README.md#animations).
+- **Scale bar in rotated views**: 3Dscript's scale bar positions. The *view* corners draw a bar in the screen
+  plane, as before; the new *object* positions draw bars along the x, y and z edges of the box, which keep their
+  true length in any rotation, also edge-on. Length can be set (Auto follows the zoom).
+- **No z stripes while moving, if wanted**: *While moving* in the 3D tab: Fast (as before), Smooth (half
+  resolution without the stripes of the coarse step) or Full quality. Saved images and animations are always
+  at full quality.
+- **Contrast**: a channel list in the *Contrast* group; the 3D histogram uses the axis of the 2D histogram;
+  *2D* also sets gamma 1 (Shift+click: all channels); *Follow 2D* links the 3D window and the 2D levels both
+  ways; *Opacity γ* (3Dscript's alpha gamma) per channel; tooltips on why the transparency modes look darker.
+- **Z scale** in the 3D tab: stretches the volume in z for display, without reloading; highlighted when the
+  file has no z step.
+- **Resolution** at the top of the 3D tab: Auto names its binning, an orange line says when and why the volume
+  is shown binned, *Full resolution* loads every voxel; modes that give the same binning no longer reload.
+- **ImageJ TIFFs without `spacing`** have a z step of 1 unit, as in ImageJ (the z step was "unknown", so such
+  stacks looked too flat in 3D).
+- **Calibration override for `.msr`**: Tools ▸ Calibration also works on `.msr` stacks, to correct a pixel
+  size, z step or frame interval recorded wrongly. *Apply to*: this stack, the channels of this scan (the
+  default), the tiles of a mosaic or all stacks. Only changed values apply, after a warning that lists the
+  stacks; the file is not changed. The Info tab and tooltip show the recorded values, saved TIFFs and
+  `metadata.json` note the override, the 2D view keeps its zoom, line-scan windows and the 3D view follow;
+  *Restore recorded* (or typing the recorded value back) undoes it. Mosaics keep their tiles' recorded values.
+- ImageJ TIFF export of a stack without a pixel size no longer claims 1 µm per pixel (no unit is written).
+- 3D: the last z bin of a binned volume that is only partly filled no longer stretches the box; the volume size
+  is given in MB (10⁶ bytes).
+- README: Miltenyi Biotec (formerly LaVision BioTec), and a note that this project is not affiliated with it
+  and that Abberior's *Imspector* `.msr` files are another format. A section on animations: an example as
+  GIF, the editor and Auto-insert, and tables of the whole script language.
+
 ## v0.6.1 (2026-11-26): fixes
 
 - Greyed-out menu entries are drawn grey in the dark theme. Before, a white shadow made them look brighter

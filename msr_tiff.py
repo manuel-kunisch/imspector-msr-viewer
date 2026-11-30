@@ -133,6 +133,15 @@ def _annotation(pairs: dict) -> dict:
     return out
 
 
+_OWN_GROUP = re.compile(r"meta|setting|setting\[channel\d+\]|channel\d+|stack|camera")
+
+
+def _own_info(pairs: dict) -> bool:
+    """The Info pairs come from msr_reader's ImageJ export: a key of one of its groups ('stack|time', …).
+    Other software has '|' in keys too (Bio-Formats original metadata, e.g. 'Information|Image|SizeZ')."""
+    return any(_OWN_GROUP.fullmatch(str(k).partition("|")[0]) for k in pairs)
+
+
 def _info_pairs(info: str) -> dict:
     """'key = value' lines of the ImageJ 'Info' property (msr_reader's ImageJ export)."""
     pairs = {}
@@ -481,9 +490,19 @@ class TIFFFile:
         elif ij:
             unit = ij.get("unit")
             px, py = _tag_pixel_size(series.keyframe, unit) if unit else (None, None)
-            dz = _um(ij.get("spacing"), unit) if unit else None
+            spacing = ij.get("spacing")
+            pairs = _info_pairs(ij.get("Info", ""))
+            ours = _own_info(pairs)   # msr_reader's export: it writes 'spacing' whenever z (and x/y) are known
+            if spacing is None and unit and _um(1.0, unit) and not ours:
+                # ImageJ writes 'spacing' only when the voxel depth is not 1; without it a calibrated
+                # stack has a depth of 1 <unit> (ImageJ's default), which is what Fiji shows
+                spacing = 1.0
+                note = f"ImageJ: no z spacing in the file, 1 {unit} (ImageJ's default)"
+                if any(a in "ZIQ" and n > 1 for a, n in dims) and note not in self.metadata:
+                    self.metadata.append(note)
+            dz = _um(spacing, unit) if unit else None
             dt = _seconds(ij.get("finterval"), ij.get("tunit", "s"))
-            ann = _annotation(_info_pairs(ij.get("Info", "")))
+            ann = _annotation(pairs)
         if px is None:
             px, py = _tag_pixel_size(series.keyframe)
         dt = dt if dt else None

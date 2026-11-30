@@ -1,13 +1,15 @@
 """
 msr_volume_panel.py -- the 3D tab of the viewer: channels, contrast, rendering and view of the 3D view.
 
-Controls for msr_volume_view.VolumeView: per channel visibility, colour or lookup
-table, intensity window (min / max / gamma, edited on the histogram with the transfer
-function drawn on top) and weight; the rendering algorithm, sampling, background and
-overlays; view presets, rotation and zoom; the resolution of the volume and snapshots.
-The panel edits the view's ChannelSettings / RenderSettings / Camera in place and
-then calls view.settings_changed(); it does not import the view module, so it works
-with any object that has the same attributes and signals (the tests use a stub).
+Controls for msr_volume_view.VolumeView: the resolution of the volume; per channel
+visibility, colour or lookup table, intensity window (min / max / gamma, edited on the
+histogram with the transfer function drawn on top), opacity gamma and weight; the
+rendering algorithm, sampling, what is drawn while the view moves, background and
+overlays (scale bar position and length); view presets, rotation, zoom and the z scale;
+snapshots and the animation window.  The panel edits the view's ChannelSettings /
+RenderSettings / Camera in place and then calls view.settings_changed(); it does not
+import the view module, so it works with any object that has the same attributes and
+signals (the tests use a stub; set_preview / set_z_scale are used when the view has them).
 
 The controls follow the interactive raycaster of the Fiji plugin 3Dscript
 (B. Schmid et al., "3Dscript: animating 3D/4D microscopy data using a
@@ -29,7 +31,9 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
-from msr_volume import ALGORITHM_LABELS, ALGORITHMS, MAX_CHANNELS, ChannelSettings, Volume, VolumeChannel
+from msr_volume import (ALGORITHM_LABELS, ALGORITHMS, DEFAULT_BUDGET, MAX_CHANNELS, MAX_VOXELS_CHANNEL,
+                        MAX_VOXELS_TOTAL, PREVIEW_LABELS, PREVIEW_MODES, SCALEBAR_DEFAULT, SCALEBAR_POSITIONS,
+                        ChannelSettings, Volume, VolumeChannel, z_scale_text)
 from msr_widgets import LUTS, ElidedLabel, nice_length, rgb_to_qimage
 
 # colour menu of a channel: plain colours (black to colour ramps) ...
@@ -39,7 +43,9 @@ COLORS = (("Red", "#ff0000"), ("Green", "#00ff00"), ("Blue", "#0000ff"), ("Cyan"
 LUT_NAMES = ("Fire", "Viridis", "HiLo", "Inverted")
 SAMPLING = (("Fast", 0.5), ("Normal", 1.0), ("Fine", 2.0))           # samples per voxel along the ray
 RESOLUTIONS = (("Auto", "auto"), ("Full", "full"), ("½", "half"), ("¼", "quarter"))
+Z_SCALE_RANGE = (0.05, 50.0)
 HINT_STYLE = "color: #9a9a9a;"
+NOTICE_STYLE = "color: #e0a040;"
 HANDLE_COLOR = QtGui.QColor(255, 196, 0)     # as the 2D histogram's handles
 ALPHA_COLOR = QtGui.QColor(79, 140, 255)     # opacity curve (3Dscript draws it blue)
 
@@ -153,22 +159,42 @@ def _tool_button(text: str, tip: str, slot) -> QtWidgets.QToolButton:
     return b
 
 
+def _megabytes(nbytes: float) -> str:
+    mb = nbytes / 1e6
+    return f"{mb:.0f} MB" if mb >= 10 else f"{mb:.2g} MB"
+
+
+def _factor_text(f) -> str:
+    return " × ".join(str(int(v)) for v in f)
+
+
 def _volume_text(v: Volume) -> str:
-    """Size, voxel size and downsampling of a volume for the info line."""
+    """Size, voxel size, z scale and downsampling of a volume for the info line.
+
+    The box is the true one; a z scale other than 1 is named after it ("shown z ×2").
+    """
     d, h, w = v.shape
     n = len(v.channels)
     unit = v.unit or "µm"
+    k = float(v.z_scale or 1.0)
     ex = v.extent
-    lines = [f"{w} × {h} × {d} voxels · {n} channel{'s' if n != 1 else ''} · {v.nbytes / 2 ** 20:.0f} MB",
-             f"voxel {v.voxel[0]:.4g} × {v.voxel[1]:.4g} × {v.voxel[2]:.4g} {unit} · "
-             f"box {ex[0]:.4g} × {ex[1]:.4g} × {ex[2]:.4g} {unit}" + ("" if v.calibrated else " (uncalibrated)")]
+    box = (f"box {ex[0]:.4g} × {ex[1]:.4g} × {ex[2] / k:.4g} {unit}" + ("" if v.calibrated else " (uncalibrated)")
+           + ("" if k == 1.0 else f" · shown {z_scale_text(k)}"))
+    lines = [f"{w} × {h} × {d} voxels · {n} channel{'s' if n != 1 else ''} · {_megabytes(v.nbytes)}",
+             f"voxel {v.voxel[0]:.4g} × {v.voxel[1]:.4g} × {v.voxel[2]:.4g} {unit} · {box}"]
     if tuple(v.factor) != (1, 1, 1):
         sd, sh, sw = v.source_shape
-        fx, fy, fz = v.factor
-        lines.append(f"binned {fx} × {fy} × {fz} from {sw} × {sh} × {sd} voxels")
+        sv = v.source_voxel
+        lines.append(f"binned {_factor_text(v.factor)} from {sw} × {sh} × {sd} voxels of "
+                     f"{sv[0]:.4g} × {sv[1]:.4g} × {sv[2]:.4g} {unit}")
     if v.note:
         lines.append(v.note)
     return "\n".join(lines)
+
+
+def _z_unknown(v: Volume | None) -> bool:
+    """The z step of *v* was guessed (not stored in the file)."""
+    return v is not None and ("z step unknown" in (v.note or "") or not v.calibrated)
 
 
 class _ValueSpin(QtWidgets.QDoubleSpinBox):
@@ -204,8 +230,9 @@ class _AngleSpin(QtWidgets.QDoubleSpinBox):
 class TransferFunctionWidget(QtWidgets.QWidget):
     """Histogram of one channel with its transfer function: min / max handles, brightness and opacity curves.
 
-    The x axis spans the histogram range, widened to contain the window (fixed while
-    dragging).  The bars are log1p counts tinted in the channel colour; the light grey
+    The x axis spans the histogram range, or the axis given with set_axis (the 2D
+    view's histogram axis), widened to contain the window (fixed while dragging).
+    The bars are log1p counts tinted in the channel colour; the light grey
     curve is the brightness t^gamma between min and max, the dashed blue one the linked
     opacity (alpha gamma), the strip below the colour every value is shown with.  A
     handle (5 px tolerance) moves min or max, dragging between them moves the window, a
@@ -229,6 +256,7 @@ class TransferFunctionWidget(QtWidgets.QWidget):
         self._tint = QtGui.QColor(200, 200, 204)
         self._integer = False
         self._empty = True                              # no channel: nothing to draw or drag
+        self._fixed: tuple[float, float] | None = None  # axis of the 2D view (set_axis)
         self._axis: tuple[float, float] | None = None   # frozen while dragging
         self._drag: str | None = None                   # "lo" | "hi" | "both" | "either"
         self._hover: str | None = None
@@ -264,6 +292,13 @@ class TransferFunctionWidget(QtWidgets.QWidget):
         self._empty = False
         self.update()
 
+    def set_axis(self, axis: tuple[float, float] | None) -> None:
+        """Plot at least the values *axis* (lo, hi), e.g. the 2D histogram's axis; None: the histogram range."""
+        axis = (float(axis[0]), float(axis[1])) if axis is not None and axis[1] > axis[0] else None
+        if axis != self._fixed:
+            self._fixed = axis
+            self.update()
+
     def set_integer(self, on: bool) -> None:
         """Integer data: dragged values are whole numbers, the histogram is drawn per value."""
         if bool(on) != self._integer:
@@ -287,6 +322,8 @@ class TransferFunctionWidget(QtWidgets.QWidget):
             return self._axis
         x0 = min(self._h0, self._lo, self._alo)
         x1 = max(self._h1, self._hi, self._ahi)
+        if self._fixed is not None:
+            x0, x1 = min(x0, self._fixed[0]), max(x1, self._fixed[1])
         return (x0, x1) if x1 > x0 else (x0, x0 + 1.0)
 
     def value_to_x(self, v: float) -> float:
@@ -590,19 +627,27 @@ class VolumePanel(QtWidgets.QWidget):
     """Controls of the 3D view (the viewer's 3D tab); edits the view's settings in place.
 
     *view* needs the VolumeView attributes channels, settings, camera, volume, the
-    signal cameraChanged and the methods settings_changed() and set_preset(name).
-    The info line shows the volume (set_volume) and, below it, the text of set_info
-    (e.g. the GPU or an error).
+    signal cameraChanged and the methods settings_changed() and set_preset(name);
+    preview / set_preview and z_scale / set_z_scale are used when it has them.  The
+    info line shows the volume (set_volume) and, below it, the text of set_info (e.g.
+    the GPU or an error).  The viewer tells the Resolution row which factors Auto and
+    Full mean (set_resolution_info) and the 2D histogram axis of each channel (set_axes).
     """
 
     resolutionChanged = QtCore.pyqtSignal(str)    # "auto" | "full" | "half" | "quarter"
-    fromTwoDRequested = QtCore.pyqtSignal(int)    # channel index: copy the 2D display range (viewer, then refresh())
+    fromTwoDRequested = QtCore.pyqtSignal(int)    # channel index: copy the 2D display range, gamma 1 (viewer, then
+    #                                               refresh()); once per channel with Shift
+    linkChanged = QtCore.pyqtSignal(bool)         # "Follow 2D" switched: 2D levels -> 3D windows and back
+    windowEdited = QtCore.pyqtSignal(int, float, float)   # channel index, min, max edited here (for Follow 2D)
     saveRequested = QtCore.pyqtSignal()           # "Save PNG…"
     copyRequested = QtCore.pyqtSignal()           # "Copy image"
+    animateRequested = QtCore.pyqtSignal()        # "Animate…"
     cancelRequested = QtCore.pyqtSignal()         # cancel loading
     reloadRequested = QtCore.pyqtSignal()         # "Reload" after a cancelled or failed load (show_reload)
     overlayChanged = QtCore.pyqtSignal()          # bounding box, scale bar or axes switched in the panel
     compositeRequested = QtCore.pyqtSignal(bool)  # composite line: True all channels of this size, False selected only
+    previewChanged = QtCore.pyqtSignal(str)       # "While moving" (PREVIEW_MODES), already set on the view
+    zScaleChanged = QtCore.pyqtSignal(float)      # "Z scale", already set on the view
 
     def __init__(self, view, parent=None):
         super().__init__(parent)
@@ -611,6 +656,11 @@ class VolumePanel(QtWidgets.QWidget):
         self.current = 0                          # channel shown in the contrast editor
         self.rows: list[_ChannelRow] = []
         self._initial: dict = {}                  # snapshot key -> ChannelSettings when first shown (Reset)
+        self._axes: dict = {}                     # snapshot key -> 2D histogram axis (set_axes)
+        self._auto_factor: tuple | None = None    # set_resolution_info: what Auto and Full load ...
+        self._full_factor: tuple | None = None
+        self._shown_mode: str | None = None       # ... the resolution mode of the volume shown
+        self._full_capped = False                 # ... and whether Full is binned by the memory cap
         self._loading = False
         self._wheel_guard = _WheelGuard(self)
 
@@ -633,6 +683,29 @@ class VolumePanel(QtWidgets.QWidget):
         lay.addWidget(self.title)
         lay.addWidget(self.info)
         lay.addWidget(self.extra)
+        # resolution, and a notice while the volume is binned
+        rrow = QtWidgets.QHBoxLayout()
+        rrow.setSpacing(6)
+        self.res_combo = QtWidgets.QComboBox()
+        for label, key in RESOLUTIONS:
+            self.res_combo.addItem(label, key)
+        self.res_combo.currentIndexChanged.connect(lambda _: self.resolutionChanged.emit(self.resolution()))
+        rrow.addWidget(QtWidgets.QLabel("Resolution"))
+        rrow.addWidget(self.res_combo, 1)
+        lay.addLayout(rrow)
+        nrow = QtWidgets.QHBoxLayout()
+        nrow.setSpacing(6)
+        self.binned = QtWidgets.QLabel()
+        self.binned.setWordWrap(True)
+        self.binned.setStyleSheet(NOTICE_STYLE)
+        self.b_full_res = QtWidgets.QPushButton("Full resolution")
+        self.b_full_res.clicked.connect(lambda: self.res_combo.setCurrentIndex(self.res_combo.findData("full")))
+        nrow.addWidget(self.binned, 1)
+        nrow.addWidget(self.b_full_res, 0, Qt.AlignTop)
+        lay.addLayout(nrow)
+        self.binned.hide()
+        self.b_full_res.hide()
+        self._resolution_tips()
         # loading
         self.load_label = ElidedLabel()
         self.load_label.hide()
@@ -693,7 +766,7 @@ class VolumePanel(QtWidgets.QWidget):
         self.note.setStyleSheet("color: #e0a040;")
         self.note.hide()
         cl.addWidget(self.note)
-        self.rows_hint = QtWidgets.QLabel("Click a channel to edit its contrast below.")
+        self.rows_hint = QtWidgets.QLabel("Click a channel or choose it under Contrast to edit its contrast.")
         self.rows_hint.setWordWrap(True)
         self.rows_hint.setStyleSheet(HINT_STYLE)
         cl.addWidget(self.rows_hint)
@@ -702,15 +775,11 @@ class VolumePanel(QtWidgets.QWidget):
         # -- contrast --------------------------------------------------------------------
         self.contrast_box = QtWidgets.QGroupBox("Contrast")
         vl = QtWidgets.QVBoxLayout(self.contrast_box)
-        head = QtWidgets.QHBoxLayout()
-        self.ch_swatch = QtWidgets.QLabel()
-        self.ch_name = ElidedLabel()
-        bold = QtGui.QFont(self.ch_name.font())
-        bold.setBold(True)
-        self.ch_name.setFont(bold)
-        head.addWidget(self.ch_swatch)
-        head.addWidget(self.ch_name, 1)
-        vl.addLayout(head)
+        self.ch_combo = QtWidgets.QComboBox()
+        self.ch_combo.setIconSize(QtCore.QSize(22, 12))
+        self.ch_combo.setToolTip("The channel whose contrast is edited below (or click it in the list above)")
+        self.ch_combo.currentIndexChanged.connect(self.select_channel)
+        vl.addWidget(self.ch_combo)
         self.tf = TransferFunctionWidget()
         self.tf.windowEdited.connect(self._on_tf)
         vl.addWidget(self.tf)
@@ -748,6 +817,21 @@ class VolumePanel(QtWidgets.QWidget):
         wrow.setSpacing(4)
         wrow.addWidget(self.weight, 1)
         wrow.addWidget(self.weight_label)
+        self.agamma = QtWidgets.QDoubleSpinBox()
+        self.agamma.setRange(0.10, 5.00)
+        self.agamma.setSingleStep(0.1)
+        self.agamma.setDecimals(2)
+        self.agamma.setValue(2.0)
+        self.agamma.setKeyboardTracking(False)
+        self.agamma.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.agamma.setToolTip("Opacity curve between Min and Max (3Dscript's alpha gamma, dashed blue): above 1 dim\n"
+                               "voxels are more transparent (2 is the default), 1 = opacity in proportion to the value.\n"
+                               "Not used by Maximum intensity.")
+        self.agamma.valueChanged.connect(self._on_agamma)
+        self.follow_2d = QtWidgets.QCheckBox("Follow 2D")
+        self.follow_2d.setToolTip("Keep Min / Max of every channel equal to the levels of its stack in the 2D view:\n"
+                                  "edits in the Display tab move the 3D window, edits here move the 2D levels.")
+        self.follow_2d.toggled.connect(self.linkChanged)
         grid.addWidget(QtWidgets.QLabel("Min"), 0, 0)
         grid.addWidget(self.cmin, 0, 1)
         grid.addWidget(QtWidgets.QLabel("Max"), 0, 2)
@@ -756,6 +840,9 @@ class VolumePanel(QtWidgets.QWidget):
         grid.addWidget(self.gamma, 1, 1)
         grid.addWidget(QtWidgets.QLabel("Weight"), 1, 2)
         grid.addLayout(wrow, 1, 3)
+        grid.addWidget(QtWidgets.QLabel("Opacity γ"), 2, 0)
+        grid.addWidget(self.agamma, 2, 1)
+        grid.addWidget(self.follow_2d, 2, 2, 1, 2)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
         vl.addLayout(grid)
@@ -763,8 +850,11 @@ class VolumePanel(QtWidgets.QWidget):
         brow.setSpacing(4)
         self.b_auto = _tool_button("Auto", "0.1 – 99.9 % of the volume\nShift+click: every channel", self._auto)
         self.b_full = _tool_button("Full", "Whole value range of the volume\nShift+click: every channel", self._full)
-        self.b_2d = _tool_button("2D", "Min / Max of the 2D view of this channel",
-                                 lambda: self.fromTwoDRequested.emit(self.current))
+        self.b_2d = _tool_button("2D", "Min / Max of the 2D view of this channel, and gamma 1\n"
+                                 "Shift+click: every channel\n"
+                                 "Maximum intensity on a black background then looks as in 2D. The transparency\n"
+                                 "modes look darker: dim voxels are also more transparent (dashed curve).",
+                                 self._from_2d)
         self.b_reset = _tool_button("Reset", "Every channel back to the colour, window, gamma, weight and visibility\n"
                                     "it had when it was first shown in 3D", self._reset)
         for b in (self.b_auto, self.b_full, self.b_2d, self.b_reset):
@@ -781,16 +871,30 @@ class VolumePanel(QtWidgets.QWidget):
         self.algorithm.setToolTip("Independent transparency: every channel is composited front to back on its own.\n"
                                   "Combined transparency: the opacities of the channels attenuate each other.\n"
                                   "Maximum intensity: the brightest value along each ray (as the 2D maximum "
-                                  "projection).")
+                                  "projection).\n\n"
+                                  "Maximum intensity on a black background shows the same Min / Max as 2D. The\n"
+                                  "transparency modes look darker: dim voxels are also more transparent (Opacity γ),\n"
+                                  "and thin structures let the background through.")
         self.algorithm.currentIndexChanged.connect(self._on_algorithm)
         rf.addRow("Algorithm", self.algorithm)
         self.sampling = QtWidgets.QComboBox()
         for label, value in SAMPLING:
             self.sampling.addItem(f"{label} ({value:g} per voxel)", value)
         self.sampling.setToolTip("Samples per voxel along each ray: Fast is coarser, Fine smoother but slower.\n"
-                                 "While the view moves it is always rendered coarser.")
+                                 "Saved images and animations use at least Normal.")
         self.sampling.currentIndexChanged.connect(self._on_sampling)
         rf.addRow("Sampling", self.sampling)
+        self.preview = QtWidgets.QComboBox()
+        for mode in PREVIEW_MODES:
+            self.preview.addItem(PREVIEW_LABELS[mode], mode)
+        self.preview.setToolTip("What is drawn while the view turns or zooms and while the contrast changes:\n"
+                                "Fast: larger ray steps, where the z planes may show as stripes (half resolution\n"
+                                "when frames are slow)\n"
+                                "Smooth: half resolution at the normal step, no stripes\n"
+                                "Full quality: always full quality (slower on large volumes)\n"
+                                "Once the view rests, and in saved images and animations, it is always full quality.")
+        self.preview.currentIndexChanged.connect(self._on_preview)
+        rf.addRow("While moving", self.preview)
         self.background = QtWidgets.QToolButton()
         self.background.setIconSize(QtCore.QSize(30, 14))
         self.background.setToolTip("Background colour of the 3D view")
@@ -800,15 +904,43 @@ class VolumePanel(QtWidgets.QWidget):
         self.show_box = QtWidgets.QCheckBox("Bounding box")
         self.show_box.setToolTip("Outline the edges of the volume that face the viewer")
         self.show_scalebar = QtWidgets.QCheckBox("Scale bar")
-        self.show_scalebar.setToolTip("Scale bar in the lower left corner (in the plane of the screen)")
+        self.show_scalebar.setToolTip("Scale bar (B); its position and length below")
         self.show_axes = QtWidgets.QCheckBox("Axes")
-        self.show_axes.setToolTip("x (red), y (green) and z (blue) axes of the volume, lower right")
+        self.show_axes.setToolTip("x (red), y (green) and z (blue) axes of the volume, lower right\n"
+                                  "(lower left while the scale bar is lower right)")
         for cb, attr in ((self.show_box, "show_box"), (self.show_scalebar, "show_scalebar"),
                          (self.show_axes, "show_axes")):
             cb.toggled.connect(lambda on, attr=attr: self._on_overlay(attr, on))
             orow.addWidget(cb)
         orow.addStretch(1)
         rf.addRow(orow)
+        self.sb_position = QtWidgets.QComboBox()
+        views = [p for p in SCALEBAR_POSITIONS if p.startswith("view")]
+        for p in views + [p for p in SCALEBAR_POSITIONS if p not in views]:
+            if p == SCALEBAR_POSITIONS[0]:
+                self.sb_position.insertSeparator(self.sb_position.count())
+            self.sb_position.addItem(p, p)
+        self.sb_position.setToolTip("Where the scale bar is drawn (3Dscript's positions):\n"
+                                    "view – …: a bar in the plane of the screen at that corner; exact for lengths\n"
+                                    "parallel to the screen, not along axes turned out of it.\n"
+                                    "object – …: bars along the x, y and z edges of the box from that corner, all of\n"
+                                    "the same true length; exact in any rotation (z too, with a z scale).")
+        self.sb_position.currentIndexChanged.connect(self._on_scalebar_position)
+        self.sb_length = _ValueSpin()
+        self.sb_length.setRange(0.0, 1e5)
+        self.sb_length.setDecimals(2)
+        self.sb_length.setStepType(QtWidgets.QAbstractSpinBox.AdaptiveDecimalStepType)
+        self.sb_length.setSpecialValueText("Auto")
+        self.sb_length.setSuffix(" µm")
+        self.sb_length.setKeyboardTracking(False)
+        self.sb_length.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+        self.sb_length.setToolTip("Length of the scale bar; Auto (0): a round length that follows the zoom")
+        self.sb_length.valueChanged.connect(self._on_scalebar_length)
+        srow = QtWidgets.QHBoxLayout()
+        srow.setSpacing(4)
+        srow.addWidget(self.sb_position, 3)
+        srow.addWidget(self.sb_length, 2)
+        rf.addRow("Scale bar", srow)
         lay.addWidget(self.render_box)
 
         # -- view ------------------------------------------------------------------------
@@ -852,6 +984,17 @@ class VolumePanel(QtWidgets.QWidget):
         self.zoom.setToolTip("1 = the whole volume fits the view at any rotation (wheel in the view zooms too)")
         self.zoom.valueChanged.connect(self._on_zoom)
         vf.addRow("Zoom", self.zoom)
+        self.zscale = QtWidgets.QDoubleSpinBox()
+        self.zscale.setRange(*Z_SCALE_RANGE)
+        self.zscale.setDecimals(2)
+        self.zscale.setStepType(QtWidgets.QAbstractSpinBox.AdaptiveDecimalStepType)
+        self.zscale.setKeyboardTracking(False)
+        self.zscale.setPrefix("× ")
+        self.zscale.setValue(1.0)
+        self.zscale.valueChanged.connect(self._on_z_scale)
+        self.zscale_label = QtWidgets.QLabel("Z scale")
+        vf.addRow(self.zscale_label, self.zscale)
+        self._z_scale_tip()
         hint = QtWidgets.QLabel("In the view: drag rotates · Shift+drag moves · wheel zooms")
         hint.setWordWrap(True)
         hint.setStyleSheet(HINT_STYLE)
@@ -860,31 +1003,27 @@ class VolumePanel(QtWidgets.QWidget):
 
         # -- volume ----------------------------------------------------------------------
         self.volume_box = QtWidgets.QGroupBox("Volume")
-        of = QtWidgets.QFormLayout(self.volume_box)
-        self.res_combo = QtWidgets.QComboBox()
-        for label, key in RESOLUTIONS:
-            self.res_combo.addItem(label, key)
-        self.res_combo.setToolTip("Resolution of the volume on the graphics card.\n"
-                                  "Auto: the finest that fits the memory budget; Full: no downsampling;\n"
-                                  "½ and ¼: coarser, for speed.  Changing it reloads the volume.")
-        self.res_combo.currentIndexChanged.connect(lambda _: self.resolutionChanged.emit(self.resolution()))
-        of.addRow("Resolution", self.res_combo)
-        srow = QtWidgets.QHBoxLayout()
+        of = QtWidgets.QHBoxLayout(self.volume_box)
         self.b_save = QtWidgets.QPushButton("Save PNG…")
         self.b_save.setToolTip("Save the rendered view as a PNG image, full quality, with the overlays")
         self.b_save.clicked.connect(self.saveRequested)
         self.b_copy = QtWidgets.QPushButton("Copy image")
         self.b_copy.setToolTip("Copy the rendered view to the clipboard")
         self.b_copy.clicked.connect(self.copyRequested)
-        srow.addWidget(self.b_save)
-        srow.addWidget(self.b_copy)
-        srow.addStretch(1)
-        of.addRow(srow)
+        self.b_animate = QtWidgets.QPushButton("Animate…")
+        self.b_animate.setToolTip("Animate the 3D view with a script in 3Dscript's language: preview it here,\n"
+                                  "render it as MP4, PNG images or TIFF (View ▸ 3D animation…)")
+        self.b_animate.clicked.connect(self.animateRequested)
+        of.addWidget(self.b_save)
+        of.addWidget(self.b_copy)
+        of.addWidget(self.b_animate)
+        of.addStretch(1)
         lay.addWidget(self.volume_box)
 
-        for combo in (self.algorithm, self.sampling, self.res_combo):   # long entries must not widen the tab
+        for combo in (self.algorithm, self.sampling, self.preview, self.sb_position, self.res_combo,
+                      self.ch_combo):   # long entries must not widen the tab
             combo.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            combo.setMinimumContentsLength(12)
+            combo.setMinimumContentsLength(8 if combo is self.sb_position else 12)
         foot = QtWidgets.QLabel("Rendering after 3Dscript (Schmid et al., Nat. Methods 2019; BSD-2)")
         foot.setWordWrap(True)
         foot.setStyleSheet(HINT_STYLE)
@@ -908,13 +1047,42 @@ class VolumePanel(QtWidgets.QWidget):
             for i, cs in enumerate(chans):
                 self._initial.setdefault(self._snapshot_key(i, cs), cs.copy())
             self.reload.hide()
-        self.info.setText(_volume_text(volume) if volume is not None and volume.channels else
-                          "No volume loaded.")
+        self._show_info()
         self.current = min(max(self.current, 0), max(len(chans) - 1, 0))
         has_vol = volume is not None
-        for w in (self.view_box, self.b_save, self.b_copy):
+        for w in (self.view_box, self.b_save, self.b_copy, self.b_animate):
             w.setEnabled(has_vol)
+        unit = (volume.unit if volume is not None else "") or "µm"
+        self.sb_length.setSuffix(f" {unit}")
+        self._z_scale_tip()
+        self._sync_binning()
         self.refresh()        # new rows only for another number of channels (a T step keeps them)
+
+    def set_resolution_info(self, auto: tuple | None, full: tuple | None, shown: str | None = None,
+                            full_capped: bool = False) -> None:
+        """What Auto and Full load for the stack shown (factors after every cap; None: unknown), the
+        resolution mode the volume shown was loaded with, and whether Full is binned by the memory cap
+        (not only by the texture size): item texts, tooltips and the binning notice."""
+        self._auto_factor = tuple(int(f) for f in auto) if auto is not None else None
+        self._full_factor = tuple(int(f) for f in full) if full is not None else None
+        self._shown_mode = shown
+        self._full_capped = bool(full_capped)
+        a = self._auto_factor
+        self.res_combo.setItemText(self.res_combo.findData("auto"),
+                                   "Auto" if a is None else "Auto (full)" if a == (1, 1, 1) else
+                                   f"Auto ({_factor_text(a)})")
+        self._resolution_tips()
+        self._sync_binning()
+
+    def set_axes(self, axes: dict) -> None:
+        """2D histogram axis (lo, hi) per channel key: the transfer function spans at least that axis."""
+        self._axes = dict(axes)
+        cs = self._channel()
+        self.tf.set_axis(self._axes.get(self._snapshot_key(self.current, cs)) if cs is not None else None)
+
+    def linked_to_2d(self) -> bool:
+        """'Follow 2D' is on."""
+        return self.follow_2d.isChecked()
 
     def set_loading(self, text: str | None, done: int = 0, total: int = 0) -> None:
         """Progress of loading the volume, with Cancel; None hides it."""
@@ -1004,7 +1172,7 @@ class VolumePanel(QtWidgets.QWidget):
             self.current = i
             for j, row in enumerate(self.rows):
                 row.set_selected(j == i)
-            self._sync_contrast()
+            self._sync_contrast()     # also the channel combo
 
     def current_channel(self) -> int:
         return self.current
@@ -1055,6 +1223,92 @@ class VolumePanel(QtWidgets.QWidget):
     def _changed(self) -> None:
         self.view.settings_changed()
 
+    def _show_info(self) -> None:
+        v = self.volume
+        self.info.setText(_volume_text(v) if v is not None and v.channels else "No volume loaded.")
+
+    # -- resolution ----------------------------------------------------------------------
+
+    def _resolution_tips(self) -> None:
+        """Tooltips of the Resolution combo and its items, with the factors of set_resolution_info."""
+        budget, per_ch, total = DEFAULT_BUDGET / 2 ** 20, MAX_VOXELS_CHANNEL / 2 ** 20, MAX_VOXELS_TOTAL / 2 ** 30
+        auto, full = self._auto_factor, self._full_factor
+        auto_tip = f"The finest resolution with at most {budget:g} M voxels per channel"
+        if auto is not None:
+            auto_tip += (": every voxel for this stack" if auto == (1, 1, 1) else
+                         f": binned {_factor_text(auto)} for this stack")
+        full_tip = ("Every voxel, as far as the graphics card's 3D texture size and the memory cap\n"
+                    f"({per_ch:g} M voxels per channel, {total:g} G in all) allow")
+        if full is not None:
+            full_tip += (": every voxel for this stack" if full == (1, 1, 1) else
+                         f": still binned {_factor_text(full)} for this stack")
+        tips = {"auto": auto_tip, "full": full_tip, "half": "Half of Full in x and y (z too where its step is finer)",
+                "quarter": "A quarter of Full in x and y (z too where its step is finer)"}
+        for key, tip in tips.items():
+            self.res_combo.setItemData(self.res_combo.findData(key), tip, Qt.ToolTipRole)
+        self.res_combo.setToolTip("Resolution of the volume on the graphics card; changing it reloads the volume.\n"
+                                  f"Auto: {auto_tip}.\nFull: {full_tip}.\n½ and ¼: coarser, for speed.")
+
+    def _sync_binning(self) -> None:
+        """The orange notice and the Full resolution button while the volume shown is binned."""
+        v = self.volume
+        factor = tuple(int(f) for f in v.factor) if v is not None and v.channels else (1, 1, 1)
+        if factor == (1, 1, 1):
+            self.binned.hide()
+            self.b_full_res.hide()
+            return
+        mode = self._shown_mode or self.resolution()
+        if "capped" in (v.note or "") or (mode == "full" and self._full_capped):
+            why = (f"the memory cap allows {MAX_VOXELS_CHANNEL / 2 ** 20:g} M voxels per channel, "
+                   f"{MAX_VOXELS_TOTAL / 2 ** 30:g} G in all")
+        elif mode == "auto":
+            why = f"Auto keeps ≤ {DEFAULT_BUDGET / 2 ** 20:g} M voxels per channel"
+        elif mode == "full":
+            why = "the largest 3D texture of the graphics card"
+        else:
+            why = f"Resolution {dict((k, t) for t, k in RESOLUTIONS).get(mode, mode)}"
+        self.binned.setText(f"Shown at reduced resolution (binned {_factor_text(factor)}, {why})")
+        self.binned.setToolTip(f"Each voxel is the mean of {_factor_text(factor)} voxels of the file: fine detail is "
+                               "lost, and small bright\nfeatures are dimmer than in 2D. Full resolution loads every "
+                               "voxel (Resolution above).")
+        self.binned.show()
+        full = self._full_factor
+        if mode == "full" or (full is not None and full == factor):
+            self.b_full_res.hide()
+            return
+        sd, sh, sw = v.source_shape
+        fx, fy, fz = full or (1, 1, 1)
+        n = -(-sw // fx) * -(-sh // fy) * -(-sd // fz)
+        size = _megabytes(n * v.channels[0].data.dtype.itemsize)
+        what = "every voxel" if (fx, fy, fz) == (1, 1, 1) else f"binned {_factor_text((fx, fy, fz))}"
+        self.b_full_res.setToolTip(f"Load the volume at full resolution ({what}: {-(-sw // fx)} × {-(-sh // fy)} × "
+                                   f"{-(-sd // fz)} voxels, about {size} per channel).\nIt takes longer to load and "
+                                   "to render and needs more memory.")
+        self.b_full_res.show()
+
+    # -- z scale -------------------------------------------------------------------------
+
+    def _z_scale_tip(self) -> None:
+        """Tooltip of the Z scale box with the z step of the volume; highlighted when the z step was guessed."""
+        v = self.volume
+        tip = ("Stretches the volume in z for display, without reloading: exaggerates a thin stack, or corrects\n"
+               "a wrong z step. The box, the scale bar and the axes use the stretched z; their labels say z ×k.")
+        unknown = _z_unknown(v)
+        if v is not None and v.channels:
+            unit = v.unit or "µm"
+            k = self.zscale.value()
+            vz = float(v.source_voxel[2])
+            tip += f"\nz step of the file: {vz:.4g} {unit}" + (f", shown as {vz * k:.4g} {unit}" if k != 1.0 else "")
+            if unknown:
+                tip = (f"The file has no z step: it was taken equal to x ({float(v.source_voxel[0]):.4g} {unit}).\n"
+                       "Set this factor to the true z step divided by that.\n\n" + tip)
+        self.zscale.setToolTip(tip)
+        self.zscale_label.setToolTip(tip)
+        style = NOTICE_STYLE if unknown else ""
+        if self.zscale_label.styleSheet() != style:
+            self.zscale_label.setStyleSheet(style)
+            self.zscale.setStyleSheet(f"QDoubleSpinBox {{ {style} }}" if style else "")
+
     # -- channel rows --------------------------------------------------------------------
 
     def _build_rows(self) -> None:
@@ -1070,6 +1324,10 @@ class VolumePanel(QtWidgets.QWidget):
             row.clicked.connect(lambda i=i: self.select_channel(i))
             self.rows_lay.addWidget(row)
             self.rows.append(row)
+        with _blocked(self.ch_combo):
+            self.ch_combo.clear()
+            for i, cs in enumerate(self.view.channels):
+                self.ch_combo.addItem(_channel_icon(cs, 22, 12), self._name(i))
         self.rows_hint.setVisible(len(self.rows) > 1)
         _no_drops(self.channels_box)
         _quiet_focus(self.channels_box, self._wheel_guard)
@@ -1116,6 +1374,9 @@ class VolumePanel(QtWidgets.QWidget):
         row.color.setIcon(_channel_icon(cs))
         row.name.setText(self._name(i))
         row.set_selected(i == self.current)
+        if i < self.ch_combo.count():
+            self.ch_combo.setItemIcon(i, _channel_icon(cs, 22, 12))
+            self.ch_combo.setItemText(i, self._name(i))
         self._row_text(i)
 
     def _row_text(self, i: int) -> None:
@@ -1133,8 +1394,11 @@ class VolumePanel(QtWidgets.QWidget):
         chans = self.view.channels
         on = [i for i, cs in enumerate(chans) if cs.visible and cs.weight > 0]
         rendered = set(on[:MAX_CHANNELS])
+        dim = QtGui.QBrush(QtGui.QColor("#9a9a9a"))
         for i, row in enumerate(self.rows):
             row.set_dimmed(i not in rendered)
+            if i < self.ch_combo.count():
+                self.ch_combo.setItemData(i, None if i in rendered else dim, Qt.ForegroundRole)
         if len(on) > MAX_CHANNELS:
             self.note.setText(f"{len(on)} channels are switched on; only the first {MAX_CHANNELS} are rendered.")
         self.note.setVisible(len(on) > MAX_CHANNELS)
@@ -1211,9 +1475,11 @@ class VolumePanel(QtWidgets.QWidget):
         """Show the selected channel in the contrast editor."""
         cs, vc = self._channel(), self._vchannel()
         self.contrast_box.setEnabled(cs is not None)
+        with _blocked(self.ch_combo):
+            self.ch_combo.setCurrentIndex(self.current if cs is not None else -1)
+        self.ch_combo.setEnabled(self.ch_combo.count() > 1)
         if cs is None:
-            self.ch_name.setText("")
-            self.ch_swatch.clear()
+            self.tf.set_axis(None)
             self.tf.clear()
             return
         integer = self._is_integer()
@@ -1231,7 +1497,7 @@ class VolumePanel(QtWidgets.QWidget):
             lim = 10.0 ** (math.ceil(math.log10(max(abs(lo_v), abs(hi_v), abs(cs.cmin), abs(cs.cmax), 1.0))) + 1)
             limits = (-lim, lim)
             step = nice_length(span / 200) or 10.0 ** -decimals
-        with _blocked(self.cmin, self.cmax, self.gamma, self.weight):
+        with _blocked(self.cmin, self.cmax, self.gamma, self.agamma, self.weight):
             for sb in (self.cmin, self.cmax):
                 sb.setDecimals(decimals)
                 sb.setRange(*limits)
@@ -1239,16 +1505,16 @@ class VolumePanel(QtWidgets.QWidget):
             self.cmin.setValue(cs.cmin)
             self.cmax.setValue(cs.cmax)
             self.gamma.setValue(cs.cgamma)
+            self.agamma.setValue(cs.agamma)
             self.weight.setValue(int(round(cs.weight * 100)))
         self.weight_label.setText(f"{int(round(cs.weight * 100))} %")
         if vc is not None:
             self.tf.set_histogram(vc.histogram, vc.hist_lo, vc.hist_hi)
         else:
             self.tf.set_histogram(None, cs.cmin, cs.cmax)
+        self.tf.set_axis(self._axes.get(self._snapshot_key(self.current, cs)))
         self.tf.set_integer(integer)
         self.tf.set_channel(cs)
-        self.ch_name.setText(self._name(self.current))
-        self.ch_swatch.setPixmap(_channel_icon(cs, 22, 12).pixmap(22, 12))
         for b in (self.b_auto, self.b_full):
             b.setEnabled(vc is not None)
 
@@ -1276,6 +1542,7 @@ class VolumePanel(QtWidgets.QWidget):
             self._show_window()
         else:
             self._row_text(i)
+        self.windowEdited.emit(i, cs.cmin, cs.cmax)
 
     def _on_tf(self, lo: float, hi: float) -> None:
         self._apply_window(lo, hi)
@@ -1309,6 +1576,13 @@ class VolumePanel(QtWidgets.QWidget):
             self._row_text(self.current)
             self._changed()
 
+    def _on_agamma(self, v: float) -> None:
+        cs = self._channel()
+        if cs is not None:
+            cs.agamma = float(v)
+            self.tf.set_channel(cs)
+            self._changed()
+
     def _on_weight(self, v: int) -> None:
         cs = self._channel()
         self.weight_label.setText(f"{v} %")
@@ -1338,8 +1612,14 @@ class VolumePanel(QtWidgets.QWidget):
                 self._apply_window(vc.data_min, vc.data_max, i=i)
         self._changed()
 
+    def _from_2d(self) -> None:
+        """2D: the 2D window and gamma 1 for the selected channel, or every channel with Shift (the viewer)."""
+        for i in self._targets():
+            self.fromTwoDRequested.emit(i)
+
     def _reset(self) -> None:
         """Every channel back to its settings when it was first shown (name and key stay)."""
+        reset = []
         for i, cs in enumerate(self.view.channels):
             init = self._initial.get(self._snapshot_key(i, cs))
             if init is None:
@@ -1347,22 +1627,36 @@ class VolumePanel(QtWidgets.QWidget):
             for f in dataclasses.fields(cs):
                 if f.name not in ("name", "key"):
                     setattr(cs, f.name, copy.copy(getattr(init, f.name)))
+            reset.append((i, cs))
         self.refresh()
+        for i, cs in reset:
+            self.windowEdited.emit(i, cs.cmin, cs.cmax)
         self._changed()
 
     # -- rendering -----------------------------------------------------------------------
 
     def _sync_rendering(self) -> None:
         s = self.view.settings
-        boxes = (self.algorithm, self.sampling, self.show_box, self.show_scalebar, self.show_axes)
+        boxes = (self.algorithm, self.sampling, self.preview, self.show_box, self.show_scalebar, self.show_axes,
+                 self.sb_position, self.sb_length)
         with _blocked(*boxes):
             self.algorithm.setCurrentIndex(max(0, self.algorithm.findData(s.algorithm)))
             values = [v for _, v in SAMPLING]
             self.sampling.setCurrentIndex(int(np.argmin([abs(math.log(v / max(s.sampling, 1e-6))) for v in values])))
+            self.preview.setCurrentIndex(max(0, self.preview.findData(getattr(self.view, "preview", "fast"))))
             self.show_box.setChecked(bool(s.show_box))
             self.show_scalebar.setChecked(bool(s.show_scalebar))
             self.show_axes.setChecked(bool(s.show_axes))
+            i = self.sb_position.findData(s.scalebar_position)
+            self.sb_position.setCurrentIndex(i if i >= 0 else self.sb_position.findData(SCALEBAR_DEFAULT))
+            self.sb_length.setValue(float(s.scalebar_length) if s.scalebar_length else 0.0)
+        self._scalebar_enabled()
         self.background.setIcon(_color_icon(_qcolor(s.background)))
+
+    def _scalebar_enabled(self) -> None:
+        on = self.show_scalebar.isChecked()
+        self.sb_position.setEnabled(on)
+        self.sb_length.setEnabled(on)
 
     def _on_algorithm(self, *_) -> None:
         self.view.settings.algorithm = self.algorithm.currentData()
@@ -1372,10 +1666,28 @@ class VolumePanel(QtWidgets.QWidget):
         self.view.settings.sampling = float(self.sampling.currentData())
         self._changed()
 
+    def _on_preview(self, *_) -> None:
+        mode = self.preview.currentData()
+        set_preview = getattr(self.view, "set_preview", None)
+        if set_preview is not None:
+            set_preview(mode)
+        self.previewChanged.emit(mode)
+
     def _on_overlay(self, attr: str, on: bool) -> None:
         setattr(self.view.settings, attr, bool(on))
+        self._scalebar_enabled()
         self._changed()
         self.overlayChanged.emit()
+
+    def _on_scalebar_position(self, *_) -> None:
+        pos = self.sb_position.currentData()
+        if pos:
+            self.view.settings.scalebar_position = pos
+            self._changed()
+
+    def _on_scalebar_length(self, v: float) -> None:
+        self.view.settings.scalebar_length = float(v) if v > 0 else None
+        self._changed()
 
     def _set_background(self, color: QtGui.QColor) -> None:
         if color.isValid():
@@ -1391,7 +1703,7 @@ class VolumePanel(QtWidgets.QWidget):
     # -- view ----------------------------------------------------------------------------
 
     def _camera_to_widgets(self) -> None:
-        """Rotation and zoom of the view's camera -> spin boxes (no signals)."""
+        """Rotation and zoom of the view's camera, and its z scale -> spin boxes (no signals)."""
         cam = self.view.camera
         ax, ay, az = cam.euler_deg()
         with _blocked(self.rot_x, self.rot_y, self.rot_z, self.zoom):
@@ -1399,6 +1711,12 @@ class VolumePanel(QtWidgets.QWidget):
             self.rot_y.setValue(ay)
             self.rot_z.setValue(az)
             self.zoom.setValue(cam.zoom)
+        k = float(getattr(self.view, "z_scale", 1.0))
+        if abs(k - self.zscale.value()) > 1e-9:
+            with _blocked(self.zscale):
+                self.zscale.setValue(k)
+            self._z_scale_tip()
+            self._show_info()
 
     def _on_rotation(self, *_) -> None:
         self.view.camera.set_euler_deg(self.rot_x.value(), self.rot_y.value(), self.rot_z.value())
@@ -1407,6 +1725,14 @@ class VolumePanel(QtWidgets.QWidget):
     def _on_zoom(self, v: float) -> None:
         self.view.camera.zoom = float(v)
         self._changed()
+
+    def _on_z_scale(self, v: float) -> None:
+        set_z_scale = getattr(self.view, "set_z_scale", None)
+        if set_z_scale is not None:
+            set_z_scale(float(v))      # emits cameraChanged: zoom and pan keep the size on screen
+        self._z_scale_tip()
+        self._show_info()
+        self.zScaleChanged.emit(float(v))
 
     # -- loading -------------------------------------------------------------------------
 

@@ -36,10 +36,11 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtCore import Qt
 
-from msr_volume import (ALGORITHMS, DEFAULT_BUDGET, DEFAULT_MAX_DIM, MAX_CHANNELS, PRESETS, ROT_SPEED, SATURATED,
-                        TF_EPS, WHEEL_STEP, Camera, ChannelSettings, RenderSettings, Volume, axes_tripod, box_edges,
-                        load_volume, ray_setup, rendered_channels)
-from msr_widgets import paint_scalebar
+from msr_volume import (ALGORITHMS, DEFAULT_BUDGET, DEFAULT_MAX_DIM, MAX_CHANNELS, PRESETS, PREVIEW_MODES, ROT_SPEED,
+                        SATURATED, TF_EPS, WHEEL_STEP, ZOOM_RANGE, Camera, ChannelSettings, RenderSettings,
+                        ScaleBarGeometry, Volume, axes_tripod, box_edges, channel_range, load_volume, ranges_shared,
+                        ray_setup, rendered_channels, scalebar_geometry, scalebar_suffix, z_scale_text)
+from msr_widgets import fmt_length, paint_scalebar
 
 # GL enums (PyQt5 has no GL constants module)
 GL_TRIANGLES, GL_FLOAT = 0x0004, 0x1406
@@ -137,8 +138,6 @@ uniform float u_step;      // sample distance in s units
 uniform float u_alphacorr; // opacity correction exponent
 uniform int u_maxsteps;
 uniform vec3 u_bg;
-uniform vec3 u_crop0;
-uniform vec3 u_crop1;
 uniform float u_dalpha;    // 1: 3Dscript's A*C + (1-A)*bg, 0: C + (1-A)*bg
 uniform sampler2D u_lut;   // 256 x {maxch} RGBA, one row per rendered channel
 """
@@ -148,15 +147,15 @@ vec3 lut(float r, float row) {
     return textureLod(u_lut, vec2((r * 255.0 + 0.5) / 256.0, (row + 0.5) / {maxch}.0), 0.0).rgb;
 }
 
-bool slab(vec3 u0, vec3 du, out float s0, out float s1) {
+bool slab(vec3 u0, vec3 du, vec3 lo, vec3 hi, out float s0, out float s1) {
     s0 = -1e30;
     s1 = 1e30;
     for (int i = 0; i < 3; ++i) {
         if (abs(du[i]) < 1e-12) {
-            if (u0[i] < u_crop0[i] || u0[i] > u_crop1[i]) return false;
+            if (u0[i] < lo[i] || u0[i] > hi[i]) return false;
         } else {
-            float t1 = (u_crop0[i] - u0[i]) / du[i];
-            float t2 = (u_crop1[i] - u0[i]) / du[i];
+            float t1 = (lo[i] - u0[i]) / du[i];
+            float t2 = (hi[i] - u0[i]) / du[i];
             s0 = max(s0, min(t1, t2));
             s1 = min(s1, max(t1, t2));
         }
@@ -164,10 +163,15 @@ bool slab(vec3 u0, vec3 du, out float s0, out float s1) {
     return s1 > s0;
 }
 """
+_FAR = 1e30   # "no clipping" for the near / far uniforms
 
 
-def fragment_source(n: int, algorithm: str, version: str = GLSL_330) -> str:
-    """GLSL of the ray caster for *n* rendered channels and *algorithm* (per-channel code unrolled)."""
+def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: bool = False) -> str:
+    """GLSL of the ray caster for *n* rendered channels and *algorithm* (per-channel code unrolled).
+
+    *ranged*: the channels have boxes or near / far ranges of their own (msr_volume.channel_range),
+    tested per sample; otherwise every channel uses the range of channel 0.
+    """
     mip, combined = algorithm == "mip", algorithm == "combined"
     ch = range(n)
     src = [_FRAG_HEAD.replace("{version}", version).replace("{n}", str(n)).replace("{algorithm}", algorithm)
@@ -176,6 +180,9 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330) -> str:
         src.append(f"uniform sampler3D u_vol{c};\n"
                    f"uniform float u_cmin{c}, u_cscale{c}, u_cgamma{c}, u_amin{c}, u_ascale{c}, u_agamma{c}, "
                    f"u_weight{c};")
+        if ranged or c == 0:
+            src.append(f"uniform vec3 u_lo{c}, u_hi{c};   // the channel's box (msr_volume.channel_range)\n"
+                       f"uniform vec2 u_clip{c};          // its near and far depth (s units)")
     src.append(_FRAG_FUNCS.replace("{maxch}", str(MAX_CHANNELS)))
     src.append("void main() {")
     if n == 0:
@@ -183,12 +190,32 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330) -> str:
         return "\n".join(src)
     src.append("""    vec2 pix = vec2(gl_FragCoord.x + u_origin.x, u_size.y - (gl_FragCoord.y + u_origin.y));
     vec3 u0 = (u_M * vec4(pix, 0.0, 1.0)).xyz;
-    vec3 du = u_M[2].xyz;
-    float s0, s1;
-    if (!slab(u0, du, s0, s1)) {
+    vec3 du = u_M[2].xyz;""")
+    if ranged:
+        src.append("    float s0 = 1e30, s1 = -1e30;   // the union of the channels' ranges [r0, r1)")
+        for c in ch:
+            src.append(f"""    float r0{c}, r1{c};
+    if (slab(u0, du, u_lo{c}, u_hi{c}, r0{c}, r1{c}) && min(r1{c}, u_clip{c}.y) > max(r0{c}, u_clip{c}.x)) {{
+        r0{c} = max(r0{c}, u_clip{c}.x);
+        r1{c} = min(r1{c}, u_clip{c}.y);
+        s0 = min(s0, r0{c});
+        s1 = max(s1, r1{c});
+    }} else {{
+        r0{c} = 1e30;
+        r1{c} = -1e30;
+    }}""")
+        src.append("""    if (s1 <= s0) {
         fragColor = vec4(u_bg, 1.0);
         return;
     }""")
+    else:
+        src.append("""    float s0, s1;
+    if (!slab(u0, du, u_lo0, u_hi0, s0, s1) || min(s1, u_clip0.y) <= max(s0, u_clip0.x)) {
+        fragColor = vec4(u_bg, 1.0);
+        return;
+    }
+    s0 = max(s0, u_clip0.x);
+    s1 = min(s1, u_clip0.y);""")
     for c in ch:
         src.append(f"    float best{c} = -1.0, vbest{c} = 0.0;" if mip else
                    f"    vec3 color{c} = vec3(0.0);\n    float alpha{c} = 0.0;")
@@ -197,15 +224,16 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330) -> str:
         if (s >= s1) break;
         vec3 p = u0 + s * du;""")
     for c in ch:
+        inside = f"s >= r0{c} && s < r1{c}" if ranged else ""
         if mip:   # compare the clamped ramp (t^gamma is monotonic); the first maximum wins
-            src.append(f"""        {{
+            src.append(f"""        {f'if ({inside}) ' if inside else ''}{{
             float v = textureLod(u_vol{c}, p, 0.0).r;
             float t = clamp((v - u_cmin{c}) * u_cscale{c}, 0.0, 1.0);
             if (t > best{c}) {{ best{c} = t; vbest{c} = v; }}
         }}""")
         else:
             a = " + ".join(f"alpha{o}" for o in ch) if combined else f"alpha{c}"
-            src.append(f"""        if (alpha{c} < {SATURATED}) {{
+            src.append(f"""        if (alpha{c} < {SATURATED}{f' && {inside}' if inside else ''}) {{
             float v = textureLod(u_vol{c}, p, 0.0).r;
             float rc = pow(clamp((v - u_cmin{c}) * u_cscale{c}, 0.0, 1.0), u_cgamma{c});
             float ra = pow(clamp((v - u_amin{c}) * u_ascale{c}, 0.0, 1.0), u_agamma{c});
@@ -214,12 +242,14 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330) -> str:
             color{c} += tmp * lut(rc, {c}.0);
             alpha{c} += tmp;
         }}""")
+    # with ranges, a channel past the end of its range is finished too
+    past = (lambda c: f" || s >= r1{c}") if ranged else (lambda c: "")
     if mip:
-        stop = " && ".join(f"best{c} >= 1.0" for c in ch)
+        stop = " && ".join(f"(best{c} >= 1.0{past(c)})" for c in ch)
     elif combined:
         stop = " + ".join(f"alpha{c}" for c in ch) + f" >= {SATURATED}"
     else:
-        stop = " && ".join(f"alpha{c} >= {SATURATED}" for c in ch)
+        stop = " && ".join(f"(alpha{c} >= {SATURATED}{past(c)})" for c in ch)
     src.append(f"        if ({stop}) break;\n    }}")
     if mip:
         src.append("    vec3 outc = vec3(0.0);\n    float A = 0.0;")
@@ -243,10 +273,11 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330) -> str:
 
 
 def _uniform_names(n: int) -> list[str]:
-    names = ["u_M", "u_size", "u_origin", "u_step", "u_alphacorr", "u_maxsteps", "u_bg", "u_crop0", "u_crop1",
-             "u_dalpha", "u_lut", "u_tex", "u_viewport"]
+    names = ["u_M", "u_size", "u_origin", "u_step", "u_alphacorr", "u_maxsteps", "u_bg", "u_dalpha", "u_lut",
+             "u_tex", "u_viewport"]
     for c in range(n):
-        names += [f"u_{k}{c}" for k in ("vol", "cmin", "cscale", "cgamma", "amin", "ascale", "agamma", "weight")]
+        names += [f"u_{k}{c}" for k in ("vol", "cmin", "cscale", "cgamma", "amin", "ascale", "agamma", "weight",
+                                        "lo", "hi", "clip")]
     return names
 
 
@@ -309,8 +340,8 @@ class GLRenderer:
         self.gl = None
         self.info = ""                    # renderer and GL version, after initialize()
         self.max_3d = DEFAULT_MAX_DIM     # GL_MAX_3D_TEXTURE_SIZE, after initialize()
-        self._programs: dict[tuple[int, str], tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]] = {}
-        self._failed: dict[tuple[int, str], str] = {}   # programs the driver could not link: the error text
+        self._programs: dict[tuple[int, str, bool], tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]] = {}
+        self._failed: dict[tuple[int, str, bool], str] = {}   # programs the driver could not link: the error text
         self._copy = None
         self._vao = None
         self._vbo = None
@@ -384,18 +415,21 @@ class GLRenderer:
             raise RuntimeError(f"The 3D view could not compile its shader:\n{log}")
         return prog, {name: prog.uniformLocation(name) for name in _uniform_names(n)}
 
-    def _program(self, n: int, algorithm: str) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
-        """The ray caster for *n* channels; RuntimeError if the driver cannot link it.
+    def _program(self, n: int, algorithm: str,
+                 ranged: bool = False) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
+        """The ray caster for *n* channels (*ranged*: see fragment_source); RuntimeError if the
+        driver cannot link it.
 
         The first request for *n* channels links every algorithm, so a driver problem shows
         up as soon as that many channels are rendered; a failed link is not retried.
         """
-        key = (n, algorithm if n else "")
+        ranged = bool(ranged and n)
+        key = (n, algorithm if n else "", ranged)
         if key not in self._programs and key not in self._failed:
-            for k in ([(n, a) for a in ALGORITHMS] if n else [(0, "")]):
+            for k in ([(n, a, ranged) for a in ALGORITHMS] if n else [(0, "", False)]):
                 if k not in self._programs and k not in self._failed:
                     try:
-                        self._programs[k] = self._link(fragment_source(n, k[1], self._glsl), n)
+                        self._programs[k] = self._link(fragment_source(n, k[1], self._glsl, ranged), n)
                     except RuntimeError as exc:
                         self._failed[k] = str(exc)
         if key in self._failed:
@@ -480,7 +514,8 @@ class GLRenderer:
         active = rendered_channels(channels, volume) if self._uploaded else []
         active = [i for i in active if i < len(self._textures)]
         algorithm = settings.algorithm if settings.algorithm in ALGORITHMS else "independent"
-        prog, loc = self._program(len(active), algorithm)
+        ranges = [channel_range(settings, channels[i], volume, camera.zoom) for i in active]
+        prog, loc = self._program(len(active), algorithm, not ranges_shared(ranges))
         if active:   # LUT data first: setData may bind the texture to the active unit
             self._set_luts([channels[i].lut_table() for i in active])
         prog.bind()
@@ -492,18 +527,19 @@ class GLRenderer:
             if active:
                 rs = ray_setup(camera, volume, w, h, settings.sampling, step_scale)
                 prog.setUniformValue(loc["u_M"], QtGui.QMatrix4x4(*[float(v) for v in rs.tex_from_pixel.ravel()]))
-                crop = [float(c) for c in settings.crop]
                 gl.glUniform2f(loc["u_size"], float(w), float(h))
                 gl.glUniform2f(loc["u_origin"], 0.0, 0.0)
                 gl.glUniform1f(loc["u_step"], float(rs.step))
                 gl.glUniform1f(loc["u_alphacorr"], float(rs.alphacorr))
                 gl.glUniform1i(loc["u_maxsteps"], int(rs.max_steps))
-                gl.glUniform3f(loc["u_crop0"], crop[0], crop[2], crop[4])
-                gl.glUniform3f(loc["u_crop1"], crop[1], crop[3], crop[5])
                 gl.glUniform1f(loc["u_dalpha"], 1.0 if settings.double_alpha else 0.0)
                 for k, i in enumerate(active):
                     cs, vc = channels[i], volume.channels[i]
                     vs = vc.value_scale     # the textures hold raw / vs: the windows go to texture units
+                    lo, hi, near, far = ranges[k]
+                    gl.glUniform3f(loc[f"u_lo{k}"], *[float(v) for v in lo])
+                    gl.glUniform3f(loc[f"u_hi{k}"], *[float(v) for v in hi])
+                    gl.glUniform2f(loc[f"u_clip{k}"], float(max(near, -_FAR)), float(min(far, _FAR)))
                     self._textures[i].bind(k)
                     gl.glUniform1i(loc[f"u_vol{k}"], k)
                     gl.glUniform1f(loc[f"u_cmin{k}"], float(cs.cmin / vs))
@@ -602,21 +638,54 @@ def paint_overlays(p: QtGui.QPainter, camera: Camera, volume: Volume | None, set
     p.setRenderHint(QtGui.QPainter.Antialiasing)
     if volume is not None and volume.channels:
         if settings.show_box:
-            p.setPen(QtGui.QPen(_qcolor(settings.box_color), 1.0))
-            for (x0, y0), (x1, y1) in box_edges(camera, volume, w, h):
+            p.setPen(QtGui.QPen(_qcolor(settings.box_color), float(settings.box_width)))
+            for (x0, y0), (x1, y1) in box_edges(camera, volume, w, h, settings.crop):
                 p.drawLine(QtCore.QPointF(x0, y0), QtCore.QPointF(x1, y1))
-        if settings.show_axes:
-            _paint_tripod(p, camera, w, h)
-        if settings.show_scalebar:
-            paint_scalebar(p, w, h, camera.um_per_px(volume.extent, w, h), volume.unit)
+        bar = scalebar_geometry(camera, volume, settings, w, h)
+        if settings.show_axes:   # on the left when the scale bar takes the lower right corner
+            _paint_tripod(p, camera, w, h, z_scale=getattr(volume, "z_scale", 1.0),
+                          left=bar is not None and bar.position == "view - lower right")
+        if bar is not None and bar.kind == "view":
+            paint_scalebar(p, w, h, camera.um_per_px(volume.extent, w, h), volume.unit, bar_h=bar.width,
+                           margin=float(settings.scalebar_offset), corner=bar.position[len("view - "):],
+                           color=_qcolor(bar.color), length=bar.length, suffix=scalebar_suffix(bar.z_scale))
+        elif bar is not None:
+            _paint_object_scalebar(p, bar, fmt_length(bar.length, bar.unit) + scalebar_suffix(bar.z_scale))
     if message:
         _paint_message(p, message, w, h)
     p.restore()
 
 
-def _paint_tripod(p: QtGui.QPainter, camera: Camera, w: float, h: float, length: float = 40.0) -> None:
-    """The model axes x (red), y (green), z (blue) from a point at the lower right."""
-    cx, cy = w - 24.0 - length, h - 24.0 - length
+def _paint_object_scalebar(p: QtGui.QPainter, bar: ScaleBarGeometry, text: str) -> None:
+    """The legs of an "object - *" scale bar and one label beside their corner."""
+    color = _qcolor(bar.color)
+    p.save()
+    p.setPen(QtGui.QPen(color, max(bar.width, 0.5), Qt.SolidLine, Qt.RoundCap))
+    for _, (x0, y0), (x1, y1) in bar.segments:
+        p.drawLine(QtCore.QPointF(x0, y0), QtCore.QPointF(x1, y1))
+    font = QtGui.QFont(p.font())
+    font.setPixelSize(12)
+    font.setBold(True)
+    fm = QtGui.QFontMetrics(font)
+    tw, th = fm.horizontalAdvance(text), fm.height()
+    (ax, ay), (hx, vy) = bar.label_at, bar.label_align
+    x, y = (ax if hx > 0 else ax - tw), (ay if vy > 0 else ay - th)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QtGui.QColor(0, 0, 0, 140) if color.lightnessF() >= 0.4 else QtGui.QColor(255, 255, 255, 160))
+    p.drawRoundedRect(QtCore.QRectF(x - 5, y - 2, tw + 10, th + 4), 4, 4)
+    p.setPen(color)
+    p.setFont(font)
+    p.drawText(QtCore.QRectF(x, y, tw + 2, th), Qt.AlignLeft | Qt.AlignVCenter, text)
+    p.restore()
+
+
+def _paint_tripod(p: QtGui.QPainter, camera: Camera, w: float, h: float, length: float = 40.0,
+                  z_scale: float = 1.0, left: bool = False) -> None:
+    """The model axes x (red), y (green), z (blue) from a point at the lower right (or left).
+
+    The z label says "z ×k" when z is shown stretched (Volume.z_scale).
+    """
+    cx, cy = (24.0 + length if left else w - 24.0 - length), h - 24.0 - length
     font = QtGui.QFont(p.font())
     font.setPixelSize(11)
     font.setBold(True)
@@ -633,7 +702,13 @@ def _paint_tripod(p: QtGui.QPainter, camera: Camera, w: float, h: float, length:
             p.drawLine(QtCore.QPointF(cx, cy), QtCore.QPointF(cx + dx, cy + dy))
             ux, uy = dx / size, dy / size
         tx, ty = cx + dx + 9.0 * ux, cy + dy + 9.0 * uy
-        p.drawText(QtCore.QRectF(tx - 8.0, ty - 8.0, 16.0, 16.0), Qt.AlignCenter, name)
+        if name == "z" and z_scale != 1.0:
+            text = z_scale_text(z_scale)
+            half = QtGui.QFontMetrics(font).horizontalAdvance(text) / 2.0 + 2.0
+            tx += (half - 8.0) * ux      # keep the longer label clear of the axis
+            p.drawText(QtCore.QRectF(tx - half, ty - 8.0, 2.0 * half, 16.0), Qt.AlignCenter, text)
+        else:
+            p.drawText(QtCore.QRectF(tx - 8.0, ty - 8.0, 16.0, 16.0), Qt.AlignCenter, name)
     p.setBrush(Qt.NoBrush)
 
 
@@ -744,9 +819,10 @@ class VolumeView(QtWidgets.QOpenGLWidget):
     """Interactive 3D view of a Volume: drag rotates, Shift- or middle-drag moves, the wheel zooms.
 
     The panel and the viewer edit channels / settings / camera in place and call
-    settings_changed().  While the view changes, coarser passes are rendered (larger
-    ray steps, half resolution when full frames are slow); SETTLE_MS after the last
-    change a full-quality pass follows.
+    settings_changed().  While the view changes, coarser passes are rendered (preview
+    "fast": larger ray steps, half resolution when full frames are slow; "smooth": half
+    resolution at the normal step; "full": none); SETTLE_MS after the last change a
+    full-quality pass follows.  Exports (render_image) are always at full quality.
     """
 
     cameraChanged = QtCore.pyqtSignal()        # after a drag release, wheel, key, preset or set_volume
@@ -763,8 +839,10 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         self.volume: Volume | None = None
         self.renderer = GLRenderer()
         self.last_frame_ms = 0.0      # GPU time of the last frame (glFinish), any quality
-        self.last_pass = ""           # "full", "interactive" (larger steps) or "half" (and half resolution)
+        self.last_pass = ""           # "full", "interactive" (larger steps) or "half" (half resolution)
         self.upload_ms = 0.0          # time of the last texture upload
+        self.preview = "fast"         # passes while the view changes (PREVIEW_MODES, set_preview)
+        self.z_scale = 1.0            # z display factor of every volume shown (set_z_scale)
         self._gl_error: str | None = None
         self._info = ""
         self._message: str | None = None
@@ -788,8 +866,13 @@ class VolumeView(QtWidgets.QOpenGLWidget):
     # -- API --------------------------------------------------------------------------
 
     def set_volume(self, volume: Volume | None, channels: list[ChannelSettings], keep_view: bool = False) -> None:
-        """Show *volume* with *channels* (one per volume channel); the 3D preset unless the view is kept."""
+        """Show *volume* with *channels* (one per volume channel); the 3D preset unless the view is kept.
+
+        The volume gets the view's z_scale.
+        """
         old = self.volume
+        if volume is not None:
+            volume.z_scale = self.z_scale
         self.volume = volume
         self.channels = list(channels)
         self._upload_error = self._draw_error = None
@@ -801,10 +884,68 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         self.cameraChanged.emit()
         self.update()
 
-    def settings_changed(self) -> None:
-        """Repaint after the caller edited channels / settings / camera in place (and try to draw again)."""
+    def settings_changed(self, final: bool = False) -> None:
+        """Repaint after the caller edited channels / settings / camera in place (and try to draw again).
+
+        Coarser passes first (see the class), unless *final*: then the next frame is at
+        full quality (animation preview).
+        """
+        self._draw_error = None
+        self._redraw(final)
+
+    def set_camera(self, camera: Camera, final: bool = False) -> None:
+        """Copy *camera*'s rotation, zoom and pan into the view's camera (no re-fit on resize)."""
+        self.camera.rotation = np.array(camera.rotation, dtype=np.float64)
+        self.camera.zoom = float(camera.zoom)
+        self.camera.pan = (float(camera.pan[0]), float(camera.pan[1]))
+        self._auto_fit = False
+        self.cameraChanged.emit()
+        self._redraw(final)
+
+    def set_preview(self, mode: str) -> None:
+        """What is rendered while the view changes: "fast" (larger ray steps, z planes may
+        show as stripes; half resolution when frames are slow), "smooth" (half resolution
+        at the normal step) or "full" (always full quality)."""
+        if mode not in PREVIEW_MODES:
+            raise ValueError(f"unknown preview mode {mode!r}")
+        self.preview = mode
+        self.update()
+
+    def set_z_scale(self, k: float) -> None:
+        """Show z stretched by *k* (the texture stays; no reload).
+
+        An automatically fitted view is fitted again; otherwise zoom and pan are scaled so
+        x and y keep their size and place on the screen.
+        """
+        k = float(k)
+        if not (math.isfinite(k) and k > 0):
+            raise ValueError(f"the z scale must be a positive number, not {k!r}")
+        volume = self.volume
+        if k == self.z_scale and (volume is None or volume.z_scale == k):
+            return
+        self.z_scale = k
+        if volume is not None:
+            w, h = max(self.width(), 1), max(self.height(), 1)
+            before = Camera.base_um_per_px(volume.extent, w, h)
+            volume.z_scale = k
+            if self._auto_fit and self._fit_state == (self.camera.zoom, tuple(self.camera.pan)):
+                self.camera.fit(volume.extent, self.width(), self.height())
+                self._fitted()
+            else:
+                r = Camera.base_um_per_px(volume.extent, w, h) / before
+                self.camera.zoom = float(min(max(self.camera.zoom * r, ZOOM_RANGE[0]), ZOOM_RANGE[1]))
+                self.camera.pan = (float(self.camera.pan[0] * r), float(self.camera.pan[1] * r))
+                self._auto_fit = False
+        self.cameraChanged.emit()
         self._draw_error = None
         self._burst()
+
+    def _redraw(self, final: bool) -> None:
+        if final:
+            self._settle.stop()
+            self.update()
+        else:
+            self._burst()
 
     def set_preset(self, name: str) -> None:
         """A view preset (PRESETS) or "fit" (zoom to the box, rotation kept)."""
@@ -825,11 +966,19 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         self._message = text or None
         self.update()
 
-    def render_image(self, width: int | None = None, height: int | None = None) -> QtGui.QImage:
+    def render_image(self, width: int | None = None, height: int | None = None,
+                     quality: str = "final") -> QtGui.QImage:
         """Full-quality image with overlays (default: the widget size in device pixels).
 
-        Raises RuntimeError when OpenGL is not available or the image cannot be made.
+        Never a coarse pass.  *quality* "final" (exports, animation frames) samples at
+        least once per voxel (sampling 0.5 is raised to 1); "settings" uses the sampling as
+        set.  Raises RuntimeError when OpenGL is not available or the image cannot be made.
         """
+        if quality not in ("final", "settings"):
+            raise ValueError(f"unknown quality {quality!r}")
+        settings = self.settings.copy()
+        if quality == "final":
+            settings.sampling = max(float(settings.sampling), 1.0)
         dpr = self.devicePixelRatioF()
         lw, lh = max(self.width(), 1), max(self.height(), 1)
         w = int(width) if width else max(1, round(lw * dpr))
@@ -839,17 +988,17 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         if self.renderer.gl is None or self.context() is None or not self.context().isValid():
             off = OffscreenRenderer()      # never shown: no context of our own yet
             try:
-                img = off.render(self.volume, self.channels, self.settings, self.camera, w, h)
+                img = off.render(self.volume, self.channels, settings, self.camera, w, h)
             finally:
                 off.release()
         else:
             self.makeCurrent()
             try:
                 self._upload()
-                img = self.renderer.render_to_image(self.channels, self.settings, self.camera, self.volume, w, h)
+                img = self.renderer.render_to_image(self.channels, settings, self.camera, self.volume, w, h)
             finally:
                 self.doneCurrent()
-        return _overlay_image(img, self.camera, self.volume, self.settings, lw, lh)
+        return _overlay_image(img, self.camera, self.volume, settings, lw, lh)
 
     def max_texture_size(self) -> int:
         """Largest 3D texture side (DEFAULT_MAX_DIM until GL is up)."""
@@ -946,12 +1095,13 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         interactive = self._press is not None or self._settle.isActive()
         gl = self.renderer.gl
         t0 = time.perf_counter()
-        if interactive and self._full_ms > FAST_FRAME_MS and volume is not None:
-            if self._full_ms > SLOW_FRAME_MS:
-                self._draw_half(volume, w, h)
+        if interactive and self.preview != "full" and self._full_ms > FAST_FRAME_MS and volume is not None:
+            step = INTERACTIVE_STEP if self.preview == "fast" else 1.0
+            if self._full_ms > SLOW_FRAME_MS or self.preview == "smooth":
+                self._draw_half(volume, w, h, step)
                 self.last_pass = "half"
             else:
-                self.renderer.draw(self.channels, self.settings, self.camera, volume, w, h, INTERACTIVE_STEP)
+                self.renderer.draw(self.channels, self.settings, self.camera, volume, w, h, step)
                 self.last_pass = "interactive"
             gl.glFinish()
             self.last_frame_ms = (time.perf_counter() - t0) * 1000.0
@@ -966,8 +1116,8 @@ class VolumeView(QtWidgets.QOpenGLWidget):
             if volume is not None:
                 self._full_ms = self.last_frame_ms
 
-    def _draw_half(self, volume: Volume, w: int, h: int) -> None:
-        """Interactive pass at half resolution through a framebuffer object, scaled up linearly."""
+    def _draw_half(self, volume: Volume, w: int, h: int, step: float = INTERACTIVE_STEP) -> None:
+        """Interactive pass at half resolution (ray step *step*) through a framebuffer object, scaled up linearly."""
         hw, hh = max(1, w // 2), max(1, h // 2)
         fbo = self._half_fbo
         if fbo is None or fbo.width() != hw or fbo.height() != hh:
@@ -980,7 +1130,7 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         if not fbo.isValid() or not fbo.bind():
             raise RuntimeError(f"OpenGL could not create a {hw} x {hh} image")
         try:
-            self.renderer.draw(self.channels, self.settings, self.camera, volume, hw, hh, INTERACTIVE_STEP)
+            self.renderer.draw(self.channels, self.settings, self.camera, volume, hw, hh, step)
         finally:
             fbo.release()   # back to the widget's framebuffer
         self.renderer.blit(fbo.texture(), w, h)

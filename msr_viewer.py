@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-msr_viewer.py -- drag & drop viewer for LaVision BioTec ImSpector (.msr) files.
+msr_viewer.py -- drag & drop viewer for Miltenyi Biotec (formerly LaVision BioTec)
+ImSpector (.msr) files.
 
     python msr_viewer.py [FILE.msr | FILE.tif | FOLDER ...]
 
@@ -14,7 +15,8 @@ rate; File > Export video writes the same as MP4 (msr_video.py).  Tools: PSF ana
 Mosaics (tile scans) appear as one more stack, fused from their tiles at the stage
 positions or stitched (msr_mosaic.py, Mosaic tab: msr_stitch.py).  View > 3D view shows
 z-stacks and 3D mosaics as a volume (msr_volume*.py, after the Fiji plugin 3Dscript;
-OpenGL, loaded on demand).
+OpenGL, loaded on demand); View > 3D animation animates it with a script in 3Dscript's
+language (msr_animation*.py; this window is the host of msr_animation_ui.AnimationWindow).
 
 Mouse: wheel = zoom, drag = pan, double-click = fit.
 Keys:  Left/Right = previous/next frame, Home/End = first/last frame, Space = play
@@ -45,7 +47,7 @@ from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, ElidedLabel, Imag
                          rgb_to_qimage)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
@@ -221,7 +223,9 @@ def _level(v: float) -> str:
 def _stack_tooltip(s: mr.DataStack) -> str:
     px = s.pixel_size[0]
     ident = f"{s.channel_id}  ({s.source})" if s.channel_id else s.source
-    return f"{ident}\naxes {s.axes}, {_shape_text(s)}, {s.dtype}" + (f"\n{px:.4g} µm/px" if px else "")
+    rec = _recorded_text(s)
+    return (f"{ident}\naxes {s.axes}, {_shape_text(s)}, {s.dtype}" + (f"\n{px:.4g} µm/px" if px else "")
+            + (f"\ncalibration set by hand (recorded: {rec})" if rec else ""))
 
 
 def _openable(path: str) -> bool:
@@ -1073,7 +1077,7 @@ class WelcomePage(QtWidgets.QWidget):
         p.setPen(QtGui.QColor(140, 140, 146))
         p.drawText(r.adjusted(0, 50, 0, 50), Qt.AlignCenter,
                    "or File ▸ Open… (Ctrl+O)  ·  files or whole folders\n"
-                   "LaVision BioTec ImSpector workspaces: every stack, source and setting\n"
+                   "ImSpector workspaces (Miltenyi Biotec, formerly LaVision BioTec): every stack, source and setting\n"
                    "TIFF, OME-TIFF and ImageJ stacks for the same analyses")
 
 
@@ -1107,14 +1111,98 @@ class DropOverlay(QtWidgets.QWidget):
         p.drawText(self.rect().adjusted(0, 70, 0, 70), Qt.AlignCenter, ".msr / TIFF files or folders")
 
 
-class CalibrationDialog(QtWidgets.QDialog):
-    """Pixel size, z step, frame interval and frame meaning for TIFF stacks (Tools ▸ Calibration)."""
+def _recorded_text(s: mr.DataStack) -> str:
+    """'pixel size 0.1 µm, z step 2 µm' as ImSpector recorded it; '' if the calibration was not set by hand."""
+    rec = getattr(s, "recorded", None)
+    if not rec:
+        return ""
+    parts = []
+    for name, letter, unit in (("pixel size", "X", "µm"), ("z step", "Z", "µm"), ("frame interval", "T", "s")):
+        if letter not in s.dim_letters:
+            continue
+        k = s.dim_letters.index(letter)
+        length = rec["lengths"][k] if k < len(rec["lengths"]) else 0.0
+        if letter == "T" and len(rec["timestamps"]) > 1:
+            parts.append("per-frame times")
+        elif s.sizes[k] and length > 0:
+            parts.append(f"{name} {length / s.sizes[k]:.4g} {(rec['units'][k:k + 1] or [''])[0] or unit}")
+        else:
+            parts.append(f"{name} unknown")
+    return ", ".join(parts)
 
-    def __init__(self, stack: mt.TIFFStack, n_stacks: int, parent=None):
+
+def _as_recorded(s: mr.DataStack) -> mr.DataStack:
+    """A copy of *s* with the calibration ImSpector recorded (also when it was set by hand)."""
+    import copy
+
+    c = copy.copy(s)   # shallow: the pixels and the settings are shared, the calibration lists are not
+    c.lengths, c.units, c.timestamps = list(s.lengths), list(s.units), list(s.timestamps)
+    c.recorded = dict(s.recorded) if getattr(s, "recorded", None) else None
+    if c.recorded:
+        c.restore_calibration()
+    return c
+
+
+def _recorded_lengths(s: mr.DataStack) -> list:
+    rec = getattr(s, "recorded", None)
+    return list(rec["lengths"] if rec else s.lengths)
+
+
+def _same_scan(a: mr.DataStack, b: mr.DataStack) -> bool:
+    """Channels of one acquisition (the stacks Tools ▸ Calibration changes together by default): the same
+    axes and shape, the same recorded calibration and, where known, the same acquisition time.  Another
+    scan of the same size (an overview and a zoom) differs in its recorded lengths or time; another tile
+    of a mosaic in its stage position."""
+    if a.axes != b.axes or a.shape != b.shape or (a.time and b.time and a.time != b.time):
+        return False
+    ta, tb = mm._tile_index(a), mm._tile_index(b)
+    if ta is not None and tb is not None and (ta[0], ta[2]) != (tb[0], tb[2]):
+        return False
+    la, lb = _recorded_lengths(a), _recorded_lengths(b)
+    n = max(len(la), len(lb))
+    la, lb = la + [0.0] * (n - len(la)), lb + [0.0] * (n - len(lb))
+    return all(x == y or (x != x and y != y) or mr._close(x, y, 1e-6) for x, y in zip(la, lb))
+
+
+def _overrides(s: mr.DataStack, values: dict) -> bool:
+    """Calibration values (CalibrationDialog.values) differ from what ImSpector recorded for *s*."""
+    c = _as_recorded(s)
+    c.set_calibration(**values)
+    return c.calibration_overridden
+
+
+def _calibration_applies(s: mr.DataStack, values: dict) -> bool:
+    """The values change something of *s*: a pixel size every stack, a z step only a stack with Z,
+    a frame interval only one with T."""
+    return (values.get("pixel_size") is not None or (values.get("z_step") is not None and "Z" in s.axes)
+            or (values.get("frame_interval") is not None and "T" in s.axes))
+
+
+class CalibrationDialog(QtWidgets.QDialog):
+    """Pixel size, z step, frame interval (Tools ▸ Calibration).
+
+    TIFF stacks: the values the file lacks, and what the pages of a plain TIFF are.  .msr stacks:
+    an override of what ImSpector recorded, for files whose calibration is known to be wrong; only
+    the values changed here are overridden, and *Restore recorded* undoes it.
+    """
+
+    def __init__(self, stack: mr.DataStack, n_stacks: int, parent=None, mosaic: str = "", n_channels: int = 1,
+                 n_tiles: int = 0):
         super().__init__(parent)
         self.setWindowTitle("Calibration")
         self.stack = stack
+        self.msr = not isinstance(stack, mt.TIFFStack)
+        self.assumed = getattr(stack, "assumed", "")
+        self.restore = False   # True: Restore recorded was clicked
         lay = QtWidgets.QVBoxLayout(self)
+        if self.msr:
+            warn = QtWidgets.QLabel(
+                "This overrides the calibration ImSpector recorded in the .msr file. Only change it when you "
+                "know the recorded values are wrong: sizes, scale bars, 3D proportions, measurements and "
+                "exports then use your values.")
+            warn.setWordWrap(True)
+            warn.setStyleSheet("color: #e8a040;")
+            lay.addWidget(warn)
         form = QtWidgets.QFormLayout()
         lay.addLayout(form)
 
@@ -1125,45 +1213,87 @@ class CalibrationDialog(QtWidgets.QDialog):
             sb.setSuffix(suffix)
             sb.setSpecialValueText("unknown")
             sb.setValue(value or 0.0)
+            sb.setProperty("initial", sb.value())   # as shown (rounded): unchanged values stay exact (.msr)
             return sb
 
         self.pixel = spin(stack.pixel_size[0], " µm", 5)
         form.addRow("Pixel size", self.pixel)
         self.frames = QtWidgets.QComboBox()
         self.frames.addItems(["Z slices", "time points"])
-        self.frames.setCurrentIndex(1 if stack.assumed == "T" else 0)
-        if stack.assumed:
-            other = "T" if stack.assumed == "Z" else "Z"
+        self.frames.setCurrentIndex(1 if self.assumed == "T" else 0)
+        if self.assumed:
+            other = "T" if self.assumed == "Z" else "Z"
             self.frames.setEnabled(other not in stack.axes)
             form.addRow("Frames are", self.frames)
         self.z_step = spin(stack.step("Z"), " µm", 5)
         self.interval = spin(stack.time_increment if "T" in stack.axes else None, " s", 6)
-        if stack.timestamps:
+        if stack.timestamps and self.msr:
+            self.interval.setToolTip("Now the median of the per-frame times in the file; a new value replaces them")
+        elif stack.timestamps:
             self.interval.setEnabled(False)
             self.interval.setToolTip("from the per-frame times in the file")
         self.z_label, self.t_label = QtWidgets.QLabel("Z step"), QtWidgets.QLabel("Frame interval")
         form.addRow(self.z_label, self.z_step)
         form.addRow(self.t_label, self.interval)
+        if self.msr:   # a value typed back as the spin box shows it is the recorded one, exactly
+            rec = _as_recorded(stack)
+            for sb, value in ((self.pixel, rec.pixel_size[0]), (self.z_step, rec.step("Z")),
+                              (self.interval, rec.time_increment if "T" in stack.axes else None)):
+                sb.setProperty("recorded", float(value or 0.0))
+        recorded = _recorded_text(stack)
+        if recorded:
+            rec = QtWidgets.QLabel(f"Set by hand. Recorded: {recorded}.")
+            rec.setWordWrap(True)
+            lay.addWidget(rec)
         self.all = QtWidgets.QCheckBox(f"Apply to all {n_stacks} stacks of this file")
         self.all.setChecked(True)
-        self.all.setVisible(n_stacks > 1)
+        self.all.setVisible(n_stacks > 1 and not self.msr)
         lay.addWidget(self.all)
-        note = QtWidgets.QLabel("Used until the file is closed, not written into it. File ▸ Save current stack "
-                                "(OME-TIFF) keeps it.")
+        # .msr: the channels of one scan share their calibration (a 3D composite takes it from its first
+        # channel), while other stacks of the file may differ on purpose (overview and zoom scans)
+        self.scope = QtWidgets.QComboBox()
+        self.scope.addItem("this stack", "one")
+        if n_channels > 1:
+            self.scope.addItem(f"the {n_channels} channels of this scan", "channels")
+        if n_channels < n_tiles < n_stacks:
+            self.scope.addItem(f"the {n_tiles} tiles of this mosaic", "tiles")
+        if n_stacks > n_channels:
+            self.scope.addItem(f"all {n_stacks} stacks of this file", "all")
+        self.scope.setCurrentIndex(self.scope.findData("channels") if n_channels > 1 else 0)
+        self.scope.setToolTip("Which stacks get the changed values (and Restore recorded)")
+        if self.msr and self.scope.count() > 1:
+            form.addRow("Apply to", self.scope)
+        text = ("Used until the file is closed; the .msr file is not changed. Saved TIFFs get these values and "
+                "a note that they were set by hand." if self.msr else
+                "Used until the file is closed, not written into it. File ▸ Save current stack (OME-TIFF) keeps it.")
+        if mosaic:
+            text += f" The mosaic '{mosaic}' made from this stack keeps the recorded values."
+        note = QtWidgets.QLabel(text)
         note.setWordWrap(True)
         note.setStyleSheet("color: #9a9a9a;")
         lay.addWidget(note)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+        if self.msr:
+            b = buttons.addButton("Restore recorded", QtWidgets.QDialogButtonBox.ResetRole)
+            b.setToolTip("Back to the calibration ImSpector recorded"
+                         + (" (of the stacks chosen under Apply to)" if self.scope.count() > 1 else ""))
+            b.setEnabled(bool(recorded) or self.scope.count() > 1)
+            b.clicked.connect(self._restore)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
         self.frames.currentIndexChanged.connect(self._rows)
         self._rows()
+        self.setMinimumWidth(380)
+
+    def _restore(self) -> None:
+        self.restore = True
+        self.accept()
 
     def _letters(self) -> set:
         letters = set(self.stack.axes[:-2])
-        if self.stack.assumed:
-            letters.discard(self.stack.assumed)
+        if self.assumed:
+            letters.discard(self.assumed)
             letters.add("ZT"[self.frames.currentIndex()])
         return letters
 
@@ -1173,13 +1303,34 @@ class CalibrationDialog(QtWidgets.QDialog):
             label.setVisible(letter in letters)
             w.setVisible(letter in letters)
 
+    def _value(self, sb: QtWidgets.QDoubleSpinBox) -> float | None:
+        """The spin box's value; for .msr stacks None when it was not changed (the value stays as it is),
+        and the exact recorded value for the recorded one as the spin box rounds it."""
+        if self.msr and sb.value() == sb.property("initial"):
+            return None
+        rec = sb.property("recorded") if self.msr else None
+        if rec is not None and sb.value() > 0 and abs(sb.value() - rec) <= 0.5 * 10 ** -sb.decimals() * (1 + 1e-9):
+            return float(rec)
+        return sb.value()
+
     def values(self) -> dict:
-        """Keyword arguments for TIFFStack.set_calibration."""
+        """Keyword arguments for set_calibration of TIFFStack and DataStack."""
         letters = self._letters()
-        return {"pixel_size": self.pixel.value(),
-                "frames": "ZT"[self.frames.currentIndex()] if self.stack.assumed else None,
-                "z_step": self.z_step.value() if "Z" in letters else None,
-                "frame_interval": self.interval.value() if "T" in letters and self.interval.isEnabled() else None}
+        return {"pixel_size": self._value(self.pixel),
+                "frames": "ZT"[self.frames.currentIndex()] if self.assumed else None,
+                "z_step": self._value(self.z_step) if "Z" in letters else None,
+                "frame_interval": self._value(self.interval) if "T" in letters and self.interval.isEnabled()
+                else None}
+
+    def changed(self) -> list[str]:
+        """What the values set, e.g. ['z step 2 µm'] (.msr stacks); a recorded value is marked so."""
+        v = self.values()
+        return [f"{name} {'unknown' if not x else f'{x:g} {unit}'}"
+                + (" (as recorded)" if self.msr and x == sb.property("recorded") else "")
+                for name, x, unit, sb in (("pixel size", v["pixel_size"], "µm", self.pixel),
+                                          ("z step", v["z_step"], "µm", self.z_step),
+                                          ("frame interval", v["frame_interval"], "s", self.interval))
+                if x is not None]
 
 
 class Task(QtCore.QThread):
@@ -1244,6 +1395,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._vol_gl_ok = True
         self._vol_load_text = ""                 # "Loading <stack>…"
         self._vol_load_message = False           # show the loading progress over the 3D view
+        self._vol_zscale: dict[str, float] = {}  # file -> z scale of its volumes (the 3D tab's Z scale)
+        self._render_2d_later = QtCore.QTimer(self)   # the 2D frame after Follow 2D took levels from the 3D tab
+        self._render_2d_later.setSingleShot(True)
+        self._render_2d_later.setInterval(150)
+        self._render_2d_later.timeout.connect(lambda: self._render_frame(histogram=False))
+        # 3D animation (msr_animation_ui, opened on demand); this window is its host
+        self.animation_window = None
+        self._anim_saved: tuple | None = None    # (volume, load key) of the 3D view while an animation replaced it
+        self._anim_t: int | None = None          # time point the animation put into the 3D view
         self._build_ui()
         self._build_actions()
         for w in self.findChildren(QtWidgets.QWidget):
@@ -1399,6 +1559,9 @@ class MainWindow(QtWidgets.QMainWindow):
                                  "wheel zooms (3)")
         self.a_volume.setStatusTip(self.a_volume.toolTip())
         self.a_volume.toggled.connect(self.toggle_volume)
+        self.a_animation = act("3D &animation…", self.open_animation,
+                               tip="Animate the 3D view with a script in 3Dscript's language; preview it and render "
+                                   "it as MP4, PNG images or TIFF")
         self.a_play = act("&Play / pause", self.frames.toggle_play, "P")
         self.a_prev = act("Previous frame", lambda: self.frames.step(-1), ",")
         self.a_next = act("Next frame", lambda: self.frames.step(1), ".")
@@ -1413,7 +1576,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_linescan = act("&Line scan / correlation…", self.open_linescan, "Ctrl+Shift+L",
                               tip="Profiles of several stacks along a line, alignment and correlation (own window)")
         self.a_calibrate = act("&Calibration…", self.edit_calibration,
-                               tip="Pixel size, z step and frame interval of a TIFF stack that lacks them")
+                               tip="Pixel size, z step and frame interval: what a TIFF lacks, or an override "
+                                   "of wrong values recorded in an .msr")
         self.a_mosaic_tiff = act("Save TIFF…", self.save_stack,
                                  tip="The fused mosaic as shown (layout and blending) as OME-TIFF or ImageJ TIFF")
         self.a_mosaic_video = act("Video…", self.export_video,
@@ -1429,7 +1593,7 @@ class MainWindow(QtWidgets.QMainWindow):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("&View")
         for a in (self.a_fit, self.a_1to1, self.a_scalebar, self.a_composite, self.comp_menu.menuAction(),
-                  self.a_volume, None, self.a_play, self.a_prev, self.a_next):
+                  self.a_volume, self.a_animation, None, self.a_play, self.a_prev, self.a_next):
             m.addSeparator() if a is None else m.addAction(a)
         self.tools_menu = mb.addMenu("&Tools")
         self.tools_menu.addAction(self.a_psf)
@@ -1673,6 +1837,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """LUT or levels of the current stack edited in the Display tab."""
         self._render_frame(histogram=False)
         self._sync_volume_looks()
+        self._sync_volume_levels()
 
     def _render_frame(self, reset: bool = False, histogram: bool = True, new_stack: bool | None = None) -> None:
         if self.arr is None or self.cur_key is None:
@@ -1697,6 +1862,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 if counts is None:
                     st.x1 = float(2 ** int(math.ceil(math.log2(float(self.frame.max()) + 1))) - 1)
                     counts = _histogram(self.frame, st.x0, st.x1)
+                    self._sync_volume_axes()
                 self.display.set_histogram(counts, st.x0, st.x1)
 
     def _auto_contrast(self) -> None:
@@ -1938,6 +2104,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.display.set_state(self.states[self.cur_key], np.issubdtype(self.arr.dtype, np.integer))
         self._update_composite_panel()
         self._render_frame(histogram=False)
+        self._sync_volume_levels()
 
     # -- mosaics -----------------------------------------------------------------------
 
@@ -2064,16 +2231,24 @@ class MainWindow(QtWidgets.QMainWindow):
             return False
         view = msr_volume_view.VolumeView()
         view.glReady.connect(self._volume_gl_ready)
+        preview = str(self.qsettings.value("volume_preview", "fast"))
+        if preview in msr_volume_panel.PREVIEW_MODES:   # "While moving" of the 3D tab, kept between sessions
+            view.set_preview(preview)
         self.view_stack.addWidget(view)
         panel = msr_volume_panel.VolumePanel(view)
         panel.set_resolution(self._vol_resolution)
         panel.resolutionChanged.connect(self._volume_resolution)
         panel.fromTwoDRequested.connect(self._volume_from_2d)
+        panel.linkChanged.connect(lambda on: self._sync_volume_levels() if on else None)
+        panel.windowEdited.connect(self._volume_window_edited)
         panel.saveRequested.connect(self.save_png)
         panel.copyRequested.connect(self._copy_volume_image)
+        panel.animateRequested.connect(self.open_animation)
         panel.cancelRequested.connect(self._cancel_volume_load)
         panel.reloadRequested.connect(self._reload_volume)
         panel.overlayChanged.connect(self._sync_scalebar_action)   # the panel's Scale bar box -> B's check mark
+        panel.previewChanged.connect(lambda mode: self.qsettings.setValue("volume_preview", mode))
+        panel.zScaleChanged.connect(self._volume_z_scale)
         panel.set_composite_menu(self.comp_menu, _composite_icon())
         panel.compositeRequested.connect(self._composite_from_volume)
         scroll = QtWidgets.QScrollArea()
@@ -2111,10 +2286,13 @@ class MainWindow(QtWidgets.QMainWindow):
             if self._vol_loader is not None:  # back to what is shown (or failed): the other load is not needed
                 self._stop_volume_loads()
             if key == self._vol_key:  # what is shown is what is selected: no note about another request
+                self._vol_mode = self._vol_resolution   # (another mode may give the same volume)
                 self.volume_view.set_message(None)
                 self.volume_panel.show_reload(False)
                 self._volume_info()
+                self._sync_volume_resolution()
             self._sync_volume_looks()
+            self._sync_volume_levels()
             return
         if (self._vol_loader is not None and self._vol_loader.key == key) or not self._vol_gl_ok:
             return
@@ -2125,22 +2303,36 @@ class MainWindow(QtWidgets.QMainWindow):
 
         The channels are the active composite channels while Composite is on, else the
         current stack: what the 2D view shows.  The key changes with anything that changes
-        the volume: stacks, non-Z frame index, mosaic layout, calibration and downsampling.
+        the volume: stacks, non-Z frame index, mosaic layout, calibration and downsampling
+        (the factors after the memory cap, so modes that give the same volume do not reload).
         """
-        import msr_volume
         stacks = self.files[self.cur_key[0]].stacks
         members = self._composite_members()
         keys = [k for k in members if self.comp_on.get(k, True)] or [self.cur_key]
         index = self.frames.index()
         others = tuple((a, i) for a, i in zip(s.axes[:-2], index) if a != "Z")
-        factor = msr_volume.stack_factors(s, self._vol_resolution, self.volume_view.max_texture_size())
+        factor, effective = self._volume_factors(s, self._vol_resolution, len(keys))
 
         def ident(k: tuple) -> tuple:
             t = stacks[k[1]]
             layout = self._layout_versions.get(id(t.mosaic), 0) if isinstance(t, mm.MosaicStack) else 0
             return k, layout, t.axes, tuple(t.shape), t.step("X"), t.step("Y"), t.step("Z"), tuple(t.units)
 
-        return (tuple(ident(k) for k in keys), others, factor), keys, index, factor
+        return (tuple(ident(k) for k in keys), others, effective), keys, index, factor
+
+    def _volume_factors(self, s: mr.DataStack, mode: str, n: int) -> tuple[tuple, tuple]:
+        """(downsampling of resolution *mode*, the same after load_volume's memory cap for *n* channels)."""
+        import msr_volume
+        factor = msr_volume.stack_factors(s, mode, self.volume_view.max_texture_size())
+        zi = s.axes[:-2].find("Z")
+        shape = (int(s.shape[zi]), int(s.shape[-2]), int(s.shape[-1]))
+        return factor, msr_volume.cap_factors(shape, factor, n)[0]
+
+    def _shown_volume_keys(self) -> list[tuple]:
+        """(file, stack) keys of the channels of the volume in the 3D view (the interactive one), [] if none."""
+        key = self._anim_saved[1] if self._anim_saved is not None else self._vol_key
+        keys = [ident[0] for ident in key[0]] if key else []
+        return keys if keys and keys[0][0] in self.files else []
 
     def _start_volume_load(self, key: tuple, keys: list, index: tuple, factor: tuple) -> None:
         import msr_volume_view
@@ -2181,9 +2373,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self.volume_panel.set_loading(None)
         self.volume_view.set_message(None)
         if volume is not None:
+            # an animation session ends first: the new volume takes the interactive camera, channels and settings
+            self._animation_volume_changing("The 3D view gets another volume.")
+            self._anim_saved = self._anim_t = None    # a new interactive volume replaces any animation's
+            self.volume_view.set_z_scale(self._vol_zscale.get(thread.key[0][0][0][0], 1.0))   # (per file)
             self.volume_view.set_volume(volume, self._volume_channel_settings(volume), keep_view=True)
-            self.volume_panel.set_volume(volume)
             self._vol_key, self._vol_mode = thread.key, self._vol_load_mode
+            self.volume_panel.set_volume(volume)
+            self._sync_volume_resolution()
+            self._sync_volume_axes()
+            self._sync_volume_levels()
         self._update_actions()
 
     def _volume_failed(self, thread, msg: str) -> None:
@@ -2252,6 +2451,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _drop_volume(self) -> None:
         """No volume in the 3D view, its textures freed (the 3D settings of every stack stay)."""
         if self.volume_view.volume is not None or self.volume_view.channels:
+            self._animation_volume_changing("The 3D view no longer shows a volume.")
+        self._anim_saved = self._anim_t = None    # also the interactive volume an animation kept
+        if self.volume_view.volume is not None or self.volume_view.channels:
             self.volume_view.release()          # the textures
             self.volume_view.set_volume(None, [])
             self.volume_panel.set_volume(None)
@@ -2279,6 +2481,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """
         if self.volume_view is None:
             return
+        self._animation_volume_changing("The 3D view was switched off.")   # nobody would see the frames
         self._stop_volume_loads(wait=release)
         if self.view_stack.currentWidget() is self.volume_view:
             self.view_stack.setCurrentWidget(self.view)
@@ -2313,6 +2516,7 @@ class MainWindow(QtWidgets.QMainWindow):
         for d in (self._vol_channels, self._vol_looks):
             for k in [k for k in d if k[0] == key]:
                 del d[k]
+        self._vol_zscale.pop(key, None)
         self.volume_panel.forget(key)   # Reset snapshots live as long as the settings above
 
     def _sync_scalebar_action(self) -> None:
@@ -2398,14 +2602,88 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_volume()
 
     def _volume_from_2d(self, i: int) -> None:
-        """2D button of the 3D tab: channel *i* gets the Min / Max of its stack in the 2D view."""
+        """2D button of the 3D tab: channel *i* gets the Min / Max of its stack in the 2D view and gamma 1."""
         chans = self.volume_view.channels
         if not 0 <= i < len(chans) or chans[i].key is None or chans[i].key[0] not in self.files:
             return
         st = self._member_state(chans[i].key)
         chans[i].set_window(st.lo, st.hi)
+        chans[i].cgamma = 1.0
         self.volume_panel.refresh()
         self.volume_view.settings_changed()
+
+    def _sync_volume_levels(self) -> None:
+        """Follow 2D in the 3D tab: every 3D channel gets the 2D levels of its stack."""
+        if self.volume_panel is None or not self.volume_panel.linked_to_2d():
+            return
+        changed = False
+        for cs in self.volume_view.channels:
+            if cs.key is not None and cs.key[0] in self.files:
+                st = self._member_state(cs.key)
+                if (cs.cmin, cs.cmax) != (st.lo, st.hi):
+                    cs.set_window(st.lo, st.hi)
+                    changed = True
+        if changed:
+            self.volume_panel.refresh()
+            self.volume_view.settings_changed()
+
+    def _volume_window_edited(self, i: int, lo: float, hi: float) -> None:
+        """Follow 2D: Min / Max of 3D channel *i* edited in the 3D tab become the 2D levels of its stack.
+
+        The 2D frame (hidden behind the 3D view) is rendered once the edits pause.
+        """
+        if not self.volume_panel.linked_to_2d():
+            return
+        chans = self.volume_view.channels
+        if not 0 <= i < len(chans) or chans[i].key is None or chans[i].key[0] not in self.files:
+            return
+        k = chans[i].key
+        st = self._member_state(k)
+        st.lo, st.hi = float(lo), float(hi)
+        if k == self.cur_key and self.arr is not None:
+            self.display.set_state(st, np.issubdtype(self.arr.dtype, np.integer))
+        if self.cur_key is not None and k[0] == self.cur_key[0]:
+            self.composite.set_levels(k[1], st.lo, st.hi)
+        self._render_2d_later.start()
+
+    def _sync_volume_axes(self) -> None:
+        """The 2D histogram axis of each 3D channel's stack -> the 3D tab's transfer function."""
+        if self.volume_panel is None:
+            return
+        states = {cs.key: self._member_state(cs.key) for cs in self.volume_view.channels
+                  if cs.key is not None and cs.key[0] in self.files}
+        self.volume_panel.set_axes({k: (st.x0, st.x1) for k, st in states.items()})
+
+    def _sync_volume_resolution(self) -> None:
+        """What Auto and Full load for the volume shown, and its mode -> the 3D tab's Resolution row."""
+        keys = self._shown_volume_keys()
+        if not keys:
+            self.volume_panel.set_resolution_info(None, None, None)
+            return
+        s = self.files[keys[0][0]].stacks[keys[0][1]]
+        auto = self._volume_factors(s, "auto", len(keys))[1]
+        full, full_loaded = self._volume_factors(s, "full", len(keys))
+        self.volume_panel.set_resolution_info(auto, full_loaded, self._vol_mode, tuple(full) != tuple(full_loaded))
+
+    def _volume_z_scale(self, k: float) -> None:
+        """Z scale of the 3D tab: kept for the file of the volume shown (its next volumes get it too)."""
+        keys = self._shown_volume_keys()
+        old = self._vol_zscale.get(keys[0][0], 1.0) if keys else 1.0
+        win, view = self.animation_window, self.volume_view
+        active = win is not None and getattr(win, "session_active", lambda: False)()
+        if active and old != k and view is not None:
+            # the session's camera is for the old z scale: end it there, then rescale the restored
+            # camera, so x and y keep their size and place as without an animation
+            view.set_z_scale(old)
+            self._animation_volume_changing("The z scale of the 3D view changed.")
+            view.set_z_scale(k)
+        else:
+            self._animation_volume_changing("The z scale of the 3D view changed.")
+        if keys:
+            if k == 1.0:
+                self._vol_zscale.pop(keys[0][0], None)
+            else:
+                self._vol_zscale[keys[0][0]] = float(k)
 
     def _render_volume_image(self) -> QtGui.QImage | None:
         """Full-quality image of the 3D view with its overlays, or None (after a message)."""
@@ -2455,6 +2733,165 @@ class MainWindow(QtWidgets.QMainWindow):
         img = self._render_volume_image()
         if img is not None and not img.save(path):
             QtWidgets.QMessageBox.critical(self, APP_NAME, f"Could not write {path}")
+
+    # -- 3D animation -------------------------------------------------------------------
+
+    def open_animation(self) -> None:
+        """View ▸ 3D animation… (or Animate… in the 3D tab): the animation window; the 3D view is switched on."""
+        if not self._volume_shown():
+            s = self._current_stack()
+            if s is None or _z_planes(s) < 2:
+                QtWidgets.QMessageBox.information(self, APP_NAME, "The 3D animation needs a z-stack in the 3D "
+                                                  "view: select one and switch on View ▸ 3D view (3).")
+                return
+            self.a_volume.setChecked(True)
+            if not self._volume_shown():   # the 3D view could not be made (a message said why)
+                return
+        if self.animation_window is None:
+            try:
+                import msr_animation_ui
+            except Exception as exc:   # also a broken file next to the viewer: say so instead of failing
+                QtWidgets.QMessageBox.warning(self, APP_NAME, "The 3D animation could not be loaded "
+                                              "(msr_animation.py and msr_animation_ui.py belong next to "
+                                              f"msr_viewer.py):\n\n{type(exc).__name__}: {exc}")
+                return
+            win = msr_animation_ui.AnimationWindow(self)
+            win.destroyed.connect(self._animation_window_gone)
+            self.animation_window = win
+        self.animation_window.show()
+        self.animation_window.raise_()
+        self.animation_window.activateWindow()
+
+    def _animation_window_gone(self, *_) -> None:
+        self.animation_window = None
+
+    def _animation_volume_changing(self, why: str) -> None:
+        """The 3D view is about to get another volume of the host (not the animation's own time points),
+        to be hidden or to be emptied: an animation session ends first (the window restores the interactive
+        camera, channels, settings and time point; a rendering stops)."""
+        win = self.animation_window
+        if win is None:
+            return
+        try:
+            win.host_volume_changing(why)
+        except Exception:   # the viewer's own change must happen anyway
+            traceback.print_exc()
+
+    # The host protocol of msr_animation_ui.AnimationWindow: besides volume_view and volume_panel,
+    # the methods below.  The window edits the view's channels, settings and camera itself.
+
+    def animation_channels(self) -> list:
+        """The 3D view's ChannelSettings, as rendered (the window edits them in place)."""
+        return self.volume_view.channels if self.volume_view is not None else []
+
+    def animation_view_shown(self) -> bool:
+        """True while the 3D view is shown (a hidden one may keep a small volume, but frames would be invisible)."""
+        return self._volume_shown()
+
+    def animation_render_settings(self):
+        """The 3D view's RenderSettings (live)."""
+        if self.volume_view is None:
+            import msr_volume
+            return msr_volume.RenderSettings()
+        return self.volume_view.settings
+
+    def _animation_volume(self):
+        """The interactive volume of the 3D view (also while an animation shows another time point)."""
+        if self._anim_saved is not None:
+            return self._anim_saved[0]
+        return self.volume_view.volume if self.volume_view is not None else None
+
+    def _animation_stack(self) -> mr.DataStack | None:
+        keys = self._shown_volume_keys()
+        return self.files[keys[0][0]].stacks[keys[0][1]] if keys else None
+
+    def animation_timepoints(self) -> int:
+        """Number of time points (T) of the stacks of the 3D view; 1 without T."""
+        s = self._animation_stack()
+        ti = s.axes[:-2].find("T") if s is not None else -1
+        return int(s.shape[ti]) if ti >= 0 else 1
+
+    @staticmethod
+    def _key_timepoint(key) -> int:
+        """Time point (1-based) of a 3D load key; 1 without T."""
+        return next((int(i) + 1 for a, i in key[1] if a == "T"), 1) if key else 1
+
+    def animation_current_timepoint(self) -> int:
+        """Time point (1-based) of the volume in the 3D view."""
+        if self._anim_t is not None:
+            return self._anim_t
+        return self._key_timepoint(self._anim_saved[1] if self._anim_saved is not None else self._vol_key)
+
+    def animation_load_timepoint(self, t: int):
+        """Volume of time point *t* (1-based, clamped to 1..T) of the same stacks at the same resolution, shown
+        in the 3D view with the same channel settings and camera; None if there is no volume or it cannot be read.
+
+        Synchronous (may take seconds); the interactive volume stays in memory until animation_restore().
+        """
+        view = self.volume_view
+        s = self._animation_stack()
+        if view is None or view.volume is None or s is None:
+            return None
+        t = min(max(int(round(t)), 1), self.animation_timepoints())
+        if self._anim_saved is None:
+            self._anim_saved = (view.volume, self._vol_key)
+        base, key = self._anim_saved
+        if t == self._key_timepoint(key):
+            volume = base
+        elif t == self._anim_t:
+            volume = view.volume
+        else:
+            import msr_volume
+            keys = self._shown_volume_keys()
+            stacks = self.files[keys[0][0]].stacks
+            others = dict(key[1])
+            index = tuple(t - 1 if a == "T" else 0 if a == "Z" else others.get(a, 0) for a in s.axes[:-2])
+            sources = [(_stack_label(k[1], stacks[k[1]]), _frozen(stacks[k[1]]), k) for k in keys]
+            QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+            try:
+                volume = msr_volume.load_volume(sources, index, factor=tuple(base.factor))
+            except Exception as exc:   # the window carries on without it
+                self.statusBar().showMessage(f"Time point {t} could not be loaded: {exc}", 10000)
+                return None
+            finally:
+                QtWidgets.QApplication.restoreOverrideCursor()
+        if view.volume is not volume:
+            view.set_volume(volume, view.channels, keep_view=True)
+            self.volume_panel.set_volume(volume)
+        self._anim_t = t
+        return volume
+
+    def animation_restore(self) -> None:
+        """Back to the interactive volume after an animation showed other time points (the window restores
+        channels, settings and camera)."""
+        saved, self._anim_saved, self._anim_t = self._anim_saved, None, None
+        view = self.volume_view
+        if view is None:
+            return
+        if saved is not None and view.volume is not saved[0] and self._vol_key == saved[1]:
+            view.set_volume(saved[0], view.channels, keep_view=True)
+            self.volume_panel.set_volume(saved[0])
+        self.animation_after_frame()
+
+    def animation_voxel_um(self) -> tuple[float, float, float]:
+        """(x, y, z) voxel size of the source data, before binning (3Dscript's voxel-index properties)."""
+        v = self._animation_volume()
+        return tuple(float(x) for x in v.source_voxel) if v is not None else (1.0, 1.0, 1.0)
+
+    def animation_source_shape(self) -> tuple[int, int, int]:
+        """(W, H, D): voxels of the source data in x, y and z, before binning."""
+        v = self._animation_volume()
+        if v is None:
+            return 1, 1, 1
+        d, h, w = (int(n) for n in v.source_shape)
+        return w, h, d
+
+    def animation_after_frame(self) -> None:
+        """A frame was applied to the 3D view: its tab and the scale bar's check mark follow."""
+        if self.volume_panel is not None:
+            self.volume_panel.refresh()
+        if self._volume_shown():
+            self._sync_scalebar_action()
 
     # -- panels ---------------------------------------------------------------------
 
@@ -2510,9 +2947,11 @@ class MainWindow(QtWidgets.QMainWindow):
                      if frames else "")]
         else:
             acq.append(("Workspace", f"S{pos + 1} (element {s.index} of the stack array)"))
+        rec_px = _as_recorded(s).pixel_size[0] if getattr(s, "recorded", None) else None
         geo = [("Axes", " × ".join(f"{n} {a}" for a, n in zip(s.axes, s.shape))),
                ("Data type", s.dtype),
                ("Pixel size", f"{px:.4g} × {py:.4g} µm" if px and py
+                else "unknown (set by hand)" if rec_px
                 else "not in the file" + (" (Tools ▸ Calibration)" if tiff else "")),
                ("Field of view", f"{fov[0]['length']:.4g} × {fov[1]['length']:.4g} µm" if px and py and all(fov)
                 else "")]
@@ -2523,6 +2962,8 @@ class MainWindow(QtWidgets.QMainWindow):
                                     f"(first frame at {s.timestamps[0]:.3f} s)"))
         if "Z" in s.axes and s.step("Z"):
             geo.append(("Z step", f"{s.step('Z'):.4g} {(s.axis_info('Z') or {}).get('unit') or 'µm'}"))
+        if _recorded_text(s):
+            geo.append(("Calibration", f"set by hand (Tools ▸ Calibration); recorded: {_recorded_text(s)}"))
         geo += [("Dimension labels", ", ".join(s.labels)),
                 ("Dimension lengths", ", ".join(f"{v:g}" for v in s.lengths)),
                 ("Units", ", ".join(u or "–" for u in s.units))]
@@ -2846,27 +3287,93 @@ class MainWindow(QtWidgets.QMainWindow):
         win.show()
 
     def edit_calibration(self) -> None:
-        """Set pixel size, z step and frame interval of TIFF stacks; the view and the tools follow."""
+        """Set pixel size, z step and frame interval: what a TIFF lacks, or an override of what an .msr
+        recorded (with a warning; Restore recorded undoes it).  The view and the tools follow."""
         if self.cur_key is None or self.center.currentWidget() is not self.viewer_page:
             return
         key, pos = self.cur_key
         f = self.files[key]
         s = f.stacks[pos]
-        if not isinstance(s, mt.TIFFStack):
+        if s.virtual:
             return
-        dlg = CalibrationDialog(s, len(f.stacks), self)
+        stacks = [t for t in f.stacks if not t.virtual]
+        # the channels of this scan (not another scan of the same size: an overview and a zoom differ in
+        # their recorded calibration or time)
+        channels = [t for t in stacks if _same_scan(t, s)]
+        mosaic = next((t.mosaic for t in f.stacks if isinstance(t, mm.MosaicStack)
+                       and any(tile.stack is s for tile in t.mosaic.tiles)), None)
+        tiles = [tile.stack for tile in mosaic.tiles] if mosaic is not None else []
+        dlg = CalibrationDialog(s, len(stacks), self, mosaic=mosaic.title if mosaic is not None else "",
+                                n_channels=len(channels), n_tiles=len(tiles))
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return
+        axes = s.axes
+        where = {id(t): i for i, t in enumerate(f.stacks)}
+        if dlg.msr:
+            targets = {"one": [s], "channels": channels, "tiles": tiles, "all": stacks}[dlg.scope.currentData()]
+        else:
+            targets = stacks if dlg.all.isChecked() else [s]
+        values = dlg.values()
+        if dlg.msr and dlg.restore:
+            targets = [t for t in targets if t.calibration_overridden]
+            for t in targets:
+                t.restore_calibration()
+        elif dlg.msr:
+            changes = dlg.changed()
+            targets = [t for t in targets if _calibration_applies(t, values)]
+            if not changes or not targets:
+                return
+            if any(_overrides(t, values) for t in targets):   # not when only recorded values are typed back
+                n = len(targets)
+                rest = len(channels) - 1 if len(targets) == 1 and targets[0] is s else 0
+                labels = [_stack_label(where[id(t)], t).replace("  ", " ") for t in targets]
+                if len(labels) > 8:
+                    labels = labels[:6] + [f"… and {len(labels) - 6} more"]
+                answer = QtWidgets.QMessageBox.warning(
+                    self, APP_NAME,
+                    f"Override the calibration ImSpector recorded for {n} stack{'s' if n > 1 else ''}?\n\n"
+                    + "\n".join(f"  {c}" for c in changes)
+                        + f"\n\nStacks: {', '.join(labels)}"
+                    + (f"\n\nThe other {rest} channel{'s' if rest > 1 else ''} of this scan keep{'' if rest > 1 else 's'} "
+                       f"{'their' if rest > 1 else 'its'} values; a 3D composite uses the calibration of its first "
+                       "channel." if rest else "")
+                    + "\n\nOnly do this when the recorded values are known to be wrong. The .msr file is not "
+                      "changed; Tools ▸ Calibration ▸ Restore recorded undoes it.",
+                    QtWidgets.QMessageBox.Ok | QtWidgets.QMessageBox.Cancel, QtWidgets.QMessageBox.Cancel)
+                if answer != QtWidgets.QMessageBox.Ok:
+                    return
         errors = []
-        for t in (f.stacks if dlg.all.isChecked() else [s]):
+        for t in ([] if dlg.restore else targets):
             try:
-                t.set_calibration(**dlg.values())
+                t.set_calibration(**values)
             except ValueError as exc:
-                errors.append(f"{_stack_label(f.stacks.index(t), t)}: {exc}")
+                errors.append(f"{_stack_label(where[id(t)], t)}: {exc}")
         for i, t in enumerate(f.stacks):
             self.file_items[key].child(i).setToolTip(0, _stack_tooltip(t))
-        self.cur_key = None  # shown again: sliders, scale bar and the PSF tab use the new values
+        # shown again (sliders' times, scale bar, Info, PSF tab, 3D view use the new values); the frame and
+        # the 2D zoom and pan stay
+        view = self.view
+        fitted = getattr(view, "_fit_mode", True)
+        transform = view.transform()
+        scroll = (view.horizontalScrollBar().value(), view.verticalScrollBar().value())
+        index = self.frames.index() if s.axes == axes else None
+        self.cur_key = None
         self._show_stack(key, pos)
+        if index is not None and self.frames.index() != index:   # the same frame as before
+            self.frames.set_index(index)
+            self._index_changed()
+        if not fitted:
+            view.setTransform(transform)
+            view.horizontalScrollBar().setValue(scroll[0])
+            view.verticalScrollBar().setValue(scroll[1])
+            view._fit_mode = False
+            view._zoomed()
+        for w in list(self.linescan_windows):   # open line scans of these stacks: distances in the new unit
+            try:
+                if any(ch["stack"] is t for ch in w.channels for t in targets):
+                    w.calibration_changed()
+            except RuntimeError:   # a window being closed
+                pass
         self._update_actions()
         if errors:
             QtWidgets.QMessageBox.warning(self, APP_NAME, "Not changed:\n\n" + "\n".join(errors))
@@ -2898,6 +3405,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_1to1.setEnabled(showing_stack and not volume)
         stack = self.files[self.cur_key[0]].stacks[self.cur_key[1]] if showing_stack else None
         self.a_volume.setEnabled(stack is not None and _z_planes(stack) > 1)
+        self.a_animation.setEnabled(self.a_volume.isEnabled())
         for a in (self.a_play, self.a_prev, self.a_next):
             a.setEnabled(showing_stack and self.frames.can_step())  # not on the Z row in 3D
         has_times = showing_stack and bool(self.files[self.cur_key[0]].stacks[self.cur_key[1]].timestamps)
@@ -2908,7 +3416,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_composite.setEnabled(showing_stack and len(self._composite_candidates()) > 1)
         self.comp_menu.menuAction().setEnabled(self.a_composite.isEnabled())
         self.a_calibrate.setEnabled(showing_stack and not busy
-                                    and isinstance(self.files[self.cur_key[0]].stacks[self.cur_key[1]], mt.TIFFStack))
+                                    and not self.files[self.cur_key[0]].stacks[self.cur_key[1]].virtual)
         showing_mosaic = showing_stack and isinstance(self.files[self.cur_key[0]].stacks[self.cur_key[1]],
                                                       mm.MosaicStack)
         self.a_mosaic_tiff.setEnabled(showing_mosaic and not busy)
@@ -2945,7 +3453,8 @@ class MainWindow(QtWidgets.QMainWindow):
     def about(self) -> None:
         QtWidgets.QMessageBox.about(
             self, APP_NAME,
-            f"<b>{APP_NAME} {__version__}</b><br>Viewer for LaVision BioTec ImSpector .msr files<br>"
+            f"<b>{APP_NAME} {__version__}</b><br>Viewer for ImSpector .msr files of Miltenyi Biotec "
+            "(formerly LaVision BioTec)<br>"
             "and TIFF / OME-TIFF / ImageJ stacks, compressed files and mosaics (stitching).<br><br>"
             f"Reader: msr_reader.py {mr.__version__} (format notes: MSR_FORMAT.md)<br>"
             "Wheel: zoom · drag: pan · double-click: fit<br>"
@@ -2954,7 +3463,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "<a href='https://github.com/bene51/3Dscript'>3Dscript</a> (Copyright © 2016, Benjamin Schmid; "
             "BSD 2-Clause License, see Help ▸ Third-party notices):<br>"
             "Schmid B et al. 3Dscript: animating 3D/4D microscopy data using a natural-language-based syntax. "
-            "<i>Nat Methods</i> 16, 278–280 (2019).")
+            "<i>Nat Methods</i> 16, 278–280 (2019).<br><br>"
+            "Independent project, not affiliated with or endorsed by Miltenyi Biotec.")
 
     def show_notices(self) -> None:
         """Help ▸ Third-party notices: THIRD_PARTY_NOTICES.md (shipped next to the viewer) in a dialog."""
@@ -3022,6 +3532,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._exporting():
             QtWidgets.QMessageBox.information(self, APP_NAME, "Please wait until the export has finished.")
             ev.ignore()
+            return
+        if self.animation_window is not None and not self.animation_window.close():
+            ev.ignore()   # e.g. a video still being written
             return
         self._stop_registration()
         self._stop_volume_loads(wait=True)  # they read from the files closed below

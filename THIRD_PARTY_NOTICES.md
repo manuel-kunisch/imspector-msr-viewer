@@ -4,9 +4,15 @@
 
 The 3D view of the MSR Viewer (`msr_volume.py`, `msr_volume_view.py` and `msr_volume_panel.py`) is a Python
 port of the interactive volume renderer of the Fiji plugin **3Dscript** by Benjamin Schmid,
-<https://github.com/bene51/3Dscript>, adapted and without the animation language. Portions of it (rendering
-algorithms, transfer functions, opacity correction, shader structure and mouse interaction) are derived from
-3Dscript and are used under the license below.
+<https://github.com/bene51/3Dscript>, adapted. Portions of it (rendering algorithms, transfer functions,
+opacity correction, shader structure, scale bar positions and mouse interaction) are derived from 3Dscript.
+
+The 3D animations (`msr_animation.py`) are a Python port of 3Dscript's animation language: its preprocessor,
+interpreter, lexer, keywords, transitions, animator and transform composition, its autocompletion and the
+recording of the view, contrast and cropping; the examples are taken from 3Dscript's documentation. The
+editor window (`msr_animation_ui.py`) follows 3Dscript's editor in its behaviour.
+
+Both are used under the license below.
 
 If you use the 3D view in your work, please also cite 3Dscript:
 

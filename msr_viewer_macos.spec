@@ -56,6 +56,9 @@ a = Analysis(
         "msr_volume",
         "msr_volume_view",
         "msr_volume_panel",
+        # the animation window (View > 3D animation)
+        "msr_animation",
+        "msr_animation_ui",
         # GL function tables that QOpenGLContext.versionFunctions() imports at run time
         "PyQt5._QOpenGLFunctions_2_0",
         "PyQt5._QOpenGLFunctions_2_1",

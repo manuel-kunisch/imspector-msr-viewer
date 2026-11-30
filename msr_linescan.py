@@ -451,6 +451,19 @@ class LineScanWindow(QtWidgets.QMainWindow):
         self.table.itemChanged.connect(self._table_changed)
         self._frames_changed()
 
+    def calibration_changed(self) -> None:
+        """The calibration of the stacks was set by hand (Tools ▸ Calibration): distances in µm, the
+        profile axis, the scale bar and the frame times follow (pixels, line and alignment stay)."""
+        self.px = self.channels[0]["stack"].pixel_size[0]
+        self.unit = "µm" if self.px else "px"
+        self.view.pixel_size = self.px
+        self.view.viewport().update()
+        self.plot.setLabel("bottom", f"distance ({self.unit})")
+        self.plot.getPlotItem().getViewBox().enableAutoRange(x=True)   # a range in the old unit means nothing
+        self._update_frame_label()
+        self._update_shift_column()
+        self._update_profiles()
+
     # -- images ----------------------------------------------------------------
 
     def _raw_image(self, ch: dict) -> np.ndarray:

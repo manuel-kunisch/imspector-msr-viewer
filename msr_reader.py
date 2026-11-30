@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-msr_reader.py -- read LaVision BioTec ImSpector (.msr) files and export the
-image data to OME-TIFF or ImageJ-hyperstack TIFF.
+msr_reader.py -- read Miltenyi Biotec (formerly LaVision BioTec) ImSpector (.msr)
+files and export the image data to OME-TIFF or ImageJ-hyperstack TIFF.
 
 An .msr file is a Microsoft MFC ``CArchive`` serialization of an ImSpector
 Pro document (the reverse-engineered layout is described in MSR_FORMAT.md):
@@ -45,7 +45,7 @@ from typing import Any, ClassVar, Iterator
 
 import numpy as np
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
@@ -198,6 +198,39 @@ def _prod(values) -> int:
     for v in values:
         p *= int(v)
     return p
+
+
+def _close(a, b, rel: float = 1e-9) -> bool:
+    """Equal up to float noise (a step typed back times the size is not always the recorded length)."""
+    try:
+        a, b = float(a), float(b)
+    except (TypeError, ValueError):
+        return False
+    return a == b or (bool(np.isfinite(a) and np.isfinite(b)) and abs(a - b) <= rel * max(abs(a), abs(b)))
+
+
+def _same_length(length, unit: str, rec_length, rec_unit: str) -> bool:
+    """An axis length as set by hand is the recorded one: both unknown, or equal up to float noise in
+    the same unit (no unit, as after the structure scan, and 'um' count as µm)."""
+    def known(x) -> bool:
+        try:
+            return bool(np.isfinite(float(x)) and float(x) > 0)
+        except (TypeError, ValueError):
+            return False
+
+    if not known(length) and not known(rec_length):
+        return True
+    same_unit = unit == rec_unit or not unit or not rec_unit or {unit, rec_unit} <= {"µm", "um"}
+    return known(length) and known(rec_length) and same_unit and _close(length, rec_length)
+
+
+def _median_interval(timestamps) -> float | None:
+    """Median frame interval of per-frame times (as :attr:`DataStack.time_increment`), None for < 2 times."""
+    if len(timestamps) >= 2:
+        d = np.diff(np.asarray(timestamps, dtype=np.float64))
+        if np.all(np.isfinite(d)):
+            return float(np.median(d))
+    return None
 
 
 def _parse_meta(text: str) -> dict[str, str]:
@@ -437,6 +470,8 @@ class DataStack:
     camera_stamp: dict | None = None
     # open file the pixels are read from instead of *path* (the inflated archive of a compressed file)
     data_file: Any = field(default=None, repr=False, compare=False)
+    # the calibration ImSpector recorded, kept while the user overrides it (set_calibration); None = not overridden
+    recorded: dict | None = field(default=None, repr=False, compare=False)
     virtual: ClassVar[bool] = False  # True for stacks made from others (msr_mosaic.MosaicStack)
 
     # -- geometry ---------------------------------------------------------
@@ -498,6 +533,65 @@ class DataStack:
     @property
     def nbytes(self) -> int:
         return _prod(self.sizes) * np.dtype(self.dtype).itemsize
+
+    # -- calibration override ----------------------------------------------
+
+    @property
+    def calibration_overridden(self) -> bool:
+        return self.recorded is not None
+
+    def set_calibration(self, pixel_size: float | None = None, z_step: float | None = None,
+                        frame_interval: float | None = None, frames: str | None = None) -> None:
+        """Override the recorded pixel size and z step (µm) and frame interval (s), in memory only.
+
+        For files whose recorded calibration is known to be wrong; the .msr file is not changed.
+        0 makes a value unknown, None keeps it.  A frame interval replaces the per-frame times (unless
+        it is their recorded median: they stay).  A value equal to the recorded one up to float noise
+        counts as the recorded one; when nothing differs from the recording any more, the override ends.
+        *frames* exists for the signature of :meth:`msr_tiff.TIFFStack.set_calibration` and is ignored.
+        The recorded values stay in :attr:`recorded`; :meth:`restore_calibration` puts them back.
+        """
+        if self.virtual:
+            raise ValueError("the calibration of a mosaic follows its tiles")
+        if self.recorded is None:
+            self.recorded = {"lengths": list(self.lengths), "units": list(self.units),
+                             "timestamps": list(self.timestamps)}
+        rec = self.recorded
+        n = len(self.sizes)   # stacks found by the structure scan have no units (and may lack lengths)
+        rec_lengths = list(rec["lengths"]) + [0.0] * (n - len(rec["lengths"]))
+        rec_units = list(rec["units"]) + [""] * (n - len(rec["units"]))
+        self.lengths = list(self.lengths) + [0.0] * (n - len(self.lengths))
+        self.units = list(self.units) + [""] * (n - len(self.units))
+        if pixel_size is not None:
+            for k in (0, 1):
+                self.lengths[k] = pixel_size * self.sizes[k] if pixel_size > 0 else 0.0
+                self.units[k] = "µm" if pixel_size > 0 else ""
+        for letter, value, unit in (("Z", z_step, "µm"), ("T", frame_interval, "s")):
+            k = next((i for i, c in enumerate(self.dim_letters) if c == letter), None)
+            if value is not None and k is not None:
+                self.lengths[k] = value * self.sizes[k] if value > 0 else 0.0
+                self.units[k] = unit if value > 0 else ""
+                if letter == "T":
+                    median = _median_interval(rec["timestamps"])
+                    if value > 0 and median is not None and _close(value, median):
+                        # the recorded per-frame times give this interval: they stay as recorded
+                        self.lengths[k], self.units[k] = rec_lengths[k], rec_units[k]
+                        self.timestamps = list(rec["timestamps"])
+                    else:
+                        self.timestamps = []
+        for k in range(n):   # as recorded up to float noise (a value typed back): exactly as recorded
+            if _same_length(self.lengths[k], self.units[k], rec_lengths[k], rec_units[k]):
+                self.lengths[k], self.units[k] = rec_lengths[k], rec_units[k]
+        if self.lengths == rec_lengths and self.units == rec_units and self.timestamps == rec["timestamps"]:
+            self.restore_calibration()   # the same as recorded: no override
+
+    def restore_calibration(self) -> None:
+        """Back to the calibration ImSpector recorded."""
+        if self.recorded is not None:
+            self.lengths = list(self.recorded["lengths"])
+            self.units = list(self.recorded["units"])
+            self.timestamps = list(self.recorded["timestamps"])
+            self.recorded = None
 
     # -- position and mosaic --------------------------------------------------
 
@@ -582,7 +676,7 @@ def _decode_pco_stamp(row: np.ndarray) -> dict | None:
 
 
 class MSRFile:
-    """A LaVision BioTec ImSpector .msr file.
+    """A Miltenyi Biotec (formerly LaVision BioTec) ImSpector .msr file.
 
     Attributes:
         version: file format version (first int32 of the archive).
@@ -1128,7 +1222,7 @@ class MSRFile:
 
     def to_dict(self) -> dict:
         def stack_dict(s: DataStack) -> dict:
-            return {
+            d = {
                 "index": s.index, "class": s.class_name, "schema": s.schema,
                 "source": s.source, "channel_id": s.channel_id, "time": s.time,
                 "name": s.name, "title": s.title,
@@ -1144,6 +1238,14 @@ class MSRFile:
                             if s.view is not None and s.view.lut else None),
                 "meta": s.meta, "header": s.header, "settings": s.properties,
             }
+            rec = s.recorded
+            if rec is not None:   # overridden by hand: lengths, units, pixel size, timestamps above are the user's
+                d["calibration"] = {
+                    "set_by": "the user, not as recorded (msr viewer: Tools > Calibration)",
+                    "recorded_lengths": list(rec["lengths"]), "recorded_units": list(rec["units"]),
+                    "recorded_timestamp_count": len(rec["timestamps"]),   # per-frame times a frame interval replaced
+                }
+            return d
 
         return {
             "file": os.path.abspath(self.path),
@@ -1291,6 +1393,9 @@ def _annotation(stacks: list[DataStack]) -> dict[str, str]:
     ann["stack|labels"] = ", ".join(first.labels)
     ann["stack|lengths"] = ", ".join(f"{x:g}" for x in first.lengths)
     ann["stack|units"] = ", ".join(first.units)
+    if first.recorded is not None:
+        ann["stack|calibration"] = ("set by the user, not as recorded; recorded lengths: "
+                                    + ", ".join(f"{x:g}" for x in first.recorded["lengths"]))
     if first.camera_stamp:
         ann["camera|first_frame_stamp"] = first.camera_stamp["time"]
         ann["camera|image_counter"] = str(first.camera_stamp["image_counter"])
@@ -1324,9 +1429,12 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
     if imagej:
         info = "\n".join(f"{k} = {v}" for k, v in _annotation(stacks).items())
         md: dict[str, Any] = {"axes": axes, "Info": info}
-        if xunit in _OME_UNITS:
+        # no unit without a pixel size: ImageJ would take the default resolution (1) as 1 unit per pixel;
+        # its one unit is also the z unit, so the z spacing goes too (stack|lengths in Info keeps it)
+        calibrated = bool(px and py)
+        if xunit in _OME_UNITS and calibrated:
             md["unit"] = "um" if xunit in ("µm", "um") else xunit
-        if "Z" in axes and first.step("Z"):
+        if "Z" in axes and first.step("Z") and calibrated:
             md["spacing"] = first.step("Z")
         if "T" in axes and dt:
             md["finterval"] = dt
@@ -1467,7 +1575,7 @@ def _collect(inputs: list[str]) -> list[str]:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="Export LaVision BioTec ImSpector .msr files to OME-TIFF / ImageJ TIFF.")
+        description="Export Miltenyi Biotec (formerly LaVision BioTec) ImSpector .msr files to OME-TIFF / ImageJ TIFF.")
     ap.add_argument("inputs", nargs="+", help=".msr files or folders containing .msr files")
     ap.add_argument("-o", "--outdir", help="parent folder for the output (default: next to each .msr); "
                     "each file gets a '<name>_tiff' subfolder")

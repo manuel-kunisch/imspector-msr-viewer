@@ -1,4 +1,4 @@
-# LaVision BioTec ImSpector `.msr` — file format notes
+# Miltenyi Biotec (formerly LaVision BioTec) ImSpector `.msr` — file format notes
 
 Reverse-engineered from `reso_scan_ao25_um_oscillation_4hz_5V_closed_loop_limit_compensation_timelapse.msr`
 and `mosaic_10_perc_overlap_403um_fov.msr` (compressed, 3 × 3 mosaic of z-stacks) (ImSpector Pro 7.6.4,

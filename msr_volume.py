@@ -17,7 +17,8 @@ This module holds everything that is independent of Qt and OpenGL:
 * the volume (Volume, VolumeChannel) and how it is read from image stacks, with
   downsampling to a GPU texture budget (load_volume),
 * the ray geometry shared by the GLSL shader and the numpy reference renderer
-  (ray_setup), the overlay geometry (box_edges, axes_tripod),
+  (ray_setup, channel_range), the overlay geometry (box_edges, axes_tripod,
+  scalebar_geometry),
 * render_cpu: the reference renderer (slow; tests and fallback).
 
 The OpenGL widget is msr_volume_view.py, the controls are msr_volume_panel.py.
@@ -28,11 +29,12 @@ BSD 2-Clause License; see THIRD_PARTY_NOTICES.md for the full license text.
 Conventions
 -----------
 * Arrays are (Z, Y, X), C order.  Voxel (x, y, z) is data[z, y, x].
-* Model space: physical units (µm), origin at the centre of the volume box,
-  +x = increasing column, +y = increasing row (down in the 2D view), +z =
-  increasing plane index.  The box spans +-extent/2.
+* Model space: physical units (µm, z times Volume.z_scale), origin at the centre
+  of the volume box, +x = increasing column, +y = increasing row (down in the 2D
+  view), +z = increasing plane index.  The box spans +-extent/2.
 * Texture space: u = (x + 0.5) / W, v = (y + 0.5) / H, w = (z + 0.5) / D; the
-  volume box is [0, 1]^3.
+  volume box is [0, 1]^3 (z: [0, z_fraction] when the last block of binned planes
+  is partly filled).  Crop boxes are fractions of the volume box.
 * Screen space (3Dscript's output space): x right, y down, z into the screen,
   orthographic.  S = zoom * R @ P + (pan_x, pan_y, 0) for a model point P (µm), so
   rotations are about the volume centre and the pan is in screen µm at zoom 1.
@@ -59,6 +61,16 @@ ALGORITHM_LABELS = {
 }
 # view presets of Camera.preset
 PRESETS = ("3D", "XY", "XZ", "YZ")
+# scale bar positions, in the order of 3Dscript's ordinals (Scalebar.Position): "object - *" is a bar of
+# three legs along the box edges from that corner, "view - *" a bar in the plane of the screen
+SCALEBAR_POSITIONS = ("object - lower left front", "object - lower right front", "object - upper left front",
+                      "object - upper right front", "object - lower left back", "object - lower right back",
+                      "object - upper left back", "object - upper right back", "view - lower left",
+                      "view - lower right", "view - upper left", "view - upper right")
+SCALEBAR_DEFAULT = "view - lower left"
+# what the 3D view renders while it changes (VolumeView.set_preview)
+PREVIEW_MODES = ("fast", "smooth", "full")
+PREVIEW_LABELS = {"fast": "Fast (z planes may show)", "smooth": "Smooth", "full": "Full quality"}
 RESOLUTIONS = ("auto", "full", "half", "quarter")   # resolution modes of the 3D tab (stack_factors)
 MAX_CHANNELS = 8                # channels rendered at once (one 3D texture each)
 DEFAULT_BUDGET = 64 * 2 ** 20    # voxels per channel in the GPU texture
@@ -86,7 +98,11 @@ class ChannelSettings:
 
     All intensities are raw data values.  In this version the opacity window
     follows the colour window (alpha_linked, like 3Dscript's start state); the
-    opacity and lighting fields are kept for the next version.
+    opacity and lighting fields are kept for the next version.  crop is this
+    channel's bounding box (fractions of the volume box, intersected with
+    RenderSettings.crop); near / far clip it in depth: model µm along the viewing
+    direction from the volume centre, negative towards the viewer (3Dscript's front
+    and back clipping).
     """
     name: str = ""
     color: tuple[float, float, float] = (1.0, 1.0, 1.0)   # 0..1, used when lut is None
@@ -105,6 +121,9 @@ class ChannelSettings:
     k_diffuse: float = 0.0
     k_specular: float = 0.0
     shininess: float = 5.0
+    crop: tuple[float, float, float, float, float, float] = (0.0, 1.0, 0.0, 1.0, 0.0, 1.0)  # x0 x1 y0 y1 z0 z1
+    near: float | None = None    # front clipping depth (µm), None: none
+    far: float | None = None     # back clipping depth (µm), None: none
     key: Any = None              # the caller's identifier of the source stack
 
     def set_window(self, lo: float, hi: float) -> None:
@@ -129,15 +148,26 @@ class ChannelSettings:
 
 @dataclass
 class RenderSettings:
-    """Global rendering settings."""
+    """Global rendering settings.
+
+    The scale bar: scalebar_position is one of SCALEBAR_POSITIONS; scalebar_length is in
+    volume units (None: a 1-2-5 length that follows the zoom); width and offset are in
+    logical pixels (see scalebar_geometry).  box_width is the line width of the box.
+    """
     algorithm: str = "independent"                         # one of ALGORITHMS
     background: tuple[float, float, float] = (0.0, 0.0, 0.0)
     sampling: float = 1.0        # samples per voxel along the ray: 0.5 fast, 1 normal, 2 fine
     show_box: bool = True
     box_color: tuple[float, float, float] = (0.5, 0.5, 0.5)
+    box_width: float = 1.0
     show_scalebar: bool = True
+    scalebar_position: str = SCALEBAR_DEFAULT
+    scalebar_length: float | None = None
+    scalebar_color: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    scalebar_width: float = 5.0
+    scalebar_offset: float = 18.0
     show_axes: bool = True
-    crop: tuple[float, float, float, float, float, float] = (0.0, 1.0, 0.0, 1.0, 0.0, 1.0)  # x0 x1 y0 y1 z0 z1 (texture space)
+    crop: tuple[float, float, float, float, float, float] = (0.0, 1.0, 0.0, 1.0, 0.0, 1.0)  # x0 x1 y0 y1 z0 z1 (box fractions)
     double_alpha: bool = True    # 3Dscript's final A*C + (1-A)*bg (transparency modes); False: C + (1-A)*bg
 
     def copy(self) -> "RenderSettings":
@@ -161,6 +191,18 @@ def _rot_y(deg: float) -> np.ndarray:
 def _rot_z(deg: float) -> np.ndarray:
     c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
     return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+
+
+def _rot_axis(axis, deg: float) -> np.ndarray:
+    """Right-handed rotation by *deg* about *axis* (Rodrigues; 3Dscript's "rotate by ... around")."""
+    k = np.asarray(axis, dtype=np.float64).reshape(3)
+    norm = float(np.linalg.norm(k))
+    if not norm > 1e-12 or not math.isfinite(norm):
+        raise ValueError(f"rotation axis {tuple(axis)} has no direction")
+    kx, ky, kz = k / norm
+    c, s = math.cos(math.radians(deg)), math.sin(math.radians(deg))
+    cross = np.array([[0.0, -kz, ky], [kz, 0.0, -kx], [-ky, kx, 0.0]])
+    return c * np.eye(3) + s * cross + (1.0 - c) * np.outer((kx, ky, kz), (kx, ky, kz))
 
 
 def _orthonormal(m: np.ndarray) -> np.ndarray:
@@ -195,6 +237,41 @@ class Camera:
 
     def copy(self) -> "Camera":
         return Camera(np.array(self.rotation, dtype=np.float64), float(self.zoom), tuple(self.pan))
+
+    def to_matrix(self) -> np.ndarray:
+        """4x4 model -> screen matrix: S = zoom * R @ P + (pan_x, pan_y, 0) (µm at zoom 1)."""
+        m = np.eye(4)
+        m[:3, :3] = float(self.zoom) * np.asarray(self.rotation, dtype=np.float64)
+        m[:2, 3] = self.pan
+        return m
+
+    @staticmethod
+    def from_matrix(m) -> "Camera":
+        """The camera of a to_matrix() matrix: a rotation times a uniform positive scale, plus a
+        translation (its z part is dropped: the projection is orthographic)."""
+        m = np.asarray(m, dtype=np.float64)
+        a = m[:3, :3]
+        det = float(np.linalg.det(a))
+        if not det > 1e-300 or not math.isfinite(det):
+            raise ValueError("the matrix is not a rotation with a positive scale")
+        zoom = det ** (1.0 / 3.0)
+        return Camera(_orthonormal(a / zoom), float(zoom), (float(m[0, 3]), float(m[1, 3])))
+
+    def rotate_axis(self, axis, deg: float, frame: str = "screen") -> None:
+        """Rotate by *deg* about *axis* (right-handed) through the volume centre.
+
+        frame "screen": the axis is in screen space (x right, y down, z into the screen),
+        R = Rot @ R; rotate_axis((0, 1, 0), a) is rotate_by(a, 0).  frame "model": the
+        axis is a model axis, R = R @ Rot.
+        """
+        rot = _rot_axis(axis, deg)
+        r = np.asarray(self.rotation, dtype=np.float64)
+        if frame == "screen":
+            self.rotation = _orthonormal(rot @ r)
+        elif frame == "model":
+            self.rotation = _orthonormal(r @ rot)
+        else:
+            raise ValueError(f"unknown rotation frame {frame!r}")
 
     @staticmethod
     def base_um_per_px(extent: tuple[float, float, float], w: float, h: float) -> float:
@@ -319,7 +396,14 @@ class VolumeChannel:
 
 @dataclass
 class Volume:
-    """Channels on one (Z, Y, X) grid with their physical voxel size."""
+    """Channels on one (Z, Y, X) grid with their physical voxel size.
+
+    z_scale stretches the box in z for display (exaggerate or correct the z step
+    without reloading): the model space, the box and the scale bar use the scaled
+    voxel, while the opacity correction uses the true path length (ray_setup), so
+    the volume looks as opaque as unscaled.  z_fraction < 1 when the last block of
+    binned planes is only partly filled: the box ends at the last source plane.
+    """
     channels: list[VolumeChannel]
     voxel: tuple[float, float, float]          # (x, y, z) size of a data voxel in µm (after downsampling)
     unit: str = "µm"
@@ -328,16 +412,23 @@ class Volume:
     source_voxel: tuple[float, float, float] = (1.0, 1.0, 1.0)  # voxel size before downsampling
     calibrated: bool = True                    # False when a voxel size was guessed
     note: str = ""                             # e.g. "z step unknown, assumed equal to x"
+    z_scale: float = 1.0                       # display factor of z (VolumeView.set_z_scale)
+    z_fraction: float = 1.0                    # source planes / (planes * factor z): the filled part of the texture
 
     @property
     def shape(self) -> tuple[int, int, int]:
         return tuple(int(n) for n in self.channels[0].data.shape) if self.channels else (0, 0, 0)
 
     @property
+    def scaled_voxel(self) -> tuple[float, float, float]:
+        """The voxel size in model space: z times z_scale."""
+        return (self.voxel[0], self.voxel[1], self.voxel[2] * self.z_scale)
+
+    @property
     def extent(self) -> tuple[float, float, float]:
-        """(x, y, z) size of the box in µm."""
+        """(x, y, z) size of the box in model µm (z with z_fraction and z_scale)."""
         d, h, w = self.shape
-        return (w * self.voxel[0], h * self.voxel[1], d * self.voxel[2])
+        return (w * self.voxel[0], h * self.voxel[1], d * self.voxel[2] * self.z_fraction * self.z_scale)
 
     @property
     def nbytes(self) -> int:
@@ -559,7 +650,8 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
     MAX_VOXELS_TOTAL in all; the volume's note then says "capped").  Planes are read
     one at a time and block averaged (x/y blocks at the right and bottom edges, and the
     last group of planes, average the pixels that exist; the voxel size is factor times
-    the source voxel), and *progress(done, total)* /
+    the source voxel, and the box ends at the last source plane: Volume.z_fraction), and
+    *progress(done, total)* /
     *cancelled()* are called per plane (InterruptedError when cancelled).  uint8/uint16
     data stay integer (rounded means), everything else becomes float32 (NaN and inf are
     replaced by the smallest finite value).  Raises ValueError if the stacks have no Z axis
@@ -624,7 +716,7 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
         channels.append(_channel(name, out, key))
     return Volume(channels=channels, voxel=(voxel[0] * fx, voxel[1] * fy, voxel[2] * fz), unit=unit,
                   factor=(fx, fy, fz), source_shape=(nz, ny, nx), source_voxel=voxel, calibrated=calibrated,
-                  note=note)
+                  note=note, z_fraction=1.0 if nz % fz == 0 else nz / (cz * fz))
 
 
 # -----------------------------------------------------------------------------
@@ -640,15 +732,32 @@ class RaySetup:
     max_steps: int               # cap on samples per ray
 
 
+def _positive(v, default: float = 1.0) -> float:
+    v = float(v)
+    return v if math.isfinite(v) and v > 0 else default
+
+
+def _z_fraction(volume: Volume) -> float:
+    f = _positive(getattr(volume, "z_fraction", 1.0))   # getattr: duck-typed volumes of older callers
+    return f if f < 1.0 else 1.0
+
+
+def _z_scale(volume: Volume) -> float:
+    return _positive(getattr(volume, "z_scale", 1.0))
+
+
 def ray_setup(camera: Camera, volume: Volume, w: int, h: int, sampling: float = 1.0,
               step_scale: float = 1.0) -> RaySetup:
     """Ray geometry for an output of w x h pixels (see the design notes for the formulas).
 
     M = T(0.5) @ diag(1/E) @ (1/zoom) [R^T | -R^T pan] @ Spix maps an output pixel and a
     depth s (screen µm) to texture coordinates; it is the inverse of
-    Camera.screen_from_model up to the texture affine.  The samples are one voxel apart
-    along the ray direction (scaled by step_scale / sampling), and the opacity
-    correction refers to the x voxel of the source data, so downsampling keeps the look.
+    Camera.screen_from_model up to the texture affine (whose z part covers only the
+    filled part of the texture, Volume.z_fraction).  The samples are one (scaled) voxel
+    apart along the ray direction (scaled by step_scale / sampling).  The opacity
+    correction refers to the x voxel of the source data, so downsampling keeps the
+    look, and to the true length of a step (z without Volume.z_scale), so stretching
+    z does not change how opaque the volume looks.
     """
     ext = _extent(volume.extent)
     w, h = max(int(w), 1), max(int(h), 1)
@@ -662,30 +771,72 @@ def ray_setup(camera: Camera, volume: Volume, w: int, h: int, sampling: float = 
     model = np.eye(4)
     model[:3, :3] = rot.T / zoom
     model[:3, 3] = -rot.T @ np.array([camera.pan[0], camera.pan[1], 0.0]) / zoom
-    tex = np.diag([1.0 / ext[0], 1.0 / ext[1], 1.0 / ext[2], 1.0])
-    tex[:3, 3] = 0.5
+    zf = _z_fraction(volume)
+    tex = np.diag([1.0 / ext[0], 1.0 / ext[1], zf / ext[2], 1.0])
+    tex[:3, 3] = (0.5, 0.5, 0.5 * zf)
     m = tex @ model @ pix
     n = rot[2]                                   # R^T e_z: the ray direction in model space
-    vox = np.array([v if v > 0 else 1.0 for v in volume.voxel], dtype=np.float64)
+    k = _z_scale(volume)
+    vox = np.array([v if v > 0 else 1.0 for v in (volume.voxel[0], volume.voxel[1], volume.voxel[2] * k)],
+                   dtype=np.float64)
     base = 1.0 / math.sqrt(float(np.sum((n / vox) ** 2)))
     step_phys = base * float(step_scale) / max(float(sampling), 1e-6)
     ref = float(volume.source_voxel[0]) if volume.source_voxel[0] > 0 else float(vox[0])
+    true_step = step_phys if k == 1.0 else step_phys * math.sqrt(n[0] ** 2 + n[1] ** 2 + (n[2] / k) ** 2)
     step = step_phys * zoom
     # no chord through the box is longer than its diagonal: enough samples for any ray (MAX_RAY_STEPS: safety)
     max_steps = int(min(MAX_RAY_STEPS, math.ceil(float(np.linalg.norm(ext)) * zoom / step) + 2))
-    return RaySetup(tex_from_pixel=m, step=step, alphacorr=step_phys / ref, max_steps=max_steps)
+    return RaySetup(tex_from_pixel=m, step=step, alphacorr=true_step / ref, max_steps=max_steps)
+
+
+def channel_range(settings: RenderSettings, cs: ChannelSettings, volume: Volume,
+                  zoom: float) -> tuple[np.ndarray, np.ndarray, float, float]:
+    """(lo, hi, s_near, s_far) of a channel's rays, shared by the shader and render_cpu.
+
+    lo / hi: its box in texture space (RenderSettings.crop and ChannelSettings.crop
+    intersected); s_near / s_far: its near / far clipping in s units (zoom times the
+    depth in model µm; -inf / inf when not clipped).
+    """
+    g = np.asarray(settings.crop, dtype=np.float64).reshape(6)
+    c = np.asarray(cs.crop, dtype=np.float64).reshape(6)
+    lo, hi = np.maximum(g[0::2], c[0::2]), np.minimum(g[1::2], c[1::2])
+    zf = _z_fraction(volume)
+    if zf != 1.0:
+        lo[2], hi[2] = lo[2] * zf, hi[2] * zf
+    near = -math.inf if cs.near is None else float(cs.near) * float(zoom)
+    far = math.inf if cs.far is None else float(cs.far) * float(zoom)
+    return lo, hi, near, far
+
+
+def ranges_shared(ranges: list[tuple[np.ndarray, np.ndarray, float, float]]) -> bool:
+    """True if every channel_range is the same (the ray casters then skip the per-channel tests)."""
+    lo, hi, near, far = ranges[0] if ranges else (None, None, None, None)
+    return all(np.array_equal(r[0], lo) and np.array_equal(r[1], hi) and r[2] == near and r[3] == far
+               for r in ranges[1:])
 
 
 _CORNERS = np.array(list(itertools.product((-0.5, 0.5), repeat=3)))      # index = 4 * ix + 2 * iy + iz
 
 
-def box_edges(camera: Camera, volume: Volume, w: int, h: int) -> list[tuple[tuple[float, float], tuple[float, float]]]:
-    """Edges of the box faces that face the viewer, in output pixels (3Dscript's bounding box)."""
+def box_edges(camera: Camera, volume: Volume, w: int, h: int,
+              crop=None) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """Edges of the box faces that face the viewer, in output pixels (3Dscript's bounding box).
+
+    *crop*: (x0, x1, y0, y1, z0, z1) fractions of the box (RenderSettings.crop) to draw
+    instead of the whole box; nothing when it is empty.
+    """
     if volume is None or not volume.channels:
         return []
     ext = _extent(volume.extent)
     rot = np.asarray(camera.rotation, dtype=np.float64)
-    pts = camera.project(_CORNERS * ext, ext, w, h)
+    if crop is None:
+        corners = _CORNERS * ext
+    else:
+        c = np.clip(np.asarray(crop, dtype=np.float64).reshape(6), 0.0, 1.0)
+        if not (c[1::2] > c[0::2]).all():
+            return []
+        corners = np.where(_CORNERS < 0, (c[0::2] - 0.5) * ext, (c[1::2] - 0.5) * ext)
+    pts = camera.project(corners, ext, w, h)
     edges: set[tuple[int, int]] = set()
     for axis in range(3):
         for side in (0, 1):
@@ -711,6 +862,115 @@ def axes_tripod(camera: Camera, length: float = 40.0) -> list[tuple[str, tuple[f
     return [("xyz"[i], (float(rot[0, i] * length), float(rot[1, i] * length))) for i in order]
 
 
+@dataclass
+class ScaleBarGeometry:
+    """Where the scale bar goes on a w x h output (pixels), from scalebar_geometry."""
+    kind: str                    # "view" (in the plane of the screen) or "object" (three legs along the box)
+    position: str                # the SCALEBAR_POSITIONS name
+    length: float                # in volume units, true length (z without z_scale)
+    unit: str
+    segments: list[tuple[str, tuple[float, float], tuple[float, float]]]   # ("" | "x" | "y" | "z", start, end)
+    label_at: tuple[float, float]
+    label_align: tuple[int, int]   # the label extends right (+1) or left (-1), down (+1) or up (-1) of label_at
+    color: tuple[float, float, float]
+    width: float
+    z_scale: float = 1.0
+
+
+def scalebar_geometry(camera: Camera, volume: Volume | None, settings: RenderSettings, w: float,
+                      h: float) -> ScaleBarGeometry | None:
+    """The scale bar of a w x h output, or None (hidden, no volume, or shorter than 4 pixels).
+
+    "view - *": a bar in the plane of the screen at that corner, settings.scalebar_offset
+    from the edges; exact only for lengths parallel to the screen.  "object - *": legs of
+    the same true length along the box edges x, y and z from that corner of the box
+    (3Dscript: left -x, right +x, upper -y, lower +y, front the first plane, back the
+    last), moved outwards by a third of scalebar_offset (pixels' worth of µm, so a bar
+    at the default offset stays inside a fitted view); exact in any rotation, and with
+    z_scale the z leg is drawn with its true length.  The automatic length is a 1-2-5
+    value near 0.18 of the width, so it follows the zoom; an object bar takes the
+    largest 1-2-5 value that fits the shortest box side instead, if that is at least
+    20 pixels long.
+    """
+    if volume is None or not volume.channels or not settings.show_scalebar:
+        return None
+    from msr_widgets import fmt_length, nice_length  # lazy: msr_widgets needs Qt, this module does not
+    per_px = camera.um_per_px(volume.extent, w, h)
+    if not per_px > 0 or not math.isfinite(per_px):
+        return None
+    position = settings.scalebar_position if settings.scalebar_position in SCALEBAR_POSITIONS else SCALEBAR_DEFAULT
+    length = settings.scalebar_length
+    auto = length is None or not (math.isfinite(float(length)) and float(length) > 0)
+    if auto:
+        length = nice_length(0.18 * w * per_px)
+    length = float(length)
+    width, offset = max(float(settings.scalebar_width), 0.0), float(settings.scalebar_offset)
+    color = tuple(float(c) for c in settings.scalebar_color[:3])
+    k = _z_scale(volume)
+    left, upper = "left" in position, "upper" in position
+    if position.startswith("view"):
+        px = length / per_px
+        if px < 4:
+            return None
+        x0 = offset if left else w - offset - px
+        y = offset + width / 2.0 if upper else h - offset - width / 2.0
+        label = (x0 if left else x0 + px, y + width / 2.0 + 4.0 if upper else y - width / 2.0 - 4.0)
+        return ScaleBarGeometry("view", position, length, volume.unit, [("", (x0, y), (x0 + px, y))], label,
+                                (1 if left else -1, 1 if upper else -1), color, width, k)
+    ext = _extent(volume.extent)
+    if auto:
+        fit = _nice_floor(min(length, float(np.min(ext / (1.0, 1.0, k)))))
+        if fit / per_px >= 20.0:
+            length = fit
+    mul = np.array([-1.0 if left else 1.0, -1.0 if upper else 1.0, -1.0 if "front" in position else 1.0])
+    p0 = mul * (ext / 2.0 + offset / 3.0 * per_px)
+    ends = [p0 - mul * np.array([length, 0.0, 0.0]), p0 - mul * np.array([0.0, length, 0.0]),
+            p0 - mul * np.array([0.0, 0.0, length * k])]
+    pts = camera.project(np.array([p0, *ends, (0.0, 0.0, 0.0)]), ext, w, h)
+    if max(math.hypot(*(pts[i, :2] - pts[0, :2])) for i in (1, 2, 3)) < 4:
+        return None
+    start = (float(pts[0, 0]), float(pts[0, 1]))
+    segments = [(name, start, (float(pts[i, 0]), float(pts[i, 1]))) for i, name in ((1, "x"), (2, "y"), (3, "z"))]
+    # the label goes beside the corner, in a quadrant that no leg points into and that is on the screen
+    # (ties: away from the box centre); its size is estimated from the text
+    pad = width / 2.0 + 4.0
+    tw, th = 7.0 * len(fmt_length(length, volume.unit) + scalebar_suffix(k)) + 10.0, 20.0
+    legs = [d / np.linalg.norm(d) for d in (pts[1:4, :2] - pts[0, :2]) if np.linalg.norm(d) > 2.0]
+    out = pts[0, :2] - pts[4, :2]
+    away = (1 if out[0] >= 0 else -1, 1 if out[1] >= 0 else -1)
+
+    def score(q: tuple[int, int]) -> float:
+        x, y = start[0] + q[0] * pad, start[1] + q[1] * pad
+        x0, y0 = min(x, x + q[0] * tw), min(y, y + q[1] * th)
+        outside = x0 < 0 or y0 < 0 or x0 + tw > w or y0 + th > h
+        return max((float(leg @ q) for leg in legs), default=0.0) + (4.0 if outside else 0.0)
+
+    align = min([away, (away[0], -away[1]), (-away[0], away[1]), (-away[0], -away[1])], key=score)
+    label = (start[0] + align[0] * pad, start[1] + align[1] * pad)
+    return ScaleBarGeometry("object", position, length, volume.unit, segments, label, align, color, width, k)
+
+
+def z_scale_text(k: float) -> str:
+    """The note "z ×k" on images whose z is shown stretched by k."""
+    return f"z ×{k:.3g}"
+
+
+def scalebar_suffix(k: float) -> str:
+    """What the scale bar label gets for a z scale k: " (z ×k)", or "" when k is 1."""
+    return "" if k == 1.0 else f" ({z_scale_text(k)})"
+
+
+def _nice_floor(x: float) -> float:
+    """The largest 1, 2 or 5 times a power of ten that is not above x (> 0)."""
+    e = math.floor(math.log10(x))
+    if 10.0 ** (e + 1) <= x * (1.0 + 1e-12):    # log10 rounded down at an exact power of ten
+        e += 1
+    for c in (5.0, 2.0):
+        if c * 10.0 ** e <= x * (1.0 + 1e-12):
+            return c * 10.0 ** e
+    return 10.0 ** e
+
+
 def rendered_channels(channels: list[ChannelSettings], volume: Volume | None) -> list[int]:
     """Indices of the channels that are rendered: visible, weight > 0, with data; at most MAX_CHANNELS."""
     if volume is None:
@@ -732,6 +992,16 @@ def _slab(u0: np.ndarray, du: np.ndarray, lo: np.ndarray, hi: np.ndarray):
             s0 = np.maximum(s0, np.minimum(t1, t2))
             s1 = np.minimum(s1, np.maximum(t1, t2))
     return hit & (s1 > s0), s0, s1
+
+
+def _clipped_slab(u0: np.ndarray, du: np.ndarray, rng: tuple):
+    """_slab against a channel_range: its box, then its near / far clipping."""
+    lo, hi, near, far = rng
+    hit, s0, s1 = _slab(u0, du, lo, hi)
+    if near > -math.inf or far < math.inf:
+        s0, s1 = np.maximum(s0, near), np.minimum(s1, far)
+        hit &= s1 > s0
+    return hit, s0, s1
 
 
 def _trilinear(flat: np.ndarray, shape: tuple[int, int, int], u: np.ndarray) -> np.ndarray:
@@ -777,12 +1047,16 @@ def render_cpu(volume: Volume, channels: list[ChannelSettings], settings: Render
 
 def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int], settings: RenderSettings,
                camera: Camera, w: int, h: int, step_scale: float, out: np.ndarray, chunk: int = 32768) -> None:
-    """Fill the hit pixels of *out* ((h * w, 3), background already set), in chunks of rays."""
+    """Fill the hit pixels of *out* ((h * w, 3), background already set), in chunks of rays.
+
+    The samples of a ray start at the entry into the union of the channels' boxes;
+    a channel uses those within its own box and near / far range (channel_range).
+    """
     rs = ray_setup(camera, volume, w, h, settings.sampling, step_scale)
     m = rs.tex_from_pixel
     du = m[:3, 2]
-    crop = np.asarray(settings.crop, dtype=np.float64)
-    lo, hi = crop[0::2], crop[1::2]
+    ranges = [channel_range(settings, channels[i], volume, camera.zoom) for i in active]
+    shared = ranges_shared(ranges)
     bg = out[0].copy()
     mip = settings.algorithm == "mip"
     wcomb = 1.0 if settings.algorithm == "combined" else 0.0
@@ -804,11 +1078,23 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
         py, px = np.mgrid[r0:r1, 0:w]
         px, py = px.ravel() + 0.5, py.ravel() + 0.5
         u0 = np.outer(px, m[:3, 0]) + np.outer(py, m[:3, 1]) + m[:3, 3]
-        hit, s0, s1 = _slab(u0, du, lo, hi)
-        ids = np.flatnonzero(hit)
-        if not ids.size:
-            continue
-        u0, s0, s1 = u0[ids], s0[ids], s1[ids]
+        if shared:
+            a0 = a1 = None
+            hit, s0, s1 = _clipped_slab(u0, du, ranges[0])
+            ids = np.flatnonzero(hit)
+            if not ids.size:
+                continue
+            s0, s1 = s0[ids], s1[ids]
+        else:
+            per = [_clipped_slab(u0, du, r) for r in ranges]
+            hits = np.array([p[0] for p in per])
+            ids = np.flatnonzero(hits.any(axis=0))
+            if not ids.size:
+                continue
+            a0 = np.where(hits, np.array([p[1] for p in per]), np.inf)[:, ids].T     # (rays, channels)
+            a1 = np.where(hits, np.array([p[2] for p in per]), -np.inf)[:, ids].T
+            s0, s1 = a0.min(axis=1), a1.max(axis=1)
+        u0 = u0[ids]
         n = ids.size
         # samples k = 0, 1, ... with s0 + (k + 0.5) * step < s1, at most max_steps (as the shader loop)
         nsamp = np.clip(np.ceil((s1 - s0) / rs.step - 0.5), 0, rs.max_steps).astype(np.int64)
@@ -823,17 +1109,22 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
             live = np.flatnonzero(~done & (nsamp > k))
             if not live.size:
                 break
-            p = u0[live] + ((s0[live] + (k + 0.5) * rs.step)[:, None]) * du
+            s = s0[live] + (k + 0.5) * rs.step
+            p = u0[live] + s[:, None] * du
             for c, cs in enumerate(chans):
+                inside = None if a0 is None else (s >= a0[live, c]) & (s < a1[live, c])
                 if mip:
-                    v = _trilinear(flats[c], shape, p)
+                    sel, ps = (live, p) if inside is None else (live[inside], p[inside])
+                    v = _trilinear(flats[c], shape, ps)
                     t = np.clip((v - cs.cmin) / max(cs.cmax - cs.cmin, TF_EPS), 0.0, 1.0)
-                    upd = t > best[live, c]          # first maximum wins (t^gamma is monotonic)
-                    rays = live[upd]
+                    upd = t > best[sel, c]           # first maximum wins (t^gamma is monotonic)
+                    rays = sel[upd]
                     best[rays, c] = t[upd]
                     vbest[rays, c] = v[upd]
                     continue
                 gate = alpha[live, c] < SATURATED
+                if inside is not None:
+                    gate &= inside
                 rays = live[gate]
                 if not rays.size:
                     continue
@@ -845,12 +1136,13 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
                 tmp = cs.weight * np.maximum(1.0 - a, 0.0) * ra
                 color[rays, c] += tmp[:, None] * _lut_lookup(luts[c], rc)
                 alpha[rays, c] += tmp
-            if mip:
-                done[live] = (best[live] >= 1.0).all(axis=1)
-            elif wcomb:
+            if wcomb and not mip:
                 done[live] = alpha[live].sum(axis=1) >= SATURATED
             else:
-                done[live] = (alpha[live] >= SATURATED).all(axis=1)
+                full = best[live] >= 1.0 if mip else alpha[live] >= SATURATED
+                if a0 is not None:                   # a channel past its range is finished too
+                    full |= s[:, None] >= a1[live]
+                done[live] = full.all(axis=1)
         if mip:
             col = np.zeros((n, 3))
             a_sum = np.zeros(n)

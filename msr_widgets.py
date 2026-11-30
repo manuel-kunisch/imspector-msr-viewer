@@ -159,11 +159,20 @@ def fmt_length(v: float, unit: str) -> str:
 
 
 def paint_scalebar(p: QtGui.QPainter, width: float, height: float, per_px: float, unit: str,
-                   font_px: int = 12, bar_h: float = 5, margin: float = 18, target: float = 0.18) -> None:
-    """Scale bar in the bottom-left corner of a width x height pixel area."""
+                   font_px: int = 12, bar_h: float = 5, margin: float = 18, target: float = 0.18,
+                   corner: str = "lower left", color: QtGui.QColor | None = None, length: float | None = None,
+                   suffix: str = "") -> None:
+    """Scale bar in a corner of a width x height pixel area, *margin* from its edges.
+
+    *corner*: "lower left", "lower right", "upper left" or "upper right" (the label is
+    on the side away from the edge).  *length* in units, None: 1, 2 or 5 times a power
+    of ten near *target* of the width.  *color*: bar and label (white); a dark colour
+    gets a light backing box.  *suffix* is appended to the label.
+    """
     if not per_px or per_px <= 0:
         return
-    length = nice_length(target * width * per_px)
+    if length is None:
+        length = nice_length(target * width * per_px)
     px = length / per_px
     if px < 4:
         return
@@ -171,20 +180,34 @@ def paint_scalebar(p: QtGui.QPainter, width: float, height: float, per_px: float
     font.setPixelSize(font_px)
     font.setBold(True)
     fm = QtGui.QFontMetrics(font)
-    text = fmt_length(length, unit)
+    text = fmt_length(length, unit) + suffix
     tw, th = fm.horizontalAdvance(text), fm.height()
-    y_bar = height - margin - bar_h
-    box = QtCore.QRectF(margin - 6, y_bar - th - 8, max(px, tw) + 12, th + bar_h + 14)
+    span = max(px, tw)
+    right = "right" in corner
+    x_bar = width - margin - px if right else margin
+    x_text = x_bar + px - span if right else x_bar
+    if "upper" in corner:
+        y_bar = margin
+        y_text = y_bar + bar_h + 4
+        box = QtCore.QRectF(x_text - 6, y_bar - 6, span + 12, th + bar_h + 14)
+    else:
+        y_bar = height - margin - bar_h
+        y_text = y_bar - th - 4
+        box = QtCore.QRectF(x_text - 6, y_bar - th - 8, span + 12, th + bar_h + 14)
+    col = QtGui.QColor(color) if color is not None else QtGui.QColor(255, 255, 255)
     p.save()
     p.setRenderHint(QtGui.QPainter.Antialiasing)
     p.setPen(Qt.NoPen)
-    p.setBrush(QtGui.QColor(0, 0, 0, 140))
+    p.setBrush(QtGui.QColor(0, 0, 0, 140) if col.lightnessF() >= 0.4 else QtGui.QColor(255, 255, 255, 160))
     p.drawRoundedRect(box, 4, 4)
-    p.setBrush(QtGui.QColor(255, 255, 255))
-    p.drawRect(QtCore.QRectF(margin, y_bar, px, bar_h))
-    p.setPen(QtGui.QColor(255, 255, 255))
+    p.setBrush(col)
+    p.drawRect(QtCore.QRectF(x_bar, y_bar, px, bar_h))
+    p.setPen(col)
     p.setFont(font)
-    p.drawText(QtCore.QRectF(margin, y_bar - th - 4, max(px, tw) + 2, th), Qt.AlignLeft | Qt.AlignVCenter, text)
+    if right:
+        p.drawText(QtCore.QRectF(x_text - 2, y_text, span + 2, th), Qt.AlignRight | Qt.AlignVCenter, text)
+    else:
+        p.drawText(QtCore.QRectF(x_text, y_text, span + 2, th), Qt.AlignLeft | Qt.AlignVCenter, text)
     p.restore()
 
 

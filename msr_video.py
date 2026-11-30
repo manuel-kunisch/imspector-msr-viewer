@@ -154,6 +154,10 @@ class FFmpegWriter:
     def abort(self) -> None:
         self._proc.kill()
         self._proc.wait()
+        try:
+            self._proc.stdin.close()     # the pipe's handle (its buffer cannot reach the killed ffmpeg)
+        except Exception:
+            pass
         self._log.close()
         try:
             os.remove(mr._fs_path(self.path))

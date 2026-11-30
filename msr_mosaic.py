@@ -46,7 +46,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msr_reader as mr  # noqa: E402
 
-__version__ = "0.6.1"
+__version__ = "0.7.0"
 
 BLEND_MODES = {
     "linear": "Linear blend (feather across the overlap)",
@@ -109,6 +109,25 @@ def _tile_index(s: mr.DataStack) -> tuple[int, int, int, int] | None:
     if m and ("Mosaic" in s.meta.get("Measurement Mode", "") or "table" in m.group("ax").lower()):
         return int(m.group("ix")), 0, int(m.group("iy")), 0
     return None
+
+
+def _recorded(s: mr.DataStack) -> tuple[list, list, list]:
+    """(lengths, units, timestamps) of a tile as the file recorded them.
+
+    A calibration the user overrides on a tile (DataStack.set_calibration) does not reach its mosaic:
+    the mosaic keeps the recorded x, y, z and times together, whatever its layout changes.
+    """
+    rec = getattr(s, "recorded", None) or {"lengths": s.lengths, "units": s.units, "timestamps": s.timestamps}
+    return [float(x) for x in rec["lengths"]], list(rec["units"]), list(rec["timestamps"])
+
+
+def _recorded_step(s: mr.DataStack, letter: str) -> float | None:
+    """Like DataStack.step, from the recorded lengths."""
+    lengths = _recorded(s)[0]
+    k = next((i for i, c in enumerate(s.dim_letters) if c == letter), None)
+    if k is None or k >= len(lengths) or s.sizes[k] <= 0 or not np.isfinite(lengths[k]) or lengths[k] <= 0:
+        return None
+    return lengths[k] / s.sizes[k]
 
 
 def _group_key(s: mr.DataStack) -> tuple:
@@ -250,7 +269,7 @@ class Mosaic:
         self.tile_axes = first.axes
         self.tile_shape = tuple(first.shape)
         self.h, self.w = self.tile_shape[-2:]
-        px, py = first.pixel_size
+        px, py = _recorded_step(first, "X"), _recorded_step(first, "Y")
         self.px = px or 1.0
         self.py = py or self.px
         self.calibrated = bool(px and py)
@@ -430,24 +449,24 @@ class Mosaic:
         pos = self.positions()
         width, height, depth = self._canvas(pos)
         sizes = list(first.sizes)
-        lengths = [float(x) for x in first.lengths]
+        lengths, units, timestamps = _recorded(first)
         sizes[0], sizes[1] = width, height
         lengths[0] = width * self.px if self.calibrated else 0.0
         lengths[1] = height * self.py if self.calibrated else 0.0
         if self.zaxis is not None:
             dim = [i for i, c in enumerate(first.dim_letters) if c == "Z"][0]
-            step = first.step("Z")
+            step = _recorded_step(first, "Z")
             sizes[dim] = depth
             lengths[dim] = step * depth if step else lengths[dim]
         s.sizes, s.lengths = sizes, lengths
         s.labels = ["Mosaic X", "Mosaic Y"] + list(first.labels[2:])
-        s.units = list(first.units)
+        s.units = units
         s.dtype = first.dtype
         s.name, s.time = first.name, first.time
         s.source = f"{self.base_source} mosaic"
         s.channel_id = f"{self.detector} mosaic {self.nx}x{self.ny}"
         s.title = f"{first.name} - {first.time} - {self.title}"
-        s.timestamps = list(first.timestamps)
+        s.timestamps = timestamps
         s.properties = first.properties
         ox, oy = self.overlap_px(pos)
         layout = "registered (stitched)" if self.layout == "aligned" else "stage positions"

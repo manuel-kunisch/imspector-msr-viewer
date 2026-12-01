@@ -24,7 +24,7 @@ directly. No ImSpector needed.
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.7.2, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.7.3, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -69,6 +69,9 @@ directly. No ImSpector needed.
 - Wrong calibration recorded in an `.msr` (pixel size, z step, frame interval) can be overridden in
   Tools ▸ Calibration, for one stack or all channels of the scan, with a warning; the file is not changed,
   and *Restore recorded* undoes it
+- The z step is the scan range over planes − 1: ImSpector's z length runs from the first plane to the last
+  (10 µm over 51 planes: 0.2 µm). ImSpector's own OME-TIFF export divides by the planes instead (0.196 µm);
+  such TIFFs open with the step of their `.msr`
 
 ## Install
 

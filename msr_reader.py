@@ -45,7 +45,7 @@ from typing import Any, ClassVar, Iterator
 
 import numpy as np
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
@@ -201,7 +201,7 @@ def _prod(values) -> int:
 
 
 def _close(a, b, rel: float = 1e-9) -> bool:
-    """Equal up to float noise (a step typed back times the size is not always the recorded length)."""
+    """Equal up to float noise (a step typed back times its steps is not always the recorded length)."""
     try:
         a, b = float(a), float(b)
     except (TypeError, ValueError):
@@ -223,6 +223,22 @@ def _same_length(length, unit: str, rec_length, rec_unit: str) -> bool:
         return True
     same_unit = unit == rec_unit or not unit or not rec_unit or {unit, rec_unit} <= {"µm", "um"}
     return known(length) and known(rec_length) and same_unit and _close(length, rec_length)
+
+
+def length_steps(letter: str, size: int) -> int:
+    """Number of steps an axis's recorded length spans (the step is |length| / this).
+
+    ImSpector records x and y as the field of view, *size* pixels wide (pixel size = length / size), but z as
+    the scan range from the first plane to the last, *size* - 1 steps apart: 10 µm over 51 planes is a 0.2 µm
+    step (the device's PosMin to PosMax).  The z-stacks checked give the step typed when their range is a
+    multiple of it, odd ones per size otherwise: 0.1 to 2 µm on the xyz-Table and the z-Stepper (38 to 556
+    planes), and stacks named "10umstepsize" exactly 10 µm (620 µm over 63 planes: the xyz-Table fits its range
+    to the step).  A z-Stepper range that is no multiple keeps its range: "stepsize_5um", 355.994 µm over 72
+    planes, is 5.014 µm.  A mosaic's tile spacing is its xyz-Table X Len / (Res - 1) too.  ImSpector's own
+    OME-TIFF export writes length / planes as PhysicalSizeZ (msr_tiff corrects it).  A single plane: its length.
+    """
+    size = int(size)
+    return size - 1 if letter == "Z" and size > 1 else size
 
 
 def _signed_negative(x) -> bool:
@@ -250,8 +266,11 @@ def axis_config(props: dict) -> list[dict]:
 
     Each names the device that drove that axis ("xyz-Table Z", "z-Stepper Z", "xyz-Table X" for the tiles of a
     mosaic ...; "None" if unused); the device's settings "<device> <letter>Len" and "<letter>Res" give the scan
-    range (µm, negative when the device counted the other way) and the number of steps, PosMin and PosMax its
-    start and end.  One dict per used axis: no (1..4), device, letter, length, steps, start, end (None if absent).
+    range (µm, negative when the device counted the other way) and the number of positions ('steps': for z the
+    planes, Res - 1 steps apart; for a mosaic's x and y the tiles).  PosMin and PosMax are the first and the last
+    position for z (also scanned upward: 4.09 -> -5.01 with Len -9.1) and a mosaic's x; a mosaic's y with a
+    negative YLen starts at YPosMax (row 0).  One dict per used axis: no (1..4), device, letter, length, steps,
+    start (PosMin), end (PosMax) (None if absent).
     """
     out = []
     for no, key in enumerate(AXIS_CONFIG_KEYS, 1):
@@ -553,16 +572,17 @@ class DataStack:
         return None
 
     def step(self, letter: str) -> float | None:
-        """Physical step size (|length| / size) along an axis.
+        """Physical step size along an axis: the pixel size for x and y (|length| / size), the distance of
+        neighbouring planes for z (|length| / (size - 1): ImSpector's z length runs from the first plane to
+        the last, see :func:`length_steps`).
 
-        ImSpector records a negative length for an axis counted downward (e.g. the stage z of a setup
-        with negative steps per µm: a scan from 0 to -555 µm); the step is the same, the planes keep
-        the recorded order.
+        ImSpector records a negative length for an axis counted downward (z of a stack scanned upward: a scan
+        from 0 to -555 µm); the step is the same, the planes keep the recorded order.
         """
         info = self.axis_info(letter)
         if not info or info["size"] <= 0 or not np.isfinite(info["length"]) or info["length"] == 0:
             return None
-        return abs(info["length"]) / info["size"]
+        return abs(info["length"]) / length_steps(letter, info["size"])
 
     @property
     def z_scan(self) -> dict | None:
@@ -622,8 +642,9 @@ class DataStack:
         self.lengths = list(self.lengths) + [0.0] * (n - len(self.lengths))
         self.units = list(self.units) + [""] * (n - len(self.units))
         def length(value: float, k: int) -> float:
-            """value per step as the length of dimension k, counted the way ImSpector recorded it"""
-            v = value * self.sizes[k]
+            """value per step as the length of dimension k (z: first to last plane), counted the way
+            ImSpector recorded it"""
+            v = value * length_steps(self.dim_letters[k], self.sizes[k])
             return -v if _signed_negative(rec_lengths[k]) else v
 
         if pixel_size is not None:
@@ -1076,9 +1097,10 @@ class MSRFile:
         return s
 
     def _apply_axis_config(self, s: DataStack) -> None:
-        """Check the stack's z axis against the axis config of its measurement (the device that drove z and its
-        Len / Res), and fill what the stack lacks: a z axis without a label (the planes of the z device) gets the
-        device's name, a z axis without a length gets Len / Res per plane.  A stack and an axis config that
+        """Check the stack's z axis against the axis config of its measurement (the device that drove z, its Len
+        and Res), and fill what the stack lacks: a z axis without a label (the planes of the z device) gets the
+        device's name, a z axis without a length gets Len / (Res - 1) per plane step (Len runs from PosMin to
+        PosMax, Res counts the planes: :func:`length_steps`).  A stack and an axis config that
         disagree keep the stack's values (they describe the stored planes), with a warning."""
         devices = [a for a in axis_config(s.properties) if a["letter"] == "Z" and a["steps"] and a["steps"] > 0]
         if not devices or len(s.sizes) < 3:
@@ -1102,15 +1124,16 @@ class MSRFile:
             return
         length = s.lengths[k] if k < len(s.lengths) else 0.0
         known = bool(np.isfinite(length) and length != 0)
-        step_dev = dev["length"] / dev["steps"]
+        step_dev = dev["length"] / length_steps("Z", dev["steps"])   # Len runs from PosMin to PosMax
         if not known:
             s.lengths = list(s.lengths) + [0.0] * (len(s.sizes) - len(s.lengths))
-            s.lengths[k] = step_dev * s.sizes[k]
+            s.lengths[k] = step_dev * length_steps("Z", s.sizes[k])
             s.header["z_from_axis_config"] = "length" if "z_from_axis_config" not in s.header else "label, length"
             self._warn(f"stack {s.index} ({s.source}): no z length stored; {s.lengths[k]:g} from the axis config "
                        f"({dev['device']}: {dev['length']:g} over {dev['steps']} planes)")
-        elif not _close(length / s.sizes[k], step_dev, 1e-4):
-            self._warn(f"stack {s.index} ({s.source}): z step {length / s.sizes[k]:g} (stored) differs from the axis "
+        elif not _close(length / length_steps("Z", s.sizes[k]), step_dev, 1e-4):
+            self._warn(f"stack {s.index} ({s.source}): z step {length / length_steps('Z', s.sizes[k]):g} (stored) "
+                       f"differs from the axis "
                        f"config ({dev['device']}: {dev['length']:g} over {dev['steps']} planes); the stored one is used")
 
     def _read_stack_header_v17(self, cur: _Cursor, s: DataStack) -> None:

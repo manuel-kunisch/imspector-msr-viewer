@@ -168,6 +168,39 @@ def _child(el, name: str):
     return next((c for c in el if _local(c.tag) == name), None)
 
 
+_Z_LABEL = re.compile(r"(^|\s)Z$")   # an ImSpector axis label of a z device: 'z-Stepper Z', 'xyz-Table Z'
+
+
+def _imspector_dz(img, pix, dz: float | None) -> tuple[float, float] | None:
+    """The z step of an image of ImSpector's own OME-TIFF export, or None for any other image.
+
+    ImSpector writes PhysicalSizeZ = z length / planes, but its z length runs from the first plane to the
+    last (msr_reader.length_steps): the step is length / (planes - 1), as the .msr gives it.  The export keeps
+    the length in its CustomAttributes (Length_2 for the axis after x and y, named in AxesLabels FirstAxis; a z
+    as the second axis, Length_3, was never seen and is left alone).  Corrected only when PhysicalSizeZ is that
+    length / planes (to the 6 decimals ImSpector writes), so other writers, and an ImSpector that writes the
+    step, are left alone.  Returns (step, length) or None.
+    """
+    ca = _child(img, "CustomAttributes")
+    length = _child(ca, "Length") if ca is not None else None
+    labels = _child(ca, "AxesLabels") if ca is not None else None
+    if dz is None or length is None or labels is None:
+        return None
+    try:
+        n = int(pix.get("SizeZ", 1))
+    except (TypeError, ValueError):
+        return None
+    if not _Z_LABEL.search((labels.get("FirstAxis") or "").strip()):
+        return None
+    try:
+        total = abs(float(length.get("Length_2")))
+    except (TypeError, ValueError):
+        return None
+    if n > 1 and np.isfinite(total) and total > 0 and abs(dz - total / n) <= max(1e-5 * total / n, 1e-6):
+        return total / (n - 1), total
+    return None
+
+
 def _ome_images(root) -> list[dict]:
     """The parts of the OME-XML the viewer uses, one dict per Image."""
     maps, objectives = {}, {}
@@ -192,6 +225,13 @@ def _ome_images(root) -> list[dict]:
              "dt": _seconds(pix.get("TimeIncrement"), pix.get("TimeIncrementUnit", "s")),
              "channels": [ch.get("Name", "") for ch in _children(pix, "Channel")],
              "planes": [], "annotation": {}, "objective": {}}
+        fixed = _imspector_dz(img, pix, d["dz"])
+        if fixed is not None:
+            dz, total = fixed
+            d["dz_note"] = (f"z step {dz:.6g} µm = ImSpector's z length {total:.6g} µm over "
+                            f"{int(pix.get('SizeZ')) - 1} steps; its OME-TIFF export writes length / planes = "
+                            f"{d['dz']:.6g} µm")
+            d["dz"] = dz
         for pl in _children(pix, "Plane"):
             t = _seconds(pl.get("DeltaT"), pl.get("DeltaTUnit", "s"))
             if t is not None:
@@ -348,7 +388,7 @@ class TIFFStack(mr.DataStack):
         for letter, value, unit in (("Z", z_step, "µm"), ("T", frame_interval, "s")):
             k = next((i for i, c in enumerate(self.dim_letters) if c == letter), None)
             if value is not None and k is not None:
-                self.lengths[k] = value * self.sizes[k] if value > 0 else 0.0
+                self.lengths[k] = value * mr.length_steps(letter, self.sizes[k]) if value > 0 else 0.0
                 self.units[k] = unit if value > 0 else ""
 
 
@@ -487,6 +527,8 @@ class TIFFFile:
         if ome:
             px, py, dz, dt = ome["px"], ome["py"] or ome["px"], ome["dz"], ome["dt"]
             names, ann, date = ome["channels"], _annotation(ome["annotation"]), ome["date"] or stamp
+            if ome.get("dz_note") and ome["dz_note"] not in self.metadata:
+                self.metadata.append(ome["dz_note"])
         elif ij:
             unit = ij.get("unit")
             px, py = _tag_pixel_size(series.keyframe, unit) if unit else (None, None)
@@ -532,7 +574,7 @@ class TIFFFile:
         units = ["µm" if px else "", "µm" if py else ""]
         for i, letter in zip(reversed(other), reversed(letters)):
             step, unit = steps.get(letter, (None, ""))
-            lengths.append(step * dims[i][1] if step else 0.0)
+            lengths.append(step * mr.length_steps(letter, dims[i][1]) if step else 0.0)
             units.append(unit if step else "")
 
         rgb = int(getattr(series.keyframe, "photometric", 1)) == 2

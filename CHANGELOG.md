@@ -2,6 +2,26 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## v0.7.3 (2026-12-01): the z length runs from the first to the last plane
+
+- **Fixed: the z step was too small by one plane.** ImSpector records a z-stack's length as the scan range from
+  the first plane to the last (the device's PosMin to PosMax), so the step is the length over planes − 1:
+  10 µm over 51 planes is 0.2 µm (before: 0.196 µm, the last plane at 9.8 instead of 10 µm). The error was
+  1/planes: 2 % for 51 planes, 4.5 % for the 22 planes of the 3D mosaic. The z-stacks checked (xyz-Table and
+  z-Stepper, 38 to 556 planes) now come out at the step typed where the range is a multiple of it (0.1, 0.2,
+  1, 2 µm; stacks named "…10umstepsize" exactly 10 µm); a z-Stepper range that is no multiple keeps its range
+  ("stepsize_5um" is 5.014 µm). ImSpector's own tile spacing of a mosaic (its X length over tiles − 1) follows
+  the same rule; the viewer still places tiles by their stage positions. Pixel sizes are unchanged (x and y
+  are the field of view). It applies wherever the z step is used: the plane readout, Info, the 3D view, the
+  PSF tool, videos, mosaics and the z spacing of exported TIFFs; Tools ▸ Calibration counts a z step the same
+  way. The box of the 3D view is planes × step deep (each plane a slab one step thick, as in 3Dscript); its
+  info line also gives the distance of the first and the last plane (here: box 10.2 µm deep, first to last
+  plane 10 µm).
+- ImSpector's own OME-TIFF export writes the z step as length / planes; such TIFFs now open with the step of
+  their .msr (from the z length ImSpector stores in them), and Info says so. TIFFs saved by this viewer up to
+  v0.7.2 keep the z spacing written in them (e.g. 0.196 instead of 0.2 µm, so 9.8 µm first to last for 51
+  planes): save them again from the .msr.
+
 ## v0.7.2 (2026-11-30): lighting with a light you place, and shadows, in 3D
 
 - **3D view: lighting with a light you place, and shadows.** *Light* (3D tab, Lighting) draws 3Dscript's lighting

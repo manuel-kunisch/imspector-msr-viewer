@@ -47,7 +47,7 @@ from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, ElidedLabel, Imag
                          rgb_to_qimage)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
@@ -1128,7 +1128,8 @@ def _recorded_text(s: mr.DataStack) -> str:
         if letter == "T" and len(rec["timestamps"]) > 1:
             parts.append("per-frame times")
         elif s.sizes[k] and np.isfinite(length) and length != 0:   # negative: counted the other way, same step
-            parts.append(f"{name} {abs(length) / s.sizes[k]:.4g} {(rec['units'][k:k + 1] or [''])[0] or unit}")
+            parts.append(f"{name} {abs(length) / mr.length_steps(letter, s.sizes[k]):.4g} "
+                         f"{(rec['units'][k:k + 1] or [''])[0] or unit}")
         else:
             parts.append(f"{name} unknown")
     return ", ".join(parts)

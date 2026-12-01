@@ -46,7 +46,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msr_reader as mr  # noqa: E402
 
-__version__ = "0.7.2"
+__version__ = "0.7.3"
 
 BLEND_MODES = {
     "linear": "Linear blend (feather across the overlap)",
@@ -122,13 +122,13 @@ def _recorded(s: mr.DataStack) -> tuple[list, list, list]:
 
 
 def _recorded_step(s: mr.DataStack, letter: str) -> float | None:
-    """Like DataStack.step (the magnitude: a negative length is an axis counted downward), from the
-    recorded lengths."""
+    """Like DataStack.step (the magnitude: a negative length is an axis counted downward; z over size - 1
+    steps), from the recorded lengths."""
     lengths = _recorded(s)[0]
     k = next((i for i, c in enumerate(s.dim_letters) if c == letter), None)
     if k is None or k >= len(lengths) or s.sizes[k] <= 0 or not np.isfinite(lengths[k]) or lengths[k] == 0:
         return None
-    return abs(lengths[k]) / s.sizes[k]
+    return abs(lengths[k]) / mr.length_steps(letter, s.sizes[k])
 
 
 def _group_key(s: mr.DataStack) -> tuple:
@@ -458,7 +458,8 @@ class Mosaic:
             dim = [i for i, c in enumerate(first.dim_letters) if c == "Z"][0]
             step = _recorded_step(first, "Z")
             sizes[dim] = depth
-            lengths[dim] = (-step if lengths[dim] < 0 else step) * depth if step else lengths[dim]
+            lengths[dim] = ((-step if lengths[dim] < 0 else step) * mr.length_steps("Z", depth) if step
+                            else lengths[dim])
         s.sizes, s.lengths = sizes, lengths
         s.labels = ["Mosaic X", "Mosaic Y"] + list(first.labels[2:])
         s.units = units

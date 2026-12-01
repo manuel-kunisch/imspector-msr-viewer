@@ -180,7 +180,8 @@ def _factor_text(f) -> str:
 
 
 def _volume_text(v: Volume) -> str:
-    """Size, voxel size, z scale and downsampling of a volume for the info line.
+    """Size, voxel size, z scale, the distance of the first and the last plane and downsampling of a volume for
+    the info line.
 
     The box is the true one; a z scale other than 1 is named after it ("shown z ×2").
     """
@@ -189,8 +190,13 @@ def _volume_text(v: Volume) -> str:
     unit = v.unit or "µm"
     k = float(v.z_scale or 1.0)
     ex = v.extent
+    nz = int(v.source_shape[0]) if v.source_shape else d
+    span = (nz - 1) * float(v.source_voxel[2]) if nz > 1 and v.source_voxel else 0.0
+    # each plane is a slab one z step thick (like a pixel), so the box is planes x step deep, and the first and the
+    # last plane are one step less apart: ImSpector's z length (10.2 µm box, 10 µm first to last for 51 planes)
     box = (f"box {ex[0]:.4g} × {ex[1]:.4g} × {ex[2] / k:.4g} {unit}" + ("" if v.calibrated else " (uncalibrated)")
-           + ("" if k == 1.0 else f" · shown {z_scale_text(k)}"))
+           + ("" if k == 1.0 else f" · shown {z_scale_text(k)}")
+           + (f" · first to last plane {span:.4g} {unit}" if span > 0 and v.calibrated else ""))
     lines = [f"{w} × {h} × {d} voxels · {n} channel{'s' if n != 1 else ''} · {_megabytes(v.nbytes)}",
              f"voxel {v.voxel[0]:.4g} × {v.voxel[1]:.4g} × {v.voxel[2]:.4g} {unit} · {box}"]
     if tuple(v.factor) != (1, 1, 1):

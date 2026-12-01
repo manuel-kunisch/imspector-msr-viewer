@@ -117,7 +117,9 @@ CString  channel id      "PMT[1]:0:4:0"  (device[copy]:?:detector:?)
 int32    1
 uint16   1               data type? (only uint16 seen)
 int32×4  sizes           X, Y, dim3, dim4 (X varies fastest)
-float32×4 lengths        physical extent per dim (µm; the time extent is not the duration)
+float32×4 lengths        physical extent per dim (µm): x, y the field of view (size pixels);
+                         z the scan range, first to last plane (size - 1 steps); the time extent
+                         is not the duration
 CString×4 labels         "ResonantPMT X", "ResonantPMT Y", "Time T", "None"
 pixels                   prod(sizes) × uint16 little-endian, C order [dim4][dim3][Y][X]
 

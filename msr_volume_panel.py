@@ -38,9 +38,9 @@ from PyQt5.QtCore import Qt
 
 from msr_volume import (ALGORITHM_LABELS, ALGORITHMS, DEFAULT_BUDGET, LIGHT_FRAME_LABELS, LIGHT_FRAMES,
                         LIGHT_FROM_DEFAULT, MAX_CHANNELS, MAX_VOXELS_CHANNEL, MAX_VOXELS_TOTAL, PREVIEW_LABELS,
-                        PREVIEW_MODES, SCALEBAR_DEFAULT, SCALEBAR_POSITIONS, ChannelSettings, Volume, VolumeChannel,
-                        light_angles, light_from_angles, light_from_in_frame, z_scale_text)
-from msr_widgets import LUTS, ElidedLabel, nice_length, rgb_to_qimage
+                        PREVIEW_MODES, PROJECTIONS, SCALEBAR_DEFAULT, SCALEBAR_POSITIONS, ChannelSettings, Volume,
+                        VolumeChannel, CROP_KEEP_RTOL, crop_align, crop_untilted, light_angles, light_from_angles, light_from_in_frame, z_scale_text)
+from msr_widgets import CROP_EDIT_STYLE, LUTS, ElidedLabel, nice_length, rgb_to_qimage
 
 # colour menu of a channel: plain colours (black to colour ramps) ...
 COLORS = (("Red", "#ff0000"), ("Green", "#00ff00"), ("Blue", "#0000ff"), ("Cyan", "#00ffff"),
@@ -58,7 +58,8 @@ ALPHA_COLOR = QtGui.QColor(79, 140, 255)     # opacity curve (3Dscript draws it 
 MATERIAL_FIELDS = ("k_object", "k_diffuse", "k_specular", "shininess")
 MATERIAL_3DSCRIPT = (1.0, 0.0, 0.0, 5.0)     # ... 3Dscript's default, which looks unlit
 LIGHT_MATERIAL = (0.4, 0.8, 0.3, 12.0)       # ... what "Light" sets over that default: visible shading
-MIP_LIGHT_TIP = "Lighting needs a transparency algorithm (Maximum intensity has no depth)"
+MIP_LIGHT_TIP = "Lighting needs a transparency algorithm (the intensity projections have no depth)"
+CROP_AXIS_COLORS = {"x": (235, 85, 85), "y": (95, 205, 95), "z": (95, 145, 255)}   # as the view's axes and handles
 
 
 # -----------------------------------------------------------------------------
@@ -806,6 +807,7 @@ class VolumePanel(QtWidgets.QWidget):
     saveRequested = QtCore.pyqtSignal()           # "Save PNG…"
     copyRequested = QtCore.pyqtSignal()           # "Copy image"
     animateRequested = QtCore.pyqtSignal()        # "Animate…"
+    turntableRequested = QtCore.pyqtSignal()      # "360° video…"
     cancelRequested = QtCore.pyqtSignal()         # cancel loading
     reloadRequested = QtCore.pyqtSignal()         # "Reload" after a cancelled or failed load (show_reload)
     overlayChanged = QtCore.pyqtSignal()          # bounding box, scale bar or axes switched in the panel
@@ -1158,7 +1160,9 @@ class VolumePanel(QtWidgets.QWidget):
         self.algorithm.setToolTip("Independent transparency: every channel is composited front to back on its own.\n"
                                   "Combined transparency: the opacities of the channels attenuate each other.\n"
                                   "Maximum intensity: the brightest value along each ray (as the 2D maximum "
-                                  "projection).\n\n"
+                                  "projection).\n"
+                                  "Minimum intensity: the darkest value along each ray (inside the volume or the crop box).\n"
+                                  "Mean intensity: the mean value along each ray (an average projection).\n\n"
                                   "Maximum intensity on a black background shows the same Min / Max as 2D. The\n"
                                   "transparency modes look darker: dim voxels are also more transparent (Opacity γ),\n"
                                   "and thin structures let the background through.")
@@ -1291,6 +1295,7 @@ class VolumePanel(QtWidgets.QWidget):
         hint.setStyleSheet(HINT_STYLE)
         vf.addRow(hint)
         lay.addWidget(self.view_box)
+        self._build_crop(lay)
 
         # -- volume ----------------------------------------------------------------------
         self.volume_box = QtWidgets.QGroupBox("Volume")
@@ -1305,9 +1310,14 @@ class VolumePanel(QtWidgets.QWidget):
         self.b_animate.setToolTip("Animate the 3D view with a script in 3Dscript's language: preview it here,\n"
                                   "render it as MP4, PNG images or TIFF (View ▸ 3D animation…)")
         self.b_animate.clicked.connect(self.animateRequested)
+        self.b_turn = QtWidgets.QPushButton("360° video…")
+        self.b_turn.setToolTip("One full turn of the view as it is now, as an MP4 video, PNG images or a TIFF\n"
+                               "(View ▸ 360° video of the 3D view…)")
+        self.b_turn.clicked.connect(self.turntableRequested)
         of.addWidget(self.b_save)
         of.addWidget(self.b_copy)
         of.addWidget(self.b_animate)
+        of.addWidget(self.b_turn)
         of.addStretch(1)
         lay.addWidget(self.volume_box)
 
@@ -1330,6 +1340,179 @@ class VolumePanel(QtWidgets.QWidget):
         _no_drops(self)
         _quiet_focus(self, self._wheel_guard)
         self.set_volume(getattr(view, "volume", None))
+
+    # -- crop box ------------------------------------------------------------------------
+
+    def _build_crop(self, lay: QtWidgets.QVBoxLayout) -> None:
+        """The Crop group: crop box on / off, its handles in the view, and its numbers (editable)."""
+        self.crop_box_group = QtWidgets.QGroupBox("Crop")
+        cl = QtWidgets.QVBoxLayout(self.crop_box_group)
+        top = QtWidgets.QHBoxLayout()
+        self.crop_on = QtWidgets.QCheckBox("Crop box")
+        self.crop_on.setToolTip("Render only what lies inside a box that you can move, resize and tilt\n"
+                                "(applies to the view, Save PNG / Copy image, animations and 360° videos)")
+        self.crop_on.toggled.connect(self._on_crop_on)
+        self.crop_edit = QtWidgets.QToolButton()
+        self.crop_edit.setText("Edit in view")
+        self.crop_edit.setCheckable(True)
+        self.crop_edit.setStyleSheet(CROP_EDIT_STYLE)
+        self.crop_edit.setToolTip("Show the box's handles in the view:\n"
+                                  "• drag a round handle: move that face (the opposite face stays)\n"
+                                  "• drag inside the box: tilt it · Shift-drag inside: move it\n"
+                                  "• drag outside the box: turn the view as usual\n"
+                                  "Ctrl+Z undoes a change, Esc leaves editing")
+        self.crop_edit.toggled.connect(self._on_crop_edit)
+        top.addWidget(self.crop_on)
+        top.addStretch(1)
+        top.addWidget(self.crop_edit)
+        cl.addLayout(top)
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(4)
+        grid.setVerticalSpacing(3)
+        for col, axis in enumerate("xyz", start=1):
+            head = QtWidgets.QLabel(axis)
+            head.setAlignment(Qt.AlignCenter)
+            r, g, b = CROP_AXIS_COLORS[axis]
+            head.setStyleSheet(f"color: rgb({r}, {g}, {b}); font-weight: bold;")
+            grid.addWidget(head, 0, col)
+        self.crop_center, self.crop_size, self.crop_tilt = [], [], []
+        rows = (("Centre", self.crop_center, "Centre of the box along the volume's {a} axis (0 = volume centre)"),
+                ("Size", self.crop_size, "Edge length of the box along its own {a} axis (the {a} handles)"),
+                ("Tilt", self.crop_tilt, "Tilt of the box about the volume's {a} axis in degrees "
+                                         "(box = Rz · Ry · Rx); 0, 0, 0: not tilted"))
+        for row, (name, boxes, tip) in enumerate(rows, start=1):
+            grid.addWidget(QtWidgets.QLabel(name), row, 0)
+            for col, axis in enumerate("xyz", start=1):
+                sb = _AngleSpin() if name == "Tilt" else QtWidgets.QDoubleSpinBox()
+                if name == "Tilt":
+                    sb.setDecimals(1)
+                    sb.setSingleStep(5.0)
+                    sb.setSuffix("°")
+                else:
+                    sb.setDecimals(2)
+                    sb.setStepType(QtWidgets.QAbstractSpinBox.AdaptiveDecimalStepType)
+                sb.setKeyboardTracking(False)
+                sb.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+                sb.setToolTip(tip.format(a=axis))
+                sb.valueChanged.connect(self._on_crop_fields)
+                boxes.append(sb)
+                grid.addWidget(sb, row, col)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(2, 1)
+        grid.setColumnStretch(3, 1)
+        cl.addLayout(grid)
+        brow = QtWidgets.QHBoxLayout()
+        brow.setSpacing(4)
+        self.crop_undo = _tool_button("Undo", "Back to the box before the last change (Ctrl+Z in the view)",
+                                      lambda _=False: self.view.undo_crop())
+        self.crop_untilt = _tool_button("No tilt", "Remove the tilt: the box's faces along the volume's axes again "
+                                        "(centre and size stay)", self._on_crop_untilt)
+        self.crop_align = _tool_button("Face the view", "Turn the box so its front face is parallel to the screen "
+                                       "(it grows to hold the box as it was):\ndrag that face's handle to slice "
+                                       "perpendicular to the view", self._on_crop_align)
+        self.crop_reset = _tool_button("Reset", "The whole volume, not tilted", self._on_crop_reset)
+        for b in (self.crop_undo, self.crop_untilt, self.crop_align, self.crop_reset):
+            brow.addWidget(b)
+        cl.addLayout(brow)
+        lay.addWidget(self.crop_box_group)
+        self._crop_last = (None, None)   # (box, volume extent) while the crop is off: switching it on brings it back
+        self._crop_ranges = None         # (diagonal, unit) the Centre and Size ranges were set for
+        changed = getattr(self.view, "cropChanged", None)
+        if changed is not None:
+            changed.connect(self._crop_to_widgets)
+            self.view.cropEditChanged.connect(self._crop_edit_to_widgets)
+        self._crop_to_widgets()
+
+    def _crop_view(self) -> bool:
+        return hasattr(self.view, "set_crop_box") and self.volume is not None
+
+    def _on_crop_on(self, on: bool) -> None:
+        if not self._crop_view():
+            return
+        if on:
+            self.view.set_crop_box(self._crop_offer())
+            self.view.set_crop_edit(True)
+        else:
+            self._crop_last = (self.view.settings.crop_box, tuple(self.volume.extent))
+            self.view.set_crop_box(None)
+
+    def _crop_offer(self):
+        """The box switching the crop on gives: the box of the last time, if it was for a volume of this size,
+        else the whole volume."""
+        last, ext = self._crop_last
+        same = ext is not None and np.allclose(ext, self.volume.extent, rtol=CROP_KEEP_RTOL)
+        return last if last is not None and same else self.view.full_crop_box()
+
+    def _on_crop_edit(self, on: bool) -> None:
+        if self._crop_view():
+            self.view.set_crop_edit(on)
+            if on:
+                self.view.setFocus(Qt.OtherFocusReason)
+
+    def _on_crop_fields(self, *_) -> None:
+        box = self.view.settings.crop_box if self._crop_view() else None
+        if box is None:
+            return
+        center = [sb.value() for sb in self.crop_center]
+        size = [sb.value() for sb in self.crop_size]
+        tilt = [sb.value() for sb in self.crop_tilt]
+        new = box.with_(center=center, size=size)
+        if any(abs(a - b) > 0.05 for a, b in zip(tilt, box.tilt_deg())):
+            new = new.with_tilt(*tilt)
+        self.view.set_crop_box(new)
+
+    def _on_crop_untilt(self, *_) -> None:
+        box = self.view.settings.crop_box if self._crop_view() else None
+        if box is not None:
+            self.view.set_crop_box(crop_untilted(box))
+
+    def _on_crop_align(self, *_) -> None:
+        box = self.view.settings.crop_box if self._crop_view() else None
+        if box is not None:
+            self.view.set_crop_box(crop_align(box, self.view.camera))
+
+    def _on_crop_reset(self, *_) -> None:
+        if self._crop_view() and self.view.settings.crop_box is not None:
+            self.view.set_crop_box(self.view.full_crop_box())
+
+    def _crop_edit_to_widgets(self, on: bool) -> None:
+        with _blocked(self.crop_edit):
+            self.crop_edit.setChecked(bool(on))
+
+    def _crop_to_widgets(self, *_) -> None:
+        """The view's crop box -> the Crop group (no signals)."""
+        view, volume = self.view, self.volume
+        ok = hasattr(view, "set_crop_box") and volume is not None
+        box = view.settings.crop_box if ok else None
+        shown = box if box is not None or not ok else self._crop_offer()   # while off: what switching on brings back
+        self.crop_box_group.setEnabled(ok)
+        with _blocked(self.crop_on, self.crop_edit, *self.crop_center, *self.crop_size, *self.crop_tilt):
+            self.crop_on.setChecked(box is not None)
+            self.crop_edit.setChecked(bool(getattr(view, "crop_edit", False)) and box is not None)
+            for sb in self.crop_center + self.crop_size + self.crop_tilt:
+                sb.setEnabled(box is not None)
+            ranges = (float(np.linalg.norm(volume.extent)), volume.unit) if ok else None
+            if ranges is not None and ranges != self._crop_ranges:   # not on every move of a drag (relayout)
+                self._crop_ranges = ranges
+                diag, unit = ranges[0], f" {volume.unit}" if volume.unit else ""
+                for sb in self.crop_center:
+                    sb.setRange(-3.0 * diag, 3.0 * diag)
+                    sb.setSuffix(unit)
+                for sb in self.crop_size:
+                    sb.setRange(0.01, 3.0 * diag)
+                    sb.setSuffix(unit)
+            if shown is not None:
+                for sb, v in zip(self.crop_center, shown.center):
+                    sb.setValue(v)
+                for sb, v in zip(self.crop_size, shown.size):
+                    sb.setValue(v)
+                for sb, v in zip(self.crop_tilt, shown.tilt_deg()):
+                    sb.setValue(v)
+        self.crop_edit.setEnabled(box is not None)
+        self.crop_undo.setEnabled(ok and bool(getattr(view, "crop_history", None)))
+        self.crop_untilt.setEnabled(box is not None and box.tilted())
+        self.crop_align.setEnabled(box is not None)
+        self.crop_reset.setEnabled(box is not None)
 
     # -- public ------------------------------------------------------------------------
 
@@ -1365,8 +1548,9 @@ class VolumePanel(QtWidgets.QWidget):
                             setattr(cs, f, v)
             self._shown = chans
         has_vol = volume is not None
-        for w in (self.view_box, self.b_save, self.b_copy, self.b_animate):
+        for w in (self.view_box, self.b_save, self.b_copy, self.b_animate, self.b_turn):
             w.setEnabled(has_vol)
+        self._crop_to_widgets()
         unit = (volume.unit if volume is not None else "") or "µm"
         self.sb_length.setSuffix(f" {unit}")
         self._z_scale_tip()
@@ -2065,7 +2249,7 @@ class VolumePanel(QtWidgets.QWidget):
         that of the selected channel.
         """
         chans, s = self.view.channels, self.view.settings
-        mip = s.algorithm == "mip"
+        mip = s.algorithm in PROJECTIONS
         n = sum(1 for c in chans if c.use_light)
         weak = sum(1 for c in chans if c.use_light and float(c.light_weight) < 1.0)   # a script's lighting < 1
         partial = 0 < n < len(chans) or weak > 0

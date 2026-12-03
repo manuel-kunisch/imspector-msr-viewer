@@ -50,8 +50,8 @@ How a frame maps onto the 3D view (FrameMapper)
   input voxels along the view ray from the volume centre) -> near/far in µm; lighting (0..1),
   object / diffuse / specular light and shininess -> use_light, light_weight, k_* (drawn as in
   3Dscript in the transparency modes; the light's direction and shadows come from the 3D tab).
-* globals: background colour, rendering algorithm (< 0 maximum intensity, rounded 0 independent,
-  >= 1 combined), scale bar and bounding box properties, time point (loaded through the host when
+* globals: background colour, rendering algorithm (< 0 maximum intensity, -2 minimum and -3 mean
+  intensity (this viewer's additions), rounded 0 independent, >= 1 combined), scale bar and bounding box properties, time point (loaded through the host when
   its rounded value changes).
 * The interactive state is the start state: properties the script does not change keep their
   interactive values (also the automatic scale bar length).
@@ -118,12 +118,13 @@ WRITER_POLL_MS = 15          # ... and tries again this much later (the window s
 ABORT_WAIT_S = 1.0           # Cancel waits at most this long for ffmpeg and the writer thread (a hung disk)
 FORMATS = {"mp4": "MP4 video (H.264)", "png": "PNG images, one per frame", "tif": "Multi-page TIFF (RGB)"}
 EXTENSIONS = {"mp4": ".mp4", "png": ".png", "tif": ".tif"}
-ALGORITHM_VALUES = {"independent": 0.0, "combined": 1.0, "mip": -1.0}
+ALGORITHM_VALUES = {"independent": 0.0, "combined": 1.0, "mip": -1.0, "minip": -2.0, "mean": -3.0}
 DEFAULT_SCRIPT = ("// 3D animation in the language of 3Dscript: Ctrl+K completes, Ctrl+R previews\n"
                   "From frame 0 to frame 100 rotate by 360 degrees horizontally\n")
 _ALPHA_PROPS = frozenset({"min alpha", "max alpha", "alpha"})
-# RenderSettings of the light that no script sets: frames and the end of a session take the 3D tab's current ones
-_LIGHT_SETTINGS = ("light_frame", "light_from", "shadows", "shadow_strength")
+# RenderSettings that no script sets (the light, the crop box): frames and the end of a session take the 3D tab's
+# current ones
+_LIGHT_SETTINGS = ("light_frame", "light_from", "shadows", "shadow_strength", "crop_box")
 _VIEW_KINDS = frozenset({"rotate", "zoom", "translate", "reset"})   # script lines that move the view
 _BOX_KEYS = ("bounding box min x", "bounding box max x", "bounding box min y", "bounding box max y",
              "bounding box min z", "bounding box max z")
@@ -291,8 +292,8 @@ def clip_um_per_unit(rotation, voxel) -> float:
 def algorithm_name(value: float) -> str:
     """3Dscript's "rendering algorithm" value as an msr_volume algorithm."""
     v = _finite(value, 0.0)
-    if v < 0:
-        return "mip"
+    if v < 0:     # 3Dscript: any negative value is maximum intensity; -2 and -3 are this viewer's additions
+        return "mean" if v <= -2.5 else "minip" if v <= -1.5 else "mip"
     return "independent" if _jround(v) == 0 else "combined"
 
 
@@ -403,7 +404,7 @@ class Baseline:
         for key in ("front clipping", "back clipping", "front/back clipping"):
             out[key] = (-self.half_diagonal, self.half_diagonal)
         out.update({"timepoint": (1.0, float(self.n_timepoints)), "weight": (0.0, 1.0), "lighting": (0.0, 1.0),
-                    "rendering algorithm": (-1.0, 1.0), "scalebar position": (0.0, 11.0),
+                    "rendering algorithm": (-3.0, 1.0), "scalebar position": (0.0, 11.0),
                     "scalebar visibility": (0.0, 1.0), "bounding box visibility": (0.0, 1.0)})
         for key in ("color", "background color", "scalebar color", "bounding box color"):
             out[key] = (0.0, 255.0)
@@ -490,7 +491,7 @@ class FrameMapper:
     def _settings(self, g: dict) -> RenderSettings:
         g0, s = self.base.initial.globals, self.base.settings.copy()
         live = self.base.settings_live
-        for f in _LIGHT_SETTINGS:     # not in the script language: always the 3D tab's light as it is now
+        for f in _LIGHT_SETTINGS:     # not in the script language: always the 3D tab's light and crop box as they are now
             setattr(s, f, getattr(live, f))
 
         def changed(key: str) -> bool:
@@ -3038,7 +3039,7 @@ class AnimationWindow(QtWidgets.QMainWindow):
         if not keep:
             for live, saved in zip(base.live, base.channels):   # also when the view shows others by now
                 _assign(live, saved)
-            if view.settings is base.settings_live:   # the light set in the 3D tab meanwhile stays
+            if view.settings is base.settings_live:   # the light and crop box set in the 3D tab meanwhile stay
                 light = {f: getattr(view.settings, f) for f in _LIGHT_SETTINGS}
                 _assign(view.settings, dataclasses.replace(base.settings, **light))
         try:

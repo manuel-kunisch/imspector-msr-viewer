@@ -30,6 +30,7 @@ import os
 import re
 import sys
 import traceback
+import weakref
 from dataclasses import dataclass
 
 import numpy as np
@@ -42,16 +43,18 @@ import msr_reader as mr  # noqa: E402
 import msr_stitch as ms  # noqa: E402
 import msr_tiff as mt  # noqa: E402
 import msr_video as mv  # noqa: E402
-from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, ElidedLabel, ImageView,  # noqa: E402
-                         IntensityMapper, composite_rgb, numpy_to_qimage, paint_overlays, render_rgb,
-                         rgb_to_qimage)
+from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, PROJECTION_LABELS, PROJECTION_MODES,  # noqa: E402
+                         CROP_EDIT_STYLE, CropRect, ElidedLabel, ImageView, IntensityMapper, composite_rgb, crop_plane,
+                         numpy_to_qimage, paint_overlays, render_rgb, rgb_to_qimage, z_projection)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.7.3"
+__version__ = "0.8.0"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
 KEEP_VOLUME_BYTES = 2 ** 30        # a 3D volume up to this size stays loaded while 3D is off
+PROJECTION_CACHE = 16              # Z projections kept (frames over T, composite channels) ...
+PROJECTION_CACHE_BYTES = 512 * 2 ** 20   # ... and their memory at most
 
 
 # -----------------------------------------------------------------------------
@@ -776,6 +779,7 @@ class FrameControls(QtWidgets.QWidget):
     """
 
     indexChanged = QtCore.pyqtSignal()
+    projectionChanged = QtCore.pyqtSignal(str)     # "" (one plane), "max", "min" or "mean" over Z
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -817,6 +821,16 @@ class FrameControls(QtWidgets.QWidget):
         self.speed.setSuffix(" ×")
         self.speed.setToolTip("Speed in real-time mode: 1 = as recorded, 0.25 = four times slower")
         self.speed.valueChanged.connect(self._restart_if_playing)
+        self.projection = QtWidgets.QComboBox()
+        for mode in PROJECTION_MODES:
+            self.projection.addItem("Z plane" if not mode else f"{PROJECTION_LABELS[mode]} projection", mode)
+        self.projection.setToolTip("Plane: the Z plane of the slider.\n"
+                                   "Maximum / minimum / mean projection: the brightest / darkest / mean value of "
+                                   "every pixel over all Z planes\n(per channel; contrast, LUT, composite and "
+                                   "exports as usual)")
+        self.projection.currentIndexChanged.connect(
+            lambda _: self.projectionChanged.emit(self.projection.currentData() or ""))
+        self.projection.hide()
         self.hide()
 
     @property
@@ -834,8 +848,9 @@ class FrameControls(QtWidgets.QWidget):
                 self.grid.removeWidget(w)
                 w.hide()  # deleteLater only acts once control returns to the event loop
                 w.deleteLater()
-        for w in (self.play_btn, self.mode, self.fps, self.speed):
+        for w in (self.play_btn, self.mode, self.fps, self.speed, self.projection):
             self.grid.removeWidget(w)
+        self.projection.hide()
         self.rows, self.stack = [], stack
         for i, (letter, n) in enumerate(zip(axes, shape)):
             label = QtWidgets.QLabel(f"<b>{letter}</b>")
@@ -855,6 +870,9 @@ class FrameControls(QtWidgets.QWidget):
                     x.setAcceptDrops(False)  # let file drops reach the main window
             self.rows.append({"letter": letter, "n": n, "label": label, "slider": slider, "spin": spin,
                               "info": info})
+            if letter == "Z" and n > 1:
+                self.grid.addWidget(self.projection, i, 7)
+                self.projection.show()
         self._times = None
         if self.rows:
             self.play_row = next((i for i, r in enumerate(self.rows) if r["letter"] == "T"), 0)
@@ -880,14 +898,20 @@ class FrameControls(QtWidgets.QWidget):
     def index(self) -> tuple:
         return tuple(r["slider"].value() for r in self.rows)
 
-    def set_axis_enabled(self, letter: str, on: bool) -> None:
-        """Enable or disable the row of axis *letter* (the 3D view shows every Z plane at once)."""
+    def projection_mode(self) -> str:
+        """The Z projection chosen ("" for one plane) when the stack has a Z row of several planes, else ""."""
+        if not any(r["letter"] == "Z" and r["n"] > 1 for r in self.rows):
+            return ""
+        return self.projection.currentData() or ""
+
+    def set_axis_enabled(self, letter: str, on: bool, why: str | None = None) -> None:
+        """Enable or disable the row of axis *letter* (the 3D view or a projection shows every Z plane at once)."""
         for i, r in enumerate(self.rows):
             if r["letter"] != letter or r["slider"].isEnabled() == on:
                 continue
             for w in (r["label"], r["slider"], r["spin"], r["info"]):
                 w.setEnabled(on)
-            r["slider"].setToolTip("" if on else f"The 3D view shows all {r['n']} {letter} planes")
+            r["slider"].setToolTip("" if on else (why or f"The 3D view shows all {r['n']} {letter} planes"))
             if i == self.play_row:  # playback steps this axis
                 if not on:
                     self.stop()
@@ -1408,6 +1432,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._render_2d_later.timeout.connect(lambda: self._render_frame(histogram=False))
         # 3D animation (msr_animation_ui, opened on demand); this window is its host
         self.animation_window = None
+        self._turntable = None                   # the 360° video being rendered (msr_turntable.TurntableRenderer)
+        self._turntable_dialog = None            # its dialog while open (its preview turns the 3D view)
+        # (stack key, array id, shape, index without Z, mode) -> (weak reference to the array, projected frame);
+        # least recently used first
+        self._proj_cache: dict = {}
         self._anim_saved: tuple | None = None    # (volume, load key) of the 3D view while an animation replaced it
         self._anim_t: int | None = None          # time point the animation put into the 3D view
         self._build_ui()
@@ -1439,6 +1468,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view.zoomChanged.connect(lambda z: self.zoom_label.setText(f"{z * 100:.0f} %"))
         self.frames = FrameControls()
         self.frames.indexChanged.connect(self._index_changed)
+        self.frames.projectionChanged.connect(self._projection_changed)
+        self.view.cropChanged.connect(self._crop_2d_to_widgets)
+        self.view.cropEditChanged.connect(self._crop_2d_to_widgets)
         self.view.stepRequested.connect(self.frames.step)
         self.view.jumpRequested.connect(self.frames.jump)
         self.view.playRequested.connect(self.frames.toggle_play)
@@ -1483,6 +1515,7 @@ class MainWindow(QtWidgets.QMainWindow):
         dl.setContentsMargins(0, 0, 0, 0)
         dl.addWidget(self.composite)
         dl.addWidget(self.display, 1)
+        dl.addWidget(self._build_crop_2d())
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(display_tab, "Display")
         self.tabs.addTab(self.info, "Info")
@@ -1568,6 +1601,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_animation = act("3D &animation…", self.open_animation,
                                tip="Animate the 3D view with a script in 3Dscript's language; preview it and render "
                                    "it as MP4, PNG images or TIFF")
+        self.a_crop2d = act("C&rop rectangle", self._toggle_crop_2d,
+                            tip="Show only a rectangle of the 2D image (move, resize and tilt it); exports write "
+                                "only the rectangle")
+        self.a_crop2d.setCheckable(True)
+        self.a_turntable = act("&360° video of the 3D view…", self.open_turntable,
+                               tip="One full turn of the 3D view as it is now, as an MP4 video, PNG images or a TIFF")
         self.a_play = act("&Play / pause", self.frames.toggle_play, "P")
         self.a_prev = act("Previous frame", lambda: self.frames.step(-1), ",")
         self.a_next = act("Next frame", lambda: self.frames.step(1), ".")
@@ -1600,8 +1639,8 @@ class MainWindow(QtWidgets.QMainWindow):
                   self.a_video, self.a_export_ts, None, self.a_close, self.a_quit):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("&View")
-        for a in (self.a_fit, self.a_1to1, self.a_scalebar, self.a_composite, self.comp_menu.menuAction(),
-                  self.a_volume, self.a_animation, None, self.a_play, self.a_prev, self.a_next):
+        for a in (self.a_fit, self.a_1to1, self.a_scalebar, self.a_crop2d, self.a_composite, self.comp_menu.menuAction(),
+                  self.a_volume, self.a_animation, self.a_turntable, None, self.a_play, self.a_prev, self.a_next):
             m.addSeparator() if a is None else m.addAction(a)
         self.tools_menu = mb.addMenu("&Tools")
         self.tools_menu.addAction(self.a_psf)
@@ -1818,6 +1857,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.frames.configure(s, s.axes[:-2], self.arr.shape[:-2])
             if same:
                 self.frames.set_index(index)
+            self._sync_z_row()
             self.view.pixel_size = s.pixel_size[0]
             self.view.unit = s.units[0] if s.units and s.units[0] else "µm"
             self.display.set_state(st, np.issubdtype(self.arr.dtype, np.integer))
@@ -1851,7 +1891,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.arr is None or self.cur_key is None:
             return
         idx = self.frames.index()
-        self.frame = np.asarray(self.arr[idx] if idx else self.arr)
+        self.frame = self._frame_of(self.cur_key, self.arr, idx)
         st = self.states[self.cur_key]
         members = self._composite_members()
         if members:
@@ -1860,6 +1900,8 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             img = numpy_to_qimage(self.mapper.map(self.frame, st.lo, st.hi), COLOR_TABLES[st.lut])
         self.view.set_pixmap(QtGui.QPixmap.fromImage(img), reset)
+        if self.view.image_size() != self._crop2d_size:
+            self._crop_2d_new_image()
         self._psf_feed(new_stack=reset if new_stack is None else new_stack)
         if histogram:
             if self.frames.playing and self._hist_skip > 0:
@@ -1872,6 +1914,205 @@ class MainWindow(QtWidgets.QMainWindow):
                     counts = _histogram(self.frame, st.x0, st.x1)
                     self._sync_volume_axes()
                 self.display.set_histogram(counts, st.x0, st.x1)
+
+    def _z_index(self, key: tuple | None = None) -> int | None:
+        """Position of Z among the leading axes of stack *key* (default: the current one), None without Z."""
+        key = key or self.cur_key
+        if key is None or key[0] not in self.files:
+            return None
+        axes = self.files[key[0]].stacks[key[1]].axes[:-2]
+        return axes.index("Z") if "Z" in axes else None
+
+    def _projection(self) -> str:
+        """The Z projection of the 2D view ("" = one plane)."""
+        return self.frames.projection_mode()
+
+    def _projected(self, key: tuple, arr, idx: tuple) -> tuple[str, int] | None:
+        """(mode, z axis) when the 2D frame of stack *key* at *idx* is a Z projection, else None. Not while the
+        3D view is shown: the 2D view is hidden then (it is drawn again on leaving 3D)."""
+        mode, z = self._projection(), self._z_index(key)
+        if not mode or z is None or z >= len(idx) or arr.shape[z] < 2 or self._volume_shown():
+            return None
+        return mode, z
+
+    def _frame_of(self, key: tuple, arr, idx: tuple) -> np.ndarray:
+        """The 2D frame of stack *key* at *idx*: that plane, or its Z projection (cached: playback over T and the
+        composite's channels compute each one once)."""
+        proj = self._projected(key, arr, idx)
+        if proj is None:
+            return np.asarray(arr[idx] if idx else arr)
+        mode, z = proj
+        rest = tuple(v for i, v in enumerate(idx) if i != z)
+        ck = (key, id(arr), arr.shape, rest, mode)
+        hit = self._proj_cache.pop(ck, None)
+        if hit is not None and hit[0]() is arr:   # the same array (an id can be reused by a new mosaic plan)
+            self._proj_cache[ck] = hit             # most recently used
+            return hit[1]
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            frame = z_projection(arr, idx, z, mode)
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        try:
+            ref = weakref.ref(arr)
+        except TypeError:   # an array type without weak references: not cached
+            return frame
+        # least recently used out first, but never a frame of the same index and mode (the other channels of the
+        # composite being drawn): those stay even beyond the cap, or each channel would push out the next one
+        total = sum(f.nbytes for _, f in self._proj_cache.values())
+        for old in list(self._proj_cache):
+            if len(self._proj_cache) < PROJECTION_CACHE and total + frame.nbytes <= PROJECTION_CACHE_BYTES:
+                break
+            if old[3:] != (rest, mode):
+                total -= self._proj_cache.pop(old)[1].nbytes
+        self._proj_cache[ck] = (ref, frame)
+        return frame
+
+    def _projection_changed(self, mode: str) -> None:
+        self._sync_z_row()
+        self._render_frame()
+        self._update_actions()
+
+    def _sync_z_row(self) -> None:
+        """The Z slider is off while the 3D view or a projection shows every plane."""
+        volume = self._volume_shown()
+        mode = self._projection()
+        self.frames.projection.setEnabled(not volume)
+        self.frames.set_axis_enabled("Z", not volume and not mode,
+                                     None if volume else f"The {PROJECTION_LABELS.get(mode, '').lower()} projection "
+                                                         "uses every Z plane")
+
+    # -- 2D crop rectangle ---------------------------------------------------------------
+
+    def _build_crop_2d(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Crop")
+        lay = QtWidgets.QVBoxLayout(box)
+        top = QtWidgets.QHBoxLayout()
+        self.crop2d_on = QtWidgets.QCheckBox("Crop rectangle")
+        self.crop2d_on.setToolTip("Show only what lies inside a rectangle that you can move, resize and tilt;\n"
+                                  "Save PNG and Export video write only the rectangle (a tilted one straightened)")
+        self.crop2d_on.toggled.connect(self._crop_2d_on)
+        self.crop2d_edit = QtWidgets.QToolButton()
+        self.crop2d_edit.setText("Edit in view")
+        self.crop2d_edit.setCheckable(True)
+        self.crop2d_edit.setStyleSheet(CROP_EDIT_STYLE)
+        self.crop2d_edit.setToolTip("Show the rectangle's handles in the view:\n"
+                                    "• square handles: resize · round handle: tilt (Shift: 15° steps)\n"
+                                    "• drag inside: move · drag outside: move the image as usual\n"
+                                    "Ctrl+Z undoes a change, Esc leaves editing")
+        self.crop2d_edit.toggled.connect(lambda on: (self.view.set_crop_edit(on), self.view.setFocus()))
+        top.addWidget(self.crop2d_on)
+        top.addStretch(1)
+        top.addWidget(self.crop2d_edit)
+        lay.addLayout(top)
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(4)
+        self.crop2d_fields = {}
+        specs = (("cx", "Centre x", "px"), ("cy", "y", "px"), ("w", "Width", "px"), ("h", "Height", "px"),
+                 ("angle", "Tilt", "°"))
+        for n, (key, label, unit) in enumerate(specs):
+            sb = QtWidgets.QDoubleSpinBox()
+            sb.setDecimals(1)
+            sb.setRange(-180.0, 180.0) if key == "angle" else sb.setRange(-1e6, 1e6)
+            if key in ("w", "h"):
+                sb.setMinimum(1.0)
+            sb.setSuffix(f" {unit}")
+            sb.setKeyboardTracking(False)
+            sb.setSingleStep(5.0 if key == "angle" else 1.0)
+            sb.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            sb.valueChanged.connect(self._crop_2d_fields)
+            self.crop2d_fields[key] = sb
+            row, col = (n // 2, (n % 2) * 2) if key != "angle" else (2, 0)
+            grid.addWidget(QtWidgets.QLabel(label), row, col)
+            grid.addWidget(sb, row, col + 1)
+        lay.addLayout(grid)
+        brow = QtWidgets.QHBoxLayout()
+        self.crop2d_undo = QtWidgets.QToolButton()
+        self.crop2d_undo.setText("Undo")
+        self.crop2d_undo.setToolTip("Back to the rectangle before the last change (Ctrl+Z in the view)")
+        self.crop2d_undo.clicked.connect(lambda: self.view.undo_crop())
+        self.crop2d_untilt = QtWidgets.QToolButton()
+        self.crop2d_untilt.setText("No tilt")
+        self.crop2d_untilt.setToolTip("Remove the tilt (centre and size stay)")
+        self.crop2d_untilt.clicked.connect(lambda: self.view.crop and self.view.set_crop(self.view.crop.replaced(angle=0.0)))
+        self.crop2d_reset = QtWidgets.QToolButton()
+        self.crop2d_reset.setText("Reset")
+        self.crop2d_reset.setToolTip("The whole image, not tilted")
+        self.crop2d_reset.clicked.connect(lambda: self.view.crop and self.view.set_crop(self._full_crop_2d()))
+        for b in (self.crop2d_undo, self.crop2d_untilt, self.crop2d_reset):
+            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            brow.addWidget(b)
+        lay.addLayout(brow)
+        self._crop2d_last: CropRect | None = None
+        self._crop2d_size: tuple | None = None     # image size the rectangle belongs to
+        self._crop_2d_to_widgets()
+        return box
+
+    def _full_crop_2d(self) -> CropRect | None:
+        w, h = self.view.image_size()
+        return CropRect.full(w, h) if w and h else None
+
+    def _crop_2d_offer(self) -> CropRect | None:
+        """The rectangle switching the crop on gives: the last one for an image of this size, else the whole image."""
+        last = self._crop2d_last if self._crop2d_size == self.view.image_size() else None
+        return last or self._full_crop_2d()
+
+    def _crop_2d_on(self, on: bool) -> None:
+        if on:
+            self.view.set_crop(self._crop_2d_offer())
+            self._crop2d_size = self.view.image_size()
+            self.view.set_crop_edit(True)
+        else:
+            self._crop2d_last = self.view.crop
+            self.view.set_crop(None)
+        self._sync_crop_action()
+
+    def _crop_2d_fields(self, *_) -> None:
+        if self.view.crop is None:
+            return
+        v = {k: sb.value() for k, sb in self.crop2d_fields.items()}
+        self.view.set_crop(self.view.crop.replaced(**v))
+
+    def _crop_2d_to_widgets(self, *_) -> None:
+        rect = self.view.crop
+        shown = rect if rect is not None else self._crop_2d_offer()   # while off: what switching on brings back
+        with QtCore.QSignalBlocker(self.crop2d_on), QtCore.QSignalBlocker(self.crop2d_edit):
+            self.crop2d_on.setChecked(rect is not None)
+            self.crop2d_edit.setChecked(self.view.crop_edit)
+        for k, sb in self.crop2d_fields.items():
+            sb.setEnabled(rect is not None)
+            if shown is not None:
+                with QtCore.QSignalBlocker(sb):
+                    sb.setValue(getattr(shown, k))
+        self.crop2d_edit.setEnabled(rect is not None)
+        self.crop2d_undo.setEnabled(bool(self.view.crop_history))
+        self.crop2d_untilt.setEnabled(rect is not None and rect.tilted())
+        self.crop2d_reset.setEnabled(rect is not None)
+        self._sync_crop_action()
+
+    def _sync_crop_action(self) -> None:
+        a = getattr(self, "a_crop2d", None)
+        if a is not None:
+            with QtCore.QSignalBlocker(a):
+                a.setChecked(self.view.crop is not None)
+
+    def _toggle_crop_2d(self, on: bool) -> None:
+        self.crop2d_on.setChecked(on)
+
+    def _crop_2d_new_image(self) -> None:
+        """Another image size (another stack, a stitched mosaic): the rectangle starts over on the whole image."""
+        size = self.view.image_size()
+        if self._crop2d_size == size:
+            return
+        self._crop2d_size = size
+        self._crop2d_last = None
+        self.view.crop_history.clear()
+        if self.view.crop is not None:
+            self.view.set_crop(self._full_crop_2d(), record=False)
+        self._crop_2d_to_widgets()
+
+    def _cropped(self, frame: np.ndarray) -> np.ndarray:
+        return crop_plane(frame, self.view.crop)
 
     def _auto_contrast(self) -> None:
         if self.frame is None or self.cur_key is None:
@@ -1900,7 +2141,9 @@ class MainWindow(QtWidgets.QMainWindow):
             stacks, idx, parts = self.files[self.cur_key[0]].stacks, self.frames.index(), []
             for k in members:
                 if self.comp_on.get(k, True):
-                    c = self._member_array(k)[idx + (iy, ix)]
+                    arr = self._member_array(k)
+                    c = (self._frame_of(k, arr, idx)[iy, ix] if self._projected(k, arr, idx) is not None
+                         else arr[idx + (iy, ix)])
                     name = stacks[k[1]].channel_id.split(":")[0] or stacks[k[1]].source
                     parts.append(f"{name} {c:.5g}" if isinstance(c, np.floating) else f"{name} {c}")
             text += "   " + "  ·  ".join(parts)
@@ -1973,7 +2216,7 @@ class MainWindow(QtWidgets.QMainWindow):
         for k in members:
             if self.comp_on.get(k, True):
                 arr, st = self._member_array(k), self._member_state(k)
-                layers.append((np.asarray(arr[idx] if idx else arr), st.lo, st.hi,
+                layers.append((self._frame_of(k, arr, idx), st.lo, st.hi,
                                self._member_color(k, members).getRgb()[:3]))
                 mappers.append(self._comp_mappers.setdefault(k, IntensityMapper()))
         return layers, mappers
@@ -2157,9 +2400,12 @@ class MainWindow(QtWidgets.QMainWindow):
             old = self.arr.shape
             index = self.frames.index()
             self.arr = mosaic.stack.asarray()
+            for ck in [ck for ck in self._proj_cache if ck[0][0] == key]:
+                del self._proj_cache[ck]
             if self.arr.shape[:-2] != old[:-2]:  # z range changed (tiles shifted in z)
                 self.frames.configure(mosaic.stack, mosaic.stack.axes[:-2], self.arr.shape[:-2])
                 self.frames.set_index(tuple(min(i, n - 1) for i, n in zip(index, self.arr.shape[:-2])))
+                self._sync_z_row()
             self._update_composite_panel()
             self._render_frame(new_stack=True)
             self._update_outlines()
@@ -2252,6 +2498,7 @@ class MainWindow(QtWidgets.QMainWindow):
         panel.saveRequested.connect(self.save_png)
         panel.copyRequested.connect(self._copy_volume_image)
         panel.animateRequested.connect(self.open_animation)
+        panel.turntableRequested.connect(self.open_turntable)
         panel.cancelRequested.connect(self._cancel_volume_load)
         panel.reloadRequested.connect(self._reload_volume)
         panel.overlayChanged.connect(self._sync_scalebar_action)   # the panel's Scale bar box -> B's check mark
@@ -2499,7 +2746,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tabs.insertTab(i + 1 if i >= 0 else 1, self.volume_scroll, "3D")
             if self.psf is None or self.tabs.currentWidget() is not self.psf:
                 self.tabs.setCurrentWidget(self.volume_scroll)
-        self.frames.set_axis_enabled("Z", False)
+        self._sync_z_row()
 
     def _leave_volume(self, release: bool = False) -> None:
         """Back to the 2D view without the 3D tab, loading stopped; *release* also drops the volume.
@@ -2523,7 +2770,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.tabs.removeTab(i)
             if current:
                 self.tabs.setCurrentIndex(0)  # the Display tab rather than whichever tab is next
-        self.frames.set_axis_enabled("Z", True)
+        self._sync_z_row()
+        if self._projection() and self.cur_key is not None and self.arr is not None:
+            self._render_frame(histogram=False)   # the hidden 2D view showed the plane while 3D was on
         volume = self.volume_view.volume
         if release or (volume is not None and volume.nbytes > KEEP_VOLUME_BYTES):
             self._drop_volume()
@@ -2741,18 +2990,12 @@ class MainWindow(QtWidgets.QMainWindow):
         The file is named after the volume shown, which differs from the selection while
         another stack or time point loads.
         """
-        keys = [ident[0] for ident in self._vol_key[0]] if self._vol_key else []   # (file, stack) of each channel
-        if self.volume_view.volume is None or not keys or keys[0][0] not in self.files:
+        named = self._volume_stem()
+        if named is None:
             QtWidgets.QMessageBox.information(self, APP_NAME, "The volume is not loaded yet.")
             return
-        msr = self.files[keys[0][0]]
-        pos = keys[0][1]
-        s = msr.stacks[pos]
-        part = ("composite" if len(keys) > 1 else
-                _file_part(pos, s) if isinstance(s, mm.MosaicStack) else f"S{pos + 1}")
-        frame_txt = "_".join(f"{a}{i + 1}" for a, i in self._vol_key[1])
-        name = f"{mr.file_stem(msr.path)}_{part}{'_' + frame_txt if frame_txt else ''}_3d.png"
-        start = os.path.join(self.qsettings.value("export_dir", os.path.dirname(msr.path)), name)
+        msr, stem = named
+        start = os.path.join(self.qsettings.value("export_dir", os.path.dirname(msr.path)), f"{stem}_3d.png")
         path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Save 3D view as PNG", start, "PNG image (*.png)")
         if not path:
             return
@@ -2761,6 +3004,80 @@ class MainWindow(QtWidgets.QMainWindow):
         img = self._render_volume_image()
         if img is not None and not img.save(path):
             QtWidgets.QMessageBox.critical(self, APP_NAME, f"Could not write {path}")
+
+    def _volume_stem(self) -> tuple | None:
+        """(file, name stem) of the volume shown in 3D: file, stack (or composite) and frame; None if none."""
+        keys = [ident[0] for ident in self._vol_key[0]] if self._vol_key else []   # (file, stack) of each channel
+        if self.volume_view is None or self.volume_view.volume is None or not keys or keys[0][0] not in self.files:
+            return None
+        msr = self.files[keys[0][0]]
+        pos = keys[0][1]
+        s = msr.stacks[pos]
+        part = ("composite" if len(keys) > 1 else
+                _file_part(pos, s) if isinstance(s, mm.MosaicStack) else f"S{pos + 1}")
+        frame_txt = "_".join(f"{a}{i + 1}" for a, i in self._vol_key[1])
+        return msr, f"{mr.file_stem(msr.path)}_{part}{'_' + frame_txt if frame_txt else ''}"
+
+    # -- 360° video ----------------------------------------------------------------------
+
+    def open_turntable(self) -> None:
+        """View ▸ 360° video of the 3D view… (or 360° video… in the 3D tab): a small dialog, then one full turn
+        of the view as it is now rendered into a file (msr_turntable), without the animation window."""
+        if self._turntable is not None:
+            return
+        if not self._volume_shown() or self.volume_view is None or self.volume_view.volume is None:
+            QtWidgets.QMessageBox.information(self, APP_NAME, "The 360° video needs a volume in the 3D view: "
+                                              "select a z-stack and switch on View ▸ 3D view (3).")
+            return
+        aw = self.animation_window
+        if aw is not None and getattr(aw, "rendering", False):
+            QtWidgets.QMessageBox.information(self, APP_NAME, "An animation is being rendered from the 3D view; "
+                                              "start the 360° video when it is done.")
+            return
+        self.frames.stop()   # playback would show other volumes during the render
+        if aw is not None and aw.session_active():
+            aw.pause()       # a running preview would turn the view under the video
+        try:
+            import msr_turntable as mt
+        except Exception as exc:   # a broken file next to the viewer: say so instead of failing
+            QtWidgets.QMessageBox.warning(self, APP_NAME, f"The 360° video could not be loaded:\n\n"
+                                          f"{type(exc).__name__}: {exc}")
+            return
+        view = self.volume_view
+        dpr = view.devicePixelRatioF()
+        size = (round(view.width() * dpr), round(view.height() * dpr))
+        named = self._volume_stem()
+        msr, stem = named if named is not None else (None, "volume")
+        folder = self.qsettings.value("turntable_dir", "") or self.qsettings.value(
+            "export_dir", os.path.dirname(msr.path) if msr is not None else "")
+        dlg = mt.TurntableDialog(self, size, os.path.join(folder, f"{stem}_360.mp4"), self.qsettings, view)
+        self._turntable_dialog = dlg
+        try:
+            accepted = dlg.exec_() == QtWidgets.QDialog.Accepted
+            options = dlg.options() if accepted else None
+        finally:
+            self._turntable_dialog = None
+            dlg.deleteLater()      # with its preview: no volume kept alive
+        if not accepted:
+            return
+        try:
+            r = mt.TurntableRenderer(view, options, self)
+        except Exception as exc:
+            QtWidgets.QMessageBox.critical(self, APP_NAME, f"The 360° video cannot be written:\n\n"
+                                           f"{type(exc).__name__}: {exc}")
+            return
+        self._turntable = r
+        r.finished.connect(lambda error, cancelled, r=r: self._turntable_done(r, error, cancelled))
+        r.start(self)
+
+    def _turntable_done(self, r, error: str, cancelled: bool) -> None:
+        self._turntable = None
+        text = r.summary(cancelled)
+        if error:
+            QtWidgets.QMessageBox.critical(self, APP_NAME, text)
+        else:
+            self.statusBar().showMessage(text, 15000)
+        r.deleteLater()
 
     # -- 3D animation -------------------------------------------------------------------
 
@@ -2796,7 +3113,14 @@ class MainWindow(QtWidgets.QMainWindow):
     def _animation_volume_changing(self, why: str) -> None:
         """The 3D view is about to get another volume of the host (not the animation's own time points),
         to be hidden or to be emptied: an animation session ends first (the window restores the interactive
-        camera, channels, settings and time point; a rendering stops)."""
+        camera, channels, settings and time point; a rendering stops).  A 360° preview stops too (the view
+        gets its camera back first, so a volume that keeps the view does not keep the preview's turn)."""
+        dlg = self._turntable_dialog
+        if dlg is not None and dlg.preview is not None and dlg.preview.playing:
+            try:
+                dlg.preview.stop("The preview stopped: " + why[:1].lower() + why[1:])
+            except Exception:
+                traceback.print_exc()
         win = self.animation_window
         if win is None:
             return
@@ -3164,13 +3488,17 @@ class MainWindow(QtWidgets.QMainWindow):
         s = msr.stacks[pos]
         st = self.states[self.cur_key]
         members = self._composite_members()
-        if members:
-            img = rgb_to_qimage(self._composite_rgb(members, self.frames.index()))
+        if members:     # the composite as shown, each channel cut to the crop rectangle
+            layers, mappers = self._composite_layers(members, self.frames.index())
+            rgb = composite_rgb([(self._cropped(f), lo, hi, c) for f, lo, hi, c in layers], mappers)
+            img = rgb_to_qimage(rgb if rgb is not None else np.zeros(self._cropped(self.frame).shape + (3,), np.uint8))
         else:
-            img = rgb_to_qimage(render_rgb(self.frame, st.lo, st.hi, st.lut, self.mapper))
+            img = rgb_to_qimage(render_rgb(self._cropped(self.frame), st.lo, st.hi, st.lut, self.mapper))
         img = paint_overlays(img, s.pixel_size[0], self.view.unit, self.view.show_scalebar)
         stem = mr.file_stem(msr.path)
-        frame_txt = "_".join(f"{a}{i + 1}" for a, i in zip(s.axes[:-2], self.frames.index()))
+        mode, zi = self._projection(), self._z_index()
+        frame_txt = "_".join((f"{mode}Z" if mode and a == "Z" else f"{a}{i + 1}")
+                             for a, i in zip(s.axes[:-2], self.frames.index()))
         part = "composite" if members else (_file_part(pos, s) if isinstance(s, mm.MosaicStack) else f"S{pos + 1}")
         name = f"{stem}_{part}{'_' + frame_txt if frame_txt else ''}.png"
         start = os.path.join(self.qsettings.value("export_dir", os.path.dirname(msr.path)), name)
@@ -3223,6 +3551,8 @@ class MainWindow(QtWidgets.QMainWindow):
             "stem": f"{stem}_{_file_part(pos, s)}",
             "folder": self.qsettings.value("export_dir", os.path.dirname(msr.path)),
         }
+        if self.view.crop is not None and self.frame is not None:
+            defaults["frame_hw"] = self.view.crop.output_shape(self.frame.shape[1], self.frame.shape[0])
         members = self._composite_members()
         s = _frozen(s)
         if members:  # the video shows the composite as on screen; timing from the selected channel
@@ -3234,6 +3564,8 @@ class MainWindow(QtWidgets.QMainWindow):
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return
         settings = dlg.settings()
+        settings.projection, settings.z_axis = self._projection(), self._z_index()   # as the view shows it
+        settings.crop = self.view.crop
         self.qsettings.setValue("export_dir", os.path.dirname(settings.path))
         self.qsettings.setValue("video_out_fps", int(settings.out_fps))
         self._start_video_export(s, self.frames.index(), settings)
@@ -3447,9 +3779,11 @@ class MainWindow(QtWidgets.QMainWindow):
         for a in (self.a_save_png, self.a_fit):
             a.setEnabled(showing_stack)
         self.a_1to1.setEnabled(showing_stack and not volume)
+        self.a_crop2d.setEnabled(showing_stack and not volume)
         stack = self.files[self.cur_key[0]].stacks[self.cur_key[1]] if showing_stack else None
         self.a_volume.setEnabled(stack is not None and _z_planes(stack) > 1)
         self.a_animation.setEnabled(self.a_volume.isEnabled())
+        self.a_turntable.setEnabled(self.a_volume.isEnabled())
         for a in (self.a_play, self.a_prev, self.a_next):
             a.setEnabled(showing_stack and self.frames.can_step())  # not on the Z row in 3D
         has_times = showing_stack and bool(self.files[self.cur_key[0]].stacks[self.cur_key[1]].timestamps)
@@ -3594,6 +3928,9 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.animation_window is not None and not self.animation_window.close():
             ev.ignore()   # e.g. a video still being written
             return
+        if self._turntable is not None:   # a 360° video being rendered: stop it (an MP4 is deleted)
+            self._turntable.cancel = True
+            self._turntable._done(cancelled=True)
         self._stop_registration()
         self._stop_volume_loads(wait=True)  # they read from the files closed below
         if self.volume_view is not None:

@@ -24,7 +24,7 @@ directly. No ImSpector needed.
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.7.3, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.8.0, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -42,11 +42,17 @@ directly. No ImSpector needed.
 - Composite (View ▸ Composite, C): the channels of a file merged as in ImageJ's composite mode, each with its
   own colour and levels; the arrow ▾ next to *Composite* chooses which channels are merged; also for PNG and
   MP4 export and in the 3D view
+- Maximum, minimum or mean projection of a z-stack in 2D (the list next to the Z slider), per channel with its
+  contrast, LUT and composite colour, also in PNG and video export ([how](#projections-and-crop-rectangle))
+- Crop rectangle in 2D (View ▸ Crop rectangle): move, resize and tilt it with handles or type its numbers;
+  PNG and video export write only the rectangle ([how](#projections-and-crop-rectangle))
 - 3D view (View ▸ 3D view, 3) of z-stacks and 3D mosaics: interactive volume rendering on the graphics card,
   a Python port of the renderer of the Fiji plugin [3Dscript](https://github.com/bene51/3Dscript); per channel
   colour or lookup table, min / max, gamma and weight, three rendering algorithms, lighting with a light you
   place and shadows ([how](#lighting-and-shadows)), view presets, z scale, PNG snapshots; several channels
   together with Composite ([how](#several-channels-in-3d))
+- In 3D also minimum and mean intensity projections, a crop box you move, resize and tilt in the view
+  ([how](#crop-box)), and a 360° video of the view without a script ([how](#360-video))
 - 3D animations (View ▸ 3D animation…): scripts in the language of 3Dscript, e.g. `From frame 0 to frame 100
   rotate by 360 degrees horizontally`, with autocompletion, key frames recorded from the 3D view (turn it,
   click, the motion is written), a preview in the 3D view and export as MP4, PNG or TIFF frames
@@ -179,6 +185,35 @@ ones you want in the menu of the arrow ▾ next to the *Composite* button (also 
 Composite on, and one channel always stays in. The choice holds for 2D, the exports and the 3D view.
 
 ![The composite of two channels in 2D: the Composite button with its arrow, and the channel table](docs/composite_2d.png)
+
+### Projections and crop rectangle
+
+**Projections.** For a z-stack, the list next to the Z slider shows *Z plane* (the plane of the slider) or the
+*Maximum*, *Minimum* or *Mean projection*: the brightest, darkest or mean value of every pixel over all planes.
+Each channel is projected on its own and shown with its Min / Max, LUT and composite colour as usual. The Z
+slider is off meanwhile; time and the other axes are still chosen with their sliders. Save view as PNG writes
+the projection (named e.g. `…_S1_maxZ.png`); Export video of a timelapse writes the projection of every time
+point, a z sweep shows the planes. The last projections are kept (up to 16 or 512 MB), so switching back and
+forth is immediate.
+
+![The maximum projection of the two-channel heart z-stack as a composite, with the projection list next to the Z slider](docs/projection_2d.png)
+
+**Crop rectangle.** View ▸ Crop rectangle, or *Crop rectangle* in the Crop group of the Display tab, shows
+only what lies inside a rectangle and dims the rest. With *Edit in view* the rectangle has handles:
+
+- square handles at the corners and edges: resize
+- the round handle on the stem: tilt (Shift: steps of 15°)
+- drag inside: move the rectangle; drag outside: move the image as usual
+
+The handle under the mouse is highlighted, and a line at the top of the view says what a drag does there (while
+dragging: the size, the centre or the angle). The Crop group shows centre, width, height and tilt in image
+pixels and degrees; type a value to set it. *Undo* (Ctrl+Z in the view) goes back step by step, *No tilt*
+straightens the rectangle (centre and size stay), *Reset* is the whole image; Esc ends editing. Save view as
+PNG and Export video write only the rectangle; a tilted one is straightened (resampled bilinearly, black where
+it leaves the image). The rectangle stays from frame to frame and for stacks of the same size; another size
+starts it over on the whole image.
+
+![A tilted crop rectangle in 2D with its handles, the hint line at the top and the Crop group with its numbers](docs/crop_2d.png)
 
 PSF analysis opens as an extra tab. A click on a bead snaps the cross to its centre (brightest pixel nearby,
 refined by the intensity centroid); drag the white circle to fine-tune. The profiles along both arms are
@@ -314,8 +349,10 @@ The *3D* tab next to *Display*:
   (below), background colour, bounding box, scale bar and axes; the position and length of the scale bar.
 - **View**: the presets 3D (oblique, from above the front), XY (as the 2D view), XZ, YZ and Fit; the rotation
   angles (3Dscript's Euler angles), the zoom and the *Z scale* (below).
+- **Crop**: the crop box, its numbers and *Undo*, *No tilt*, *Face the view*, *Reset* ([below](#crop-box)).
 - **Volume**: *Save PNG…* (also File ▸ Save view as PNG) and *Copy image* render the view at full quality
-  with its overlays; *Animate…* opens the [animation](#animations) window.
+  with its overlays; *Animate…* opens the [animation](#animations) window; *360° video…* writes one turn of
+  the view ([below](#360-video)).
 
 With the same Min / Max, *Maximum intensity* on a black background looks like the 2D view (in the XY view it
 is the maximum projection). The transparency modes look darker: dim voxels are also more transparent
@@ -354,6 +391,10 @@ Rendering algorithms, as in 3Dscript:
   front hides what lies behind it, whatever its channel.
 - **Maximum intensity**: the brightest value along each ray. The XY view is the same as a maximum projection
   of the stack.
+- **Minimum intensity** and **Mean intensity** (not in 3Dscript): the darkest value along each ray, which
+  shows dark structures inside bright tissue, and the mean along the ray (an X-ray-like look). In the XY view
+  they are the minimum and the mean projection of the stack. Only the part of a ray inside the volume (and the
+  crop box) counts.
 
 The volume is read in the background (progress and Cancel in the 3D tab). After Cancel, or when it could not
 be loaded, the view stays empty (it does not show the previous stack instead) and *Reload* in the 3D tab tries
@@ -364,8 +405,70 @@ per channel and 1 G over all channels (beyond that x and y are averaged further;
 volume again. When 3D is switched off, a volume of up to 1 GB stays loaded, so it is back at once; a larger
 one is released.
 
-Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ), interactive
-cropping (animation scripts can crop and clip) and perspective projection.
+Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ) and
+perspective projection.
+
+### Crop box
+
+*Crop box* (3D tab, Crop) renders only what lies inside a box, which you move, resize and tilt. *Edit in view*
+shows a round handle in the middle of each face, coloured by the axis of the box (x red, y green, z blue, as
+the axes of the view):
+
+- drag a handle: move that face; the opposite face stays
+- drag inside the box: tilt it about its centre, for oblique cuts (it starts only after the mouse has moved
+  3 pixels, so a click does not tilt the box)
+- Shift-drag inside the box: move it
+- drag outside the box: turn the view as usual (Shift: move it)
+
+So that a box is not tilted by accident, the view shows what the mouse is on: the handle under it grows, gets
+a white ring and its name (e.g. *+x*), the box is tinted while the mouse is inside it, and a line at the top
+of the view says what a drag does there (while dragging: the size, the centre or the tilt). The cursor changes
+too.
+
+The Crop group shows the box as numbers: its centre (0 = the centre of the volume) and size in µm, and its
+tilt about x, y and z in degrees; type a value to set it. *Undo* (Ctrl+Z in the view) goes back to the box
+before each change, up to 100 steps. *No tilt* removes the tilt (centre and size stay), *Face the view* turns
+the box so its front face is parallel to the screen (drag that face's handle to slice perpendicular to the
+view), *Reset* is the whole volume; Esc ends editing. Unticking *Crop box* keeps the box for the next time.
+
+The box costs nothing to change: each ray is cut to the box while it is cast on the graphics card, so the
+volume is not loaded again and the view follows the mouse, on Windows and macOS alike. With *Shadows* on the
+shadows are computed again after each change, and what the box cuts away casts none. Saved images, *Copy
+image*, animations and 360° videos are cut to the box (without its outline and handles); an animation follows
+the box also when it is changed during a preview. The box follows *Z scale* and starts over on the whole
+volume when a stack of another size is shown. The crop and clip values of animation scripts and the
+crop box apply together.
+
+![The heart z-stack cut by a tilted crop box in edit mode: the handle under the mouse with its ring and name, the hint line, and the Crop group with its numbers](docs/3d_crop.png)
+
+### 360° video
+
+*360° video…* (3D tab, Volume; also View ▸ 360° video of the 3D view…) turns the view once and writes it as a
+video, without a script and without the animation window. It starts from the view as it is, with its
+contrast, lighting, shadows, crop box, background and overlays; the view itself does not move while the
+video is written. It turns about the centre of the crop box, if one is on, so a cropped region stays in the
+picture; otherwise about the centre of the volume. The dialog:
+
+- **Axis**: X (horizontal), Y (vertical, the default) or Z (towards you), axes of the screen
+- **Direction**: +360° or −360°; next to it, what the front does (e.g. "the front turns to the left")
+- **Frames** and **fps**: 360 frames at 30 fps by default, one degree per frame and 12 s (PNG images and TIFF
+  have no frame rate: there, fps is the speed of the preview)
+- **Size**: the view's aspect is kept unless unticked; *View size* takes the size of the view
+- **Format** and **file**: MP4, PNG images or a TIFF stack, as the animation window's Render
+
+**Preview** plays the turn in the 3D view first, at the speed of the video (12 s by default). It is drawn as
+the view is drawn while you turn it (*While moving* in the 3D tab), so a large volume may look coarser and
+frames the view cannot draw in time are left out; the video has every frame at full quality. Shadows are
+computed for every frame, as in the video. Another axis, direction or number of frames starts the turn again,
+another fps changes its speed; while it plays, Enter in a box applies the value instead of starting Render.
+When the turn is over, and on *Stop preview*, Render or Cancel, the view is back as it was. A dialog that
+covers the 3D view moves aside on the first preview.
+
+The choices are kept for the next time. A progress window shows the frames, with Cancel. A file name without
+a folder goes into the folder of the last video; PNG images of an earlier video with the same name are deleted
+first, after asking, so no old frames stay among the new ones.
+
+![The 360° video dialog](docs/turntable_dialog.png)
 
 ### Lighting and shadows
 
@@ -394,7 +497,7 @@ side), again for every frame of an animation and while the sample turns with the
 where one pass takes longer than 30 ms (slow or software graphics) the shadows follow when the turn stops.
 *Strength* weakens them. In dense, semi-transparent tissue a light from the front (a high elevation) works
 best, as tissue between the light and a point shadows it; a steeper opacity (Opacity γ) gives crisper
-surfaces and shadows. Lighting is not drawn with *Maximum intensity*, which has no depth. With 16 texture
+surfaces and shadows. Lighting is not drawn with *Maximum*, *Minimum* or *Mean intensity*, which have no depth. With 16 texture
 units (OpenGL on macOS), 8 channels cannot all be lit at once; the 3D tab says how many are.
 
 Known limits: shadows are looked up a little away from a surface (1.5 times the depth of a cell of the
@@ -623,7 +726,7 @@ the opacity range starts from the 3D tab's Min/Max.
 |---|---|---|---|
 | `background color` | `(<red>, <green>, <blue>)` or a colour name | `change background color to white` | 0 … 255 |
 | `timepoint` | `<timepoint>` | `From frame 0 to frame 100 change timepoint to 10` | time point (1 = first, rounded, at most the last), loaded when it changes |
-| `rendering algorithm` | `<algorithm>`, `independent transparency`, `combined transparency`, `maximum intensity` | `change rendering algorithm to maximum intensity` | as in the 3D tab |
+| `rendering algorithm` | `<algorithm>`, `independent transparency`, `combined transparency`, `maximum intensity`, `minimum intensity`, `mean intensity` | `change rendering algorithm to maximum intensity` | as in the 3D tab; the last two are not in 3Dscript |
 | `scalebar visibility` | `<on/off>`, `on`, `off` | `change scalebar visibility to off` | show the scale bar |
 | `scalebar length` | `<length>` | `change scalebar length to 50` | µm (0 = automatic) |
 | `scalebar color` | `(<red>, <green>, <blue>)` or a colour name | `change scalebar color to yellow` | 0 … 255 |
@@ -641,7 +744,7 @@ the opacity range starts from the 3D tab's Min/Max.
 | `red` = (255, 0, 0), `green` = (0, 255, 0), `blue` = (0, 0, 255), `cyan` = (0, 255, 255), `magenta` = (255, 0, 255), `yellow` = (255, 255, 0), `white` = (255, 255, 255) | `color`, `background color`, `scalebar color`, `bounding box color` |
 | `off` = 0, `on` = 1 | `lighting`, `scalebar visibility`, `bounding box visibility` |
 | `fixed channel color` = 0, `image lookup table` = 1 | `lookup table` |
-| `independent transparency` = 0, `combined transparency` = 1, `maximum intensity` = -1 | `rendering algorithm` |
+| `independent transparency` = 0, `combined transparency` = 1, `maximum intensity` = -1, `minimum intensity` = -2, `mean intensity` = -3 | `rendering algorithm` |
 
 | `scalebar position` | lower left | lower right | upper left | upper right |
 |---|---|---|---|---|
@@ -781,6 +884,8 @@ The full byte layout, open questions and why Bio-Formats fails are in [MSR_FORMA
   mosaics and mosaics with several detectors are not tested yet.
 - Stitching corrects translations only (the tiles of one mosaic share one scan orientation, so their
   relations are translations); no intensity or flat-field correction besides blending.
+- The minimum and mean projections of a 3D mosaic whose tiles were shifted in z count the empty planes above
+  or below a tile as 0: the minimum is then 0 there, and the mean is darker (the maximum is not affected).
 - Only uint16 data seen so far. 8/32-bit data is handled but untested.
 - Some header fields are still unknown (mostly zero; see MSR_FORMAT.md). The reader reports them as
   `unknown_nonzero` when they are not zero.

@@ -39,7 +39,8 @@ Conventions (as 3Dscript)
 * Channel numbers are 1-based in the text, 0-based in State.channels.
 * Colours 0..255, bounding boxes in voxel indices of the source data, front/back clipping in
   3Dscript's units (about input voxels along the view ray, relative to the volume centre),
-  rendering algorithm 0 independent / 1 combined / -1 maximum intensity, timepoint 1-based.
+  rendering algorithm 0 independent / 1 combined / -1 maximum intensity (-2 minimum / -3 mean intensity:
+  not in 3Dscript), timepoint 1-based.
 
 Deliberate differences from 3Dscript (leniency that cannot change a valid script):
 several blanks wherever one is required, a blank before "(" is optional, end-of-line "//"
@@ -162,7 +163,9 @@ COLORS: dict[str, tuple[float, ...]] = {
 _ON_OFF = {"off": (0.0,), "on": (1.0,)}
 _LUT_MODES = {"fixed channel color": (0.0,), "image lookup table": (1.0,)}
 _ALGORITHMS = {"independent transparency": (0.0,), "maximum intensity": (-1.0,),
-               "combined transparency": (1.0,)}
+               "combined transparency": (1.0,),
+               # not in 3Dscript (whose negative values all mean maximum intensity): -2 minimum, -3 mean
+               "minimum intensity": (-2.0,), "mean intensity": (-3.0,)}
 # 3Dscript's Scalebar.Position names; index = ordinal (the value of "scalebar position")
 SCALEBAR_POSITIONS = (
     "object - lower left front", "object - lower right front", "object - upper left front",
@@ -173,7 +176,7 @@ SCALEBAR_POSITIONS = (
 _POSITION_ORDER = (7, 10, 9, 11, 2, 8, 3, 5, 6, 1, 4, 0)   # completion order (HashMap)
 _POSITIONS = {SCALEBAR_POSITIONS[i]: (float(i),) for i in _POSITION_ORDER}
 RENDERING_ALGORITHMS = {"independent transparency": 0.0, "combined transparency": 1.0,
-                        "maximum intensity": -1.0}
+                        "maximum intensity": -1.0, "minimum intensity": -2.0, "mean intensity": -3.0}
 
 
 @dataclass(frozen=True)
@@ -258,7 +261,8 @@ GLOBAL_PROPERTIES: tuple[Property, ...] = (
     _gp("timepoint", ["<timepoint>"], [("timepoint", -1)], None,
         "Time point (1-based; rounded and clamped when rendered)."),
     _gp("rendering algorithm", ["<algorithm>"], [("rendering algorithm", -1)], _ALGORITHMS,
-        "0 = independent transparency, 1 = combined transparency, -1 = maximum intensity."),
+        "0 = independent transparency, 1 = combined transparency, -1 = maximum intensity "
+        "(-2 = minimum, -3 = mean intensity: not in 3Dscript)."),
     _gp("scalebar visibility", ["<on/off>"], [("scalebar visibility", -1)], _ON_OFF, "Show the scale bar."),
     _gp("scalebar length", ["<length>"], [("scalebar length", -1)], None, "Scale bar length (calibrated units)."),
     _gp("scalebar color", ["<red>", "<green>", "<blue>"],
@@ -3145,8 +3149,8 @@ def record_contrast(channels: Sequence[dict[str, Any]], globals_: dict[str, Any]
         out.append(f"- change channel {c} lighting to {'off' if lv == 0 else (j(lv) if 0 < lv < 1 else 'on')}\n")
         out.append(f"- change channel {c} weight to {j(d['weight'])}\n")
     alg = float(globals_["rendering algorithm"])
-    name = "maximum intensity" if alg < 0 else ("independent transparency" if _jround(alg) == 0
-                                                 else "combined transparency")
+    name = (("mean intensity" if alg <= -2.5 else "minimum intensity" if alg <= -1.5 else "maximum intensity")
+            if alg < 0 else ("independent transparency" if _jround(alg) == 0 else "combined transparency"))
     bg = globals_["background color"]
     out.append(f"- change rendering algorithm to {name}\n")
     out.append(f"- change background color to ({j(bg[0])}, {j(bg[1])}, {j(bg[2])})\n")

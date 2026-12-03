@@ -8,6 +8,7 @@ and small painting helpers.  Nothing ImSpector-specific lives here.
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets
@@ -105,6 +106,142 @@ def composite_rgb(layers, mappers=None) -> np.ndarray | None:
         else:
             out += part
     return None if out is None else np.minimum(out, 255).astype(np.uint8)
+
+
+# -----------------------------------------------------------------------------
+# z projections and the 2D crop rectangle (numpy)
+# -----------------------------------------------------------------------------
+
+PROJECTION_MODES = ("", "max", "min", "mean")    # "" = one plane
+PROJECTION_LABELS = {"": "Plane", "max": "Maximum", "min": "Minimum", "mean": "Mean"}
+
+
+def z_projection(arr, idx: tuple, z: int, mode: str) -> np.ndarray:
+    """The projection of *arr* (any array-like indexed by a tuple, (..., Y, X)) along its leading axis *z*,
+    the other leading axes at *idx* (idx[z] is ignored): "max" / "min" keep the data type, "mean" is float32.
+    Plane by plane, so a memory-mapped or lazily read stack needs no more than two planes of memory."""
+    if mode not in ("max", "min", "mean"):
+        raise ValueError(f"unknown projection {mode!r}")
+    n = int(arr.shape[z])
+    pos = list(idx)
+    out = None
+    for k in range(n):
+        pos[z] = k
+        plane = np.asarray(arr[tuple(pos)])
+        if out is None:
+            out = plane.astype(np.float64) if mode == "mean" else plane.copy()
+        elif mode == "max":
+            np.maximum(out, plane, out=out)
+        elif mode == "min":
+            np.minimum(out, plane, out=out)
+        else:
+            out += plane
+    if mode == "mean":
+        out = (out / max(n, 1)).astype(np.float32)
+    return out
+
+
+@dataclass(frozen=True)
+class CropRect:
+    """A crop rectangle in image pixels (x right, y down; pixel (row, col) covers [col, col+1) x [row, row+1)):
+    its centre, width and height along its own axes, and its tilt in degrees (clockwise on the screen)."""
+    cx: float
+    cy: float
+    w: float
+    h: float
+    angle: float = 0.0
+
+    @staticmethod
+    def full(width: int, height: int) -> "CropRect":
+        return CropRect(width / 2.0, height / 2.0, float(width), float(height), 0.0)
+
+    def tilted(self) -> bool:
+        return abs(((self.angle + 180.0) % 360.0) - 180.0) > 1e-9
+
+    def axes(self) -> tuple[np.ndarray, np.ndarray]:
+        a = math.radians(self.angle)
+        return np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+
+    def corners(self) -> np.ndarray:
+        """(4, 2): top left, top right, bottom right, bottom left (in the rectangle's own frame)."""
+        ex, ey = self.axes()
+        c = np.array([self.cx, self.cy])
+        return np.array([c + sx * self.w / 2.0 * ex + sy * self.h / 2.0 * ey
+                         for sx, sy in ((-1, -1), (1, -1), (1, 1), (-1, 1))])
+
+    def local(self, x: float, y: float) -> tuple[float, float]:
+        """(u, v) of an image point in the rectangle's frame (centre at 0)."""
+        ex, ey = self.axes()
+        d = np.array([x - self.cx, y - self.cy])
+        return float(d @ ex), float(d @ ey)
+
+    def contains(self, x: float, y: float) -> bool:
+        u, v = self.local(x, y)
+        return abs(u) <= self.w / 2.0 and abs(v) <= self.h / 2.0
+
+    def replaced(self, **kw) -> "CropRect":
+        d = {"cx": self.cx, "cy": self.cy, "w": self.w, "h": self.h, "angle": self.angle}
+        d.update(kw)
+        d["w"], d["h"] = max(float(d["w"]), 1.0), max(float(d["h"]), 1.0)
+        d["angle"] = ((float(d["angle"]) + 180.0) % 360.0) - 180.0
+        return CropRect(**{k: float(v) for k, v in d.items()})
+
+    def output_size(self) -> tuple[int, int]:
+        return max(1, int(round(self.w))), max(1, int(round(self.h)))
+
+    def slices(self, width: int, height: int) -> tuple[slice, slice]:
+        """(rows, cols) of an untilted rectangle, rounded to whole pixels (halves up, so the slice is always
+        output_size() wide and high before clipping) and clipped to the image."""
+        ow, oh = self.output_size()
+        x0 = math.floor(self.cx - self.w / 2.0 + 0.5)
+        y0 = math.floor(self.cy - self.h / 2.0 + 0.5)
+        x1, y1 = x0 + ow, y0 + oh
+        x0, x1 = min(max(x0, 0), width), min(max(x1, 0), width)
+        y0, y1 = min(max(y0, 0), height), min(max(y1, 0), height)
+        return slice(y0, max(y1, y0)), slice(x0, max(x1, x0))
+
+    def output_shape(self, width: int, height: int) -> tuple[int, int]:
+        """(rows, cols) of crop_plane's result for an image of width x height, without computing it."""
+        if self.tilted():
+            ow, oh = self.output_size()
+            return oh, ow
+        rows, cols = self.slices(width, height)
+        if rows.stop > rows.start and cols.stop > cols.start:
+            return rows.stop - rows.start, cols.stop - cols.start
+        ow, oh = self.output_size()
+        return oh, ow
+
+
+def crop_plane(frame: np.ndarray, rect: CropRect | None) -> np.ndarray:
+    """*frame* (Y, X) cut to *rect*: an untilted one is a slice (clipped to the image, data type kept); a tilted
+    one is resampled straight, one output pixel per image pixel along its axes (bilinear, float32, 0 outside)."""
+    if rect is None:
+        return frame
+    h, w = frame.shape[:2]
+    if not rect.tilted():
+        rows, cols = rect.slices(w, h)
+        out = frame[rows, cols]
+        if out.size:
+            return out
+        ow, oh = rect.output_size()      # wholly outside the image: black, as a tilted rectangle there
+        return np.zeros((oh, ow) + frame.shape[2:], frame.dtype)
+    ow, oh = rect.output_size()
+    ex, ey = rect.axes()
+    u = np.arange(ow, dtype=np.float64) + 0.5 - ow / 2.0
+    v = np.arange(oh, dtype=np.float64) + 0.5 - oh / 2.0
+    uu, vv = np.meshgrid(u, v)
+    x = rect.cx + uu * ex[0] + vv * ey[0] - 0.5      # index space: the centre of pixel col is col + 0.5
+    y = rect.cy + uu * ex[1] + vv * ey[1] - 0.5
+    x0, y0 = np.floor(x).astype(np.int64), np.floor(y).astype(np.int64)
+    fx, fy = (x - x0).astype(np.float32), (y - y0).astype(np.float32)
+    src = np.asarray(frame, dtype=np.float32)
+    out = np.zeros((oh, ow), np.float32)
+    for dy, wy in ((0, 1.0 - fy), (1, fy)):
+        for dx, wx in ((0, 1.0 - fx), (1, fx)):
+            xi, yi = x0 + dx, y0 + dy
+            ok = (xi >= 0) & (xi < w) & (yi >= 0) & (yi < h)
+            out[ok] += (wy * wx)[ok] * src[yi[ok], xi[ok]]
+    return out
 
 
 # -----------------------------------------------------------------------------
@@ -246,9 +383,40 @@ def paint_overlays(img: QtGui.QImage, per_px: float | None, unit: str, scalebar:
     return out
 
 
+def paint_hint(p: QtGui.QPainter, text: str, w: float, color=(255, 205, 50)) -> None:
+    """A one-line hint centred at the top of a view (crop editing)."""
+    if not text:
+        return
+    p.save()
+    font = QtGui.QFont(p.font())
+    font.setPixelSize(12)
+    p.setFont(font)
+    fm = QtGui.QFontMetricsF(font)
+    text = fm.elidedText(text, Qt.ElideRight, max(w - 40.0, 60.0))
+    tw = fm.horizontalAdvance(text) if hasattr(fm, "horizontalAdvance") else fm.width(text)
+    box = QtCore.QRectF((w - tw) / 2.0 - 10.0, 8.0, tw + 20.0, fm.height() + 8.0)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QtGui.QColor(0, 0, 0, 175))
+    p.drawRoundedRect(box, 5.0, 5.0)
+    p.setPen(QtGui.QColor(*color))
+    p.drawText(box, int(Qt.AlignCenter), text)
+    p.restore()
+
+
 # -----------------------------------------------------------------------------
 # widgets
 # -----------------------------------------------------------------------------
+
+CROP_COLOR_2D = (255, 205, 50)
+# an "Edit in view" button that is on: in the colour of the crop handles, so it is plain that a drag edits the crop
+CROP_EDIT_STYLE = ("QToolButton:checked { background-color: rgb(255, 205, 50); color: black; "
+                   "border: 1px solid rgb(190, 145, 20); border-radius: 3px; padding: 2px 6px; }")
+CROP_HANDLE_2D = 4.5       # half side of a square handle (viewport pixels)
+CROP_HIT_2D = 9.0          # how near the mouse must be to take a handle
+CROP_STEM_2D = 26.0        # the tilt handle's distance from the top edge
+CROP_UNDO_2D = 100
+_CORNER_SIGNS = ((-1, -1), (1, -1), (1, 1), (-1, 1))   # CropRect.corners order
+_EDGE_SIGNS = ((0, -1), (1, 0), (0, 1), (-1, 0))       # top, right, bottom, left
 
 class ElidedLabel(QtWidgets.QLabel):
     """Single-line label that shortens its text instead of widening the window."""
@@ -320,6 +488,8 @@ class ImageView(QtWidgets.QGraphicsView):
     mouseMoved = QtCore.pyqtSignal(float, float)
     mouseLeft = QtCore.pyqtSignal()
     zoomChanged = QtCore.pyqtSignal(float)
+    cropChanged = QtCore.pyqtSignal(bool)        # the crop rectangle changed: True when settled (not mid-drag)
+    cropEditChanged = QtCore.pyqtSignal(bool)    # its handles shown / hidden
     stepRequested = QtCore.pyqtSignal(int)
     jumpRequested = QtCore.pyqtSignal(int)
     playRequested = QtCore.pyqtSignal()
@@ -344,6 +514,13 @@ class ImageView(QtWidgets.QGraphicsView):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
         self._press: QtCore.QPoint | None = None
+        self.crop: CropRect | None = None       # crop rectangle (image pixels): dims the rest, cuts exports
+        self.crop_edit = False                  # its handles shown and taking the mouse
+        self.crop_history: list[CropRect | None] = []
+        self._crop_hover = None
+        self._crop_drag = None
+        self._crop_press_rect: CropRect | None = None
+        self._crop_press_scene: QtCore.QPointF | None = None
 
     def image_size(self) -> tuple[int, int]:
         """(width, height) of the shown image in pixels, (0, 0) if none."""
@@ -352,13 +529,208 @@ class ImageView(QtWidgets.QGraphicsView):
         pix = self._item.pixmap()
         return pix.width(), pix.height()
 
+    # -- crop rectangle ---------------------------------------------------------------------
+
+    def set_crop(self, rect: CropRect | None, record: bool = True) -> None:
+        """Crop to *rect* (image pixels; None: no crop); *record*: undo_crop can bring back the one before."""
+        if rect == self.crop:
+            return
+        if record:
+            self._push_crop(self.crop)
+        self.crop = rect
+        if rect is None:
+            self.set_crop_edit(False)
+        self.viewport().update()
+        self.cropChanged.emit(True)
+
+    def set_crop_edit(self, on: bool) -> None:
+        on = bool(on and self.crop is not None)
+        if on == self.crop_edit:
+            return
+        self.crop_edit = on
+        self._crop_hover = None
+        self.viewport().setCursor(Qt.OpenHandCursor)
+        self.cropEditChanged.emit(on)
+        self.viewport().update()
+
+    def undo_crop(self) -> bool:
+        if not self.crop_history:
+            return False
+        self.crop = self.crop_history.pop()
+        if self.crop is None:
+            self.set_crop_edit(False)
+        self.viewport().update()
+        self.cropChanged.emit(True)
+        return True
+
+    def _push_crop(self, rect: CropRect | None) -> None:
+        if not self.crop_history or self.crop_history[-1] != rect:
+            self.crop_history.append(rect)
+            del self.crop_history[:-CROP_UNDO_2D]
+
+    def _crop_points(self) -> dict | None:
+        """The crop rectangle on the viewport: corners, edge middles, the tilt handle and its stem's foot."""
+        if self.crop is None or not self._has_image:
+            return None
+        pts = [self.mapFromScene(QtCore.QPointF(*c)) for c in self.crop.corners()]
+        pts = [QtCore.QPointF(p) for p in pts]
+        mids = [(pts[i] + pts[(i + 1) % 4]) / 2.0 for i in range(4)]       # top, right, bottom, left
+        up = mids[0] - (mids[0] + mids[2]) / 2.0
+        n = math.hypot(up.x(), up.y())
+        if n < 1e-9:
+            ex, ey = self.crop.axes()
+            up = QtCore.QPointF(float(-ey[0]), float(-ey[1]))
+            n = 1.0
+        tilt = mids[0] + up * (CROP_STEM_2D / n)
+        return {"corners": pts, "edges": mids, "tilt": tilt}
+
+    def _crop_hit(self, pos):
+        pts = self._crop_points()
+        if pts is None:
+            return None
+        pos = QtCore.QPointF(pos)
+
+        def near(p):
+            return math.hypot(pos.x() - p.x(), pos.y() - p.y()) <= CROP_HIT_2D
+
+        if near(pts["tilt"]):
+            return ("tilt",)
+        for i, p in enumerate(pts["corners"]):
+            if near(p):
+                return ("corner", i)
+        for i, p in enumerate(pts["edges"]):
+            if near(p):
+                return ("edge", i)
+        sp = self.mapToScene(pos.toPoint())
+        if self.crop.contains(sp.x(), sp.y()):
+            return ("inside",)
+        return None
+
+    def _resize_cursor(self, hit) -> Qt.CursorShape:
+        ex, ey = self.crop.axes()
+        sx, sy = _CORNER_SIGNS[hit[1]] if hit[0] == "corner" else _EDGE_SIGNS[hit[1]]
+        d = sx * ex + sy * ey
+        a = math.degrees(math.atan2(-d[1], d[0])) % 180.0
+        return [Qt.SizeHorCursor, Qt.SizeBDiagCursor, Qt.SizeVerCursor, Qt.SizeFDiagCursor][int(((a + 22.5) % 180) // 45)]
+
+    def _crop_set_cursor(self, hit) -> None:
+        if hit is None:
+            self.viewport().setCursor(Qt.OpenHandCursor)
+        elif hit[0] == "inside":
+            self.viewport().setCursor(Qt.SizeAllCursor)
+        elif hit[0] == "tilt":
+            self.viewport().setCursor(Qt.PointingHandCursor)
+        else:
+            self.viewport().setCursor(self._resize_cursor(hit))
+
+    def crop_hint(self) -> str:
+        if self._crop_drag is not None and self.crop is not None:
+            c = self.crop
+            if self._crop_drag[0] == "tilt":
+                return f"Tilt {c.angle:.1f}°  (Shift: steps of 15°)"
+            if self._crop_drag[0] == "inside":
+                return f"Centre x {c.cx:.1f}  y {c.cy:.1f} px"
+            return f"{c.w:.0f} × {c.h:.0f} px"
+        hit = self._crop_hover
+        if hit is None:
+            return ("Crop: drag a square handle to resize · the round handle to tilt · inside to move · "
+                    "outside: move the image · Ctrl+Z: undo")
+        return {"tilt": "Tilt handle: drag to turn the rectangle (Shift: steps of 15°)",
+                "corner": "Corner handle: drag to resize", "edge": "Edge handle: drag to move this edge",
+                "inside": "Inside: drag to move the rectangle"}[hit[0]]
+
+    def _paint_crop(self, p: QtGui.QPainter) -> None:
+        pts = self._crop_points()
+        if pts is None:
+            return
+        poly = QtGui.QPolygonF(pts["corners"])
+        outside = QtGui.QPainterPath()
+        outside.addRect(QtCore.QRectF(self.viewport().rect()))
+        inner = QtGui.QPainterPath()
+        inner.addPolygon(poly)
+        inner.closeSubpath()
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        p.fillPath(outside.subtracted(inner), QtGui.QColor(0, 0, 0, 165))
+        edit = self.crop_edit
+        hot = self._crop_drag if self._crop_drag is not None else self._crop_hover
+        inside = edit and hot is not None and hot[0] == "inside"
+        p.setPen(QtGui.QPen(QtGui.QColor(*CROP_COLOR_2D, 235 if edit else 140), 2.2 if inside else 1.4))
+        p.setBrush(Qt.NoBrush)
+        p.drawPolygon(poly)
+        if not edit:
+            return
+        p.setPen(QtGui.QPen(QtGui.QColor(*CROP_COLOR_2D, 200), 1.2))
+        p.drawLine(pts["edges"][0], pts["tilt"])
+        for kind, plist in (("corner", pts["corners"]), ("edge", pts["edges"])):
+            for i, q in enumerate(plist):
+                is_hot = hot is not None and hot[0] == kind and hot[1] == i
+                r = CROP_HANDLE_2D * (1.5 if is_hot else 1.0)
+                p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255) if is_hot else QtGui.QColor(20, 20, 20), 1.4))
+                p.setBrush(QtGui.QColor(*CROP_COLOR_2D))
+                p.drawRect(QtCore.QRectF(q.x() - r, q.y() - r, 2 * r, 2 * r))
+        is_hot = hot is not None and hot[0] == "tilt"
+        r = CROP_HANDLE_2D * (1.6 if is_hot else 1.1)
+        p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255) if is_hot else QtGui.QColor(20, 20, 20), 1.4))
+        p.setBrush(QtGui.QColor(*CROP_COLOR_2D))
+        p.drawEllipse(pts["tilt"], r, r)
+        paint_hint(p, self.crop_hint(), self.viewport().width(), CROP_COLOR_2D)
+
+    def _crop_drag_to(self, pos, shift: bool) -> None:
+        r0, kind = self._crop_press_rect, self._crop_drag
+        sp = self.mapToScene(pos)
+        if kind[0] == "inside":
+            d = sp - self._crop_press_scene
+            new = r0.replaced(cx=r0.cx + d.x(), cy=r0.cy + d.y())
+        elif kind[0] == "tilt":
+            a0 = math.atan2(self._crop_press_scene.y() - r0.cy, self._crop_press_scene.x() - r0.cx)
+            a1 = math.atan2(sp.y() - r0.cy, sp.x() - r0.cx)
+            angle = r0.angle + math.degrees(a1 - a0)
+            if shift:
+                angle = round(angle / 15.0) * 15.0
+            new = r0.replaced(angle=angle)
+        else:
+            sx, sy = _CORNER_SIGNS[kind[1]] if kind[0] == "corner" else _EDGE_SIGNS[kind[1]]
+            u, v = r0.local(sp.x(), sp.y())
+            ex, ey = r0.axes()
+            w, h, c = r0.w, r0.h, np.array([r0.cx, r0.cy])
+            if sx:
+                w = max(1.0, sx * u + r0.w / 2.0)
+                c = c + ex * sx * (w - r0.w) / 2.0
+            if sy:
+                h = max(1.0, sy * v + r0.h / 2.0)
+                c = c + ey * sy * (h - r0.h) / 2.0
+            new = r0.replaced(cx=c[0], cy=c[1], w=w, h=h)
+        if new != self.crop:
+            self.crop = new
+            self.cropChanged.emit(False)
+        self.viewport().update()
+
     def mousePressEvent(self, ev) -> None:
+        if self.crop_edit and ev.button() == Qt.LeftButton:
+            hit = self._crop_hit(ev.pos())
+            if hit is not None:
+                self._crop_drag, self._crop_press_rect = hit, self.crop
+                self._crop_press_scene = self.mapToScene(ev.pos())
+                self._press = None
+                ev.accept()
+                return
         on_item = any(it is not self._item and it.flags() & QtWidgets.QGraphicsItem.ItemIsMovable
                       for it in self.items(ev.pos()))
         self._press = ev.pos() if ev.button() == Qt.LeftButton and not on_item else None
         super().mousePressEvent(ev)
 
     def mouseReleaseEvent(self, ev) -> None:
+        if self._crop_drag is not None and ev.button() == Qt.LeftButton:
+            self._crop_drag_to(ev.pos(), bool(ev.modifiers() & Qt.ShiftModifier))
+            if self.crop != self._crop_press_rect:
+                self._push_crop(self._crop_press_rect)
+            self._crop_drag = self._crop_press_rect = self._crop_press_scene = None
+            self.cropChanged.emit(True)
+            self._crop_hover = self._crop_hit(ev.pos())
+            self._crop_set_cursor(self._crop_hover)
+            self.viewport().update()
+            ev.accept()
+            return
         super().mouseReleaseEvent(ev)
         if (self._press is not None and ev.button() == Qt.LeftButton and self._has_image
                 and (ev.pos() - self._press).manhattanLength() < 4):
@@ -428,7 +800,19 @@ class ImageView(QtWidgets.QGraphicsView):
         self.fit()
 
     def mouseMoveEvent(self, ev) -> None:
+        if self._crop_drag is not None:
+            self._crop_drag_to(ev.pos(), bool(ev.modifiers() & Qt.ShiftModifier))
+            ev.accept()
+            return
+        if self.crop_edit and not ev.buttons():
+            hit = self._crop_hit(ev.pos())
+            if hit != self._crop_hover:
+                self._crop_hover = hit
+                self._crop_set_cursor(hit)
+                self.viewport().update()
         super().mouseMoveEvent(ev)
+        if self.crop_edit and not ev.buttons() and self._crop_hover is not None:
+            self._crop_set_cursor(self._crop_hover)     # QGraphicsView may have set its own cursor
         if self._has_image:
             p = self.mapToScene(ev.pos())
             self.mouseMoved.emit(p.x(), p.y())
@@ -439,6 +823,12 @@ class ImageView(QtWidgets.QGraphicsView):
 
     def keyPressEvent(self, ev) -> None:
         k = ev.key()
+        if self.crop_edit and ev.matches(QtGui.QKeySequence.Undo):
+            self.undo_crop()
+            return
+        if self.crop_edit and k == Qt.Key_Escape:
+            self.set_crop_edit(False)
+            return
         if k in (Qt.Key_Left, Qt.Key_Right):
             self.stepRequested.emit(-1 if k == Qt.Key_Left else 1)
         elif k in (Qt.Key_Home, Qt.Key_End):
@@ -448,11 +838,21 @@ class ImageView(QtWidgets.QGraphicsView):
         else:
             super().keyPressEvent(ev)
 
+    def event(self, ev) -> bool:
+        if (ev.type() == QtCore.QEvent.ShortcutOverride and self.crop_edit
+                and (ev.matches(QtGui.QKeySequence.Undo) or ev.key() == Qt.Key_Escape)):
+            ev.accept()
+            return True
+        return super().event(ev)
+
     def drawForeground(self, painter: QtGui.QPainter, rect) -> None:
-        if not (self._has_image and self.show_scalebar and self.pixel_size):
+        if not self._has_image:
             return
         painter.save()
         painter.resetTransform()
         vp = self.viewport().rect()
-        paint_scalebar(painter, vp.width(), vp.height(), self.pixel_size / self.transform().m11(), self.unit)
+        if self.crop is not None:
+            self._paint_crop(painter)
+        if self.show_scalebar and self.pixel_size:
+            paint_scalebar(painter, vp.width(), vp.height(), self.pixel_size / self.transform().m11(), self.unit)
         painter.restore()

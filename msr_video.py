@@ -30,7 +30,8 @@ import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
 import msr_reader as mr
-from msr_widgets import IntensityMapper, composite_rgb, paint_overlays, qimage_to_rgb, render_rgb, rgb_to_qimage
+from msr_widgets import (IntensityMapper, composite_rgb, crop_plane, paint_overlays, qimage_to_rgb, render_rgb,
+                         rgb_to_qimage, z_projection)
 
 OUTPUT_RATES = (24, 25, 30, 50, 60, 100, 120)
 
@@ -186,6 +187,9 @@ class VideoSettings:
     lo: float = 0.0
     hi: float = 1.0
     layers: list = field(default_factory=list)  # composite: (stack, (r, g, b), lo, hi) per channel
+    projection: str = ""      # "max" | "min" | "mean": each frame is that projection over Z (not when Z is animated)
+    z_axis: int | None = None  # the leading axis of Z
+    crop: object = None       # msr_widgets.CropRect: only that rectangle (a tilted one straightened)
 
 
 class FrameRenderer:
@@ -215,14 +219,23 @@ class FrameRenderer:
             return f"z = {i * self.z_step:.3g} {self.z_unit}"
         return f"{self.letter} {i + 1}"
 
+    def plane(self, arr, idx: tuple) -> np.ndarray:
+        """The frame at *idx* as the 2D view shows it: the plane or its Z projection, cut to the crop rectangle."""
+        s = self.s
+        if s.projection and s.z_axis is not None and s.z_axis != s.axis and arr.shape[s.z_axis] > 1:
+            frame = z_projection(arr, idx, s.z_axis, s.projection)
+        else:
+            frame = np.asarray(arr[idx])
+        return crop_plane(frame, s.crop)
+
     def render(self, i: int) -> np.ndarray:
         idx = list(self.base)
         idx[self.s.axis] = i
         if self.layers:
-            rgb = composite_rgb([(np.asarray(a[tuple(idx)]), lo, hi, color) for a, color, lo, hi in self.layers],
+            rgb = composite_rgb([(self.plane(a, tuple(idx)), lo, hi, color) for a, color, lo, hi in self.layers],
                                 self.mappers)
         else:
-            rgb = render_rgb(np.asarray(self.arr[tuple(idx)]), self.s.lo, self.s.hi, self.s.lut, self.mapper)
+            rgb = render_rgb(self.plane(self.arr, tuple(idx)), self.s.lo, self.s.hi, self.s.lut, self.mapper)
         if self.s.scale > 1:
             f = int(round(self.s.scale))
             rgb = np.repeat(np.repeat(rgb, f, axis=0), f, axis=1)
@@ -350,7 +363,7 @@ class VideoExportDialog(QtWidgets.QDialog):
         form.addRow("Timing", timing)
 
         self.scale = QtWidgets.QComboBox()
-        h, w = stack.shape[-2:]
+        h, w = defaults.get("frame_hw") or stack.shape[-2:]     # frame_hw: the crop rectangle's output
         if max(h, w) > 1024:  # large images (mosaics): smaller videos
             for f, text in ((4, "¼"), (2, "½")):
                 if max(h, w) // f >= 256:

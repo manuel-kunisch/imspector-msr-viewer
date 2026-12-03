@@ -39,11 +39,12 @@ import numpy as np
 from PyQt5 import QtCore, QtGui, QtWidgets, sip
 from PyQt5.QtCore import Qt
 
-from msr_volume import (ALGORITHMS, DEFAULT_BUDGET, DEFAULT_MAX_DIM, LIGHT_EPS, MAX_CHANNELS, PRESETS, PREVIEW_MODES,
+from msr_volume import (ALGORITHMS, PROJECTIONS, DEFAULT_BUDGET, DEFAULT_MAX_DIM, LIGHT_EPS, MAX_CHANNELS, PRESETS, PREVIEW_MODES,
                         ROT_SPEED, SATURATED, SHADOW_BIAS, SHADOW_OFFSET, SHADOW_T_MIN, TF_EPS, WHEEL_STEP,
-                        ZOOM_RANGE, Camera,
+                        ZOOM_RANGE, CROP_KEEP_RTOL, Camera, CropBox, CropOverlay,
                         ChannelSettings, RenderSettings, ScaleBarGeometry, Volume, axes_tripod, box_edges,
-                        channel_gradient, channel_range, light_setup, load_volume, ranges_shared, ray_setup,
+                        channel_gradient, channel_range, crop_align, crop_face_drag, crop_from_tex, crop_move, crop_overlay, crop_tilt,
+                        light_setup, load_volume, ranges_shared, ray_setup,
                         rendered_channels, scalebar_geometry, scalebar_suffix, set_gradient_cancel, shadow_casters,
                         shadow_setup, z_scale_text)
 from msr_widgets import fmt_length, paint_scalebar
@@ -68,6 +69,11 @@ SLOW_FRAME_MS = 40.0       # full-quality frame time above which interactive pas
 FAST_FRAME_MS = 12.0       # ... below which interactive passes are rendered at full quality anyway
 SETTLE_MS = 200            # full-quality pass this long after the last change
 AXIS_COLORS = {"x": (235, 85, 85), "y": (95, 205, 95), "z": (95, 145, 255)}
+CROP_COLOR = (255, 205, 50)  # the crop box over the view
+CROP_HANDLE_R = 6.0        # radius of a crop box handle (logical pixels) ...
+CROP_HANDLE_HIT = 11.0     # ... and how near the mouse must be to take it
+CROP_DRAG_START = 3.0      # a tilt or move of the crop box starts after this many pixels (no tilt by a click)
+CROP_UNDO = 100            # crop box changes that undo_crop can take back
 NO_VOLUME_BG = (24 / 255, 24 / 255, 26 / 255)
 NO_CONTEXT = "The 3D view could not create an OpenGL context. It needs OpenGL 3.3 (3.0 at least)."
 
@@ -175,7 +181,7 @@ _FAR = 1e30   # "no clipping" for the near / far uniforms
 
 
 def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: bool = False,
-                    lit: tuple[bool, ...] = (), shadow: bool = False) -> str:
+                    lit: tuple[bool, ...] = (), shadow: bool = False, cropped: bool = False) -> str:
     """GLSL of the ray caster for *n* rendered channels and *algorithm* (per-channel code unrolled).
 
     *ranged*: the channels have boxes or near / far ranges of their own (msr_volume.channel_range),
@@ -183,9 +189,12 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
     3Dscript's lighting (msr_volume.render_cpu: normals N from a half-resolution gradient texture,
     after the loop ko * colour + (kd max(0, L.N) + ks max(0, H.N)^shininess) * tint); *shadow*: the
     light terms times the ray's opacity-weighted mean of the shadow texture (msr_volume.light_volume).
-    Not for "mip".  Without lighting the source is that of v0.7.1.
+    Not for the projections (PROJECTIONS).  *cropped*: every ray is trimmed to the crop box (u_crop maps
+    texture coordinates to the box, [-1, 1]^3: msr_volume.crop_from_tex).  Without lighting and crop box
+    the source is that of v0.7.1.
     """
-    mip, combined = algorithm == "mip", algorithm == "combined"
+    mip, combined = algorithm in PROJECTIONS, algorithm == "combined"
+    minip, mean = algorithm == "minip", algorithm == "mean"
     lit = tuple(bool(x) for x in lit)[:n] if not mip else ()
     lit = lit + (False,) * (n - len(lit)) if any(lit) else tuple(False for _ in range(n))
     shadow = bool(shadow and any(lit))
@@ -211,6 +220,8 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
             src.append("uniform sampler3D u_shadow;      // transmittance towards the light (light_volume)\n"
                        "uniform float u_shadowk;         // shadow strength\n"
                        "uniform vec3 u_shcells, u_shoff; // shadow cells per µm; SHADOW_OFFSET / grid")
+    if cropped:
+        src.append("uniform mat4 u_crop;             // texture -> crop box coordinates ([-1, 1]^3)")
     src.append(_FRAG_FUNCS.replace("{maxch}", str(MAX_CHANNELS)))
     src.append("void main() {")
     if n == 0:
@@ -244,9 +255,24 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
     }
     s0 = max(s0, u_clip0.x);
     s1 = min(s1, u_clip0.y);""")
+    if cropped:
+        src.append("""    {   // trimmed to the crop box
+        float c0, c1;
+        if (!slab((u_crop * vec4(u0, 1.0)).xyz, mat3(u_crop) * du, vec3(-1.0), vec3(1.0), c0, c1)
+                || min(s1, c1) <= max(s0, c0)) {
+            fragColor = vec4(u_bg, 1.0);
+            return;
+        }
+        s0 = max(s0, c0);
+        s1 = min(s1, c1);
+    }""")
     for c in ch:
-        src.append(f"    float best{c} = -1.0, vbest{c} = 0.0;" if mip else
-                   f"    vec3 color{c} = vec3(0.0);\n    float alpha{c} = 0.0;")
+        if mean:
+            src.append(f"    float vsum{c} = 0.0, nsum{c} = 0.0;")
+        elif mip:
+            src.append(f"    float best{c} = {'2.0' if minip else '-1.0'}, vbest{c} = 0.0;")
+        else:
+            src.append(f"    vec3 color{c} = vec3(0.0);\n    float alpha{c} = 0.0;")
         if lit[c]:
             src.append(f"    vec3 N{c} = vec3(0.0);" + (f"\n    float shade{c} = 0.0;" if shadow else ""))
     src.append("""    for (int k = 0; k < u_maxsteps; ++k) {
@@ -255,11 +281,16 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
         vec3 p = u0 + s * du;""")
     for c in ch:
         inside = f"s >= r0{c} && s < r1{c}" if ranged else ""
-        if mip:   # compare the clamped ramp (t^gamma is monotonic); the first maximum wins
+        if mean:
+            src.append(f"""        {f'if ({inside}) ' if inside else ''}{{
+            vsum{c} += textureLod(u_vol{c}, p, 0.0).r;
+            nsum{c} += 1.0;
+        }}""")
+        elif mip:   # compare the clamped ramp (t^gamma is monotonic); the first extremum wins
             src.append(f"""        {f'if ({inside}) ' if inside else ''}{{
             float v = textureLod(u_vol{c}, p, 0.0).r;
             float t = clamp((v - u_cmin{c}) * u_cscale{c}, 0.0, 1.0);
-            if (t > best{c}) {{ best{c} = t; vbest{c} = v; }}
+            if (t {'<' if minip else '>'} best{c}) {{ best{c} = t; vbest{c} = v; }}
         }}""")
         else:
             a = " + ".join(f"alpha{o}" for o in ch) if combined else f"alpha{c}"
@@ -286,17 +317,27 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
         }}""")
     # with ranges, a channel past the end of its range is finished too
     past = (lambda c: f" || s >= r1{c}") if ranged else (lambda c: "")
-    if mip:
+    if mean:
+        stop = ""
+    elif minip:
+        stop = " && ".join(f"(best{c} <= 0.0{past(c)})" for c in ch)
+    elif mip:
         stop = " && ".join(f"(best{c} >= 1.0{past(c)})" for c in ch)
     elif combined:
         stop = " + ".join(f"alpha{c}" for c in ch) + f" >= {SATURATED}"
     else:
         stop = " && ".join(f"(alpha{c} >= {SATURATED}{past(c)})" for c in ch)
-    src.append(f"        if ({stop}) break;\n    }}")
+    src.append(f"        if ({stop}) break;\n    }}" if stop else "    }")
     if mip:
         src.append("    vec3 outc = vec3(0.0);\n    float A = 0.0;")
         for c in ch:
-            src.append(f"""    if (best{c} >= 0.0) {{
+            if mean:
+                src.append(f"""    float best{c} = -1.0, vbest{c} = 0.0;
+    if (nsum{c} > 0.0) {{
+        vbest{c} = vsum{c} / nsum{c};
+        best{c} = clamp((vbest{c} - u_cmin{c}) * u_cscale{c}, 0.0, 1.0);
+    }}""")
+            src.append(f"""    if (best{c} {'<= 1.0' if minip else '>= 0.0'}) {{
         outc += u_weight{c} * lut(pow(best{c}, u_cgamma{c}), {c}.0);
         A += u_weight{c} * pow(clamp((vbest{c} - u_amin{c}) * u_ascale{c}, 0.0, 1.0), u_agamma{c});
     }}""")
@@ -324,19 +365,21 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
 
 def _uniform_names(n: int) -> list[str]:
     names = ["u_M", "u_size", "u_origin", "u_step", "u_alphacorr", "u_maxsteps", "u_bg", "u_dalpha", "u_lut",
-             "u_tex", "u_viewport", "u_L", "u_H", "u_gscale", "u_gtex", "u_shadow", "u_shadowk", "u_shcells", "u_shoff"]
+             "u_tex", "u_viewport", "u_L", "u_H", "u_gscale", "u_gtex", "u_shadow", "u_shadowk", "u_shcells", "u_shoff",
+             "u_crop"]
     for c in range(n):
         names += [f"u_{k}{c}" for k in ("vol", "cmin", "cscale", "cgamma", "amin", "ascale", "agamma", "weight",
                                         "lo", "hi", "clip", "grad", "ko", "kd", "ks", "shine", "tint")]
     return names
 
 
-def shadow_source(n: int, version: str = GLSL_330) -> str:
+def shadow_source(n: int, version: str = GLSL_330, cropped: bool = False) -> str:
     """GLSL of the shadow pass (msr_volume.light_volume) for *n* casting channels.
 
     Draws an atlas of the shadow volume's z slices (tiles of u_grid.x x u_grid.y, u_cols per row); each
     fragment is a cell centre q and marches towards the light: samples q + (bias + n + 0.5) * u_step
     inside the volume box, each channel adds weight * its opacity ramp inside its box, T *= 1 - min(sum, 1).
+    *cropped*: only samples inside the crop box (u_crop, as in fragment_source) cast shadows.
     """
     src = [f"""{version}
 // shadow pass of msr_volume: {n} casting channel(s)
@@ -348,6 +391,8 @@ uniform float u_zf;       // the box ends at w = z_fraction
 uniform float u_acorr;    // opacity correction of a step
 uniform int u_maxsteps;
 uniform vec4 u_depth;     // model depth of a texture point: dot(xyz, p) + w (near / far clipping)"""]
+    if cropped:
+        src.append("uniform mat4 u_crop;      // texture -> crop box coordinates ([-1, 1]^3)")
     for c in range(n):
         src.append(f"uniform sampler3D u_vol{c};\n"
                    f"uniform float u_amin{c}, u_ascale{c}, u_agamma{c}, u_weight{c};\n"
@@ -375,6 +420,8 @@ uniform vec4 u_depth;     // model depth of a texture point: dot(xyz, p) + w (ne
             vec3 p = q + t * u_step;
             float dep = dot(u_depth.xyz, p) + u_depth.w;
             float asum = 0.0;""")
+    if cropped:
+        src.append("""            if (any(greaterThan(abs((u_crop * vec4(p, 1.0)).xyz), vec3(1.0)))) continue;""")
     for c in range(n):
         src.append(f"""            if (all(greaterThanEqual(p, u_lo{c})) && all(lessThanEqual(p, u_hi{c}))
                     && dep >= u_dclip{c}.x && dep < u_dclip{c}.y) {{
@@ -392,7 +439,7 @@ uniform vec4 u_depth;     // model depth of a texture point: dot(xyz, p) + w (ne
 
 
 def _shadow_uniform_names(n: int) -> list[str]:
-    names = ["u_grid", "u_cols", "u_step", "u_zf", "u_acorr", "u_maxsteps", "u_depth"]
+    names = ["u_grid", "u_cols", "u_step", "u_zf", "u_acorr", "u_maxsteps", "u_depth", "u_crop"]
     for c in range(n):
         names += [f"u_{k}{c}" for k in ("vol", "amin", "ascale", "agamma", "weight", "lo", "hi", "dclip")]
     return names
@@ -488,7 +535,7 @@ class GLRenderer:
         self.max_tex2d = 4096             # GL_MAX_TEXTURE_SIZE, after initialize()
         # lighting: gradient textures per volume channel, the shadow volume (prepare) and its atlas
         self._grads: dict[int, tuple[np.ndarray, QtGui.QOpenGLTexture]] = {}
-        self._shadow_progs: dict[int, tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]] = {}
+        self._shadow_progs: dict[tuple, tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]] = {}
         self._shadow_tex = None
         self._shadow_fbo = None
         self._shadow_key = None           # (settings part, light part) of the shadow texture's content
@@ -497,7 +544,7 @@ class GLRenderer:
         self._shadow_cold = False         # ... which linked its program or allocated its images (not a steady time)
         self.shadow_error: str | None = None
         self._shadow_failed = None        # key of the last shadow pass that failed (not repeated)
-        self._shadow_link_failed: dict[int, str] = {}
+        self._shadow_link_failed: dict[tuple, str] = {}
         self.async_gradients = False      # True: gradients come from a worker; lit channels wait unlit (VolumeView)
         self._grad_failed: dict[int, tuple[int, str]] = {}   # volume channel -> (data id, message)
         self._pending, self._units_note, self._want_shadow = False, None, False   # light_notice, last frame
@@ -576,25 +623,28 @@ class GLRenderer:
         return prog, {name: prog.uniformLocation(name) for name in (names or _uniform_names(n))}
 
     def _program(self, n: int, algorithm: str, ranged: bool = False, lit: tuple[bool, ...] = (),
-                 shadow: bool = False) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
+                 shadow: bool = False, cropped: bool = False) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
         """The ray caster for *n* channels (*ranged*, *lit*, *shadow*: see fragment_source); RuntimeError
         if the driver cannot link it.
 
-        The first request for *n* unlit channels links every algorithm, so a driver problem shows
-        up as soon as that many channels are rendered; lit variants are linked one by one.  A
-        failed link is not retried.
+        The first request for *n* unlit, uncropped channels links 3Dscript's three algorithms, so a driver
+        problem shows up as soon as that many channels are rendered; lit, cropped and the other projection
+        variants are linked one by one.  A failed link is not retried.
         """
         ranged = bool(ranged and n)
-        lit = tuple(bool(x) for x in lit) if n and algorithm != "mip" and any(lit) else ()
+        cropped = bool(cropped and n)
+        lit = tuple(bool(x) for x in lit) if n and algorithm not in PROJECTIONS and any(lit) else ()
         shadow = bool(shadow and lit)
-        key = (n, algorithm if n else "", ranged, lit, shadow)
+        key = (n, algorithm if n else "", ranged, lit, shadow, cropped)
         if key not in self._programs and key not in self._failed:
-            keys = [key] if lit else ([(n, a, ranged, (), False) for a in ALGORITHMS] if n
-                                      else [(0, "", False, (), False)])
+            keys = ([key] if lit or cropped or algorithm not in ALGORITHMS[:3] else
+                    ([(n, a, ranged, (), False, False) for a in ALGORITHMS[:3]] if n
+                     else [(0, "", False, (), False, False)]))
             for k in keys:
                 if k not in self._programs and k not in self._failed:
                     try:
-                        self._programs[k] = self._link(fragment_source(n, k[1], self._glsl, ranged, k[3], k[4]), n)
+                        self._programs[k] = self._link(fragment_source(n, k[1], self._glsl, ranged, k[3], k[4],
+                                                                       k[5]), n)
                     except RuntimeError as exc:
                         self._failed[k] = str(exc)
         if key in self._failed:
@@ -702,7 +752,7 @@ class GLRenderer:
         what changes while the view moves (light direction, opacity): see prepare."""
         self._pending, self._units_note, self._want_shadow, self._wanted_lit = False, None, False, {}
         algorithm = settings.algorithm if settings.algorithm in ALGORITHMS else "independent"
-        if not active or volume is None or algorithm == "mip":
+        if not active or volume is None or algorithm in PROJECTIONS:
             return (), None, None
         wanted = [channels[i].lit() for i in active]
         self._wanted_lit = {i: id(volume.channels[i].data) for w, i in zip(wanted, active) if w}
@@ -737,11 +787,12 @@ class GLRenderer:
         base = (tuple(id(volume.channels[i].data) for i, *_ in casters),
                 tuple((tuple(float(v) for v in lo), tuple(float(v) for v in hi), float(near), float(far))
                       for _, lo, hi, near, far in casters),
-                sh.shape, sh.zf)
+                sh.shape, sh.zf, settings.crop_box is not None)
+        # the crop box goes with the light key: while it is dragged, a slow pass may lag behind (prepare)
         light = (tuple((float(channels[i].amin), float(channels[i].amax), float(channels[i].agamma),
                         float(channels[i].weight)) for i, *_ in casters),
                  tuple(round(float(v), 12) for v in sh.step), round(float(sh.alphacorr), 12), sh.max_steps,
-                 tuple(round(float(v), 9) for v in sh.depth) if clipped else ())
+                 tuple(round(float(v), 9) for v in sh.depth) if clipped else (), settings.crop_box)
         return tuple(lit), ls, ((base, light), sh, casters)
 
     def light_notice(self) -> str:
@@ -788,17 +839,17 @@ class GLRenderer:
             self._shadow_stale = True
             return
         try:
-            self._shadow_pass(volume, channels, sh, casters)
+            self._shadow_pass(volume, channels, sh, casters, settings.crop_box)
             if self._shadow_cold and self.shadow_ms > SHADOW_LIVE_MS and not interactive:
                 if self.shadow_ms < 4.0 * SHADOW_LIVE_MS:   # the steady time may be below the limit: measure it
-                    self._shadow_pass(volume, channels, sh, casters)
+                    self._shadow_pass(volume, channels, sh, casters, settings.crop_box)
                 else:                                       # far above it also when warm: no second pass
                     self._shadow_cold = False
             self._shadow_key, self._shadow_failed, self.shadow_error = key, None, None
         except Exception as exc:     # drawn without shadows; light_notice says why
             self._shadow_key, self._shadow_failed, self.shadow_error = None, key, str(exc)
 
-    def _shadow_pass(self, volume: Volume, channels: list[ChannelSettings], sh, casters) -> None:
+    def _shadow_pass(self, volume: Volume, channels: list[ChannelSettings], sh, casters, crop_box=None) -> None:
         """Render the shadow volume (shadow_source) into an atlas of its z slices and copy each slice into the
         3D texture (glCopyTexSubImage3D: both function tables have it; no 3D framebuffer attachments)."""
         gl = self.gl
@@ -835,16 +886,19 @@ class GLRenderer:
             fmt.setInternalTextureFormat(GL_RGBA8)
             fbo = self._shadow_fbo = QtGui.QOpenGLFramebufferObject(aw, ah, fmt)
         n = len(casters)
-        if n in self._shadow_link_failed:
-            raise RuntimeError(self._shadow_link_failed[n])
-        if n not in self._shadow_progs:
+        cm = crop_from_tex(volume, crop_box)
+        pk = (n, cm is not None)
+        if pk in self._shadow_link_failed:
+            raise RuntimeError(self._shadow_link_failed[pk])
+        if pk not in self._shadow_progs:
             cold = True
             try:
-                self._shadow_progs[n] = self._link(shadow_source(n, self._glsl), n, _shadow_uniform_names(n))
+                self._shadow_progs[pk] = self._link(shadow_source(n, self._glsl, cm is not None), n,
+                                                    _shadow_uniform_names(n))
             except RuntimeError as exc:
-                self._shadow_link_failed[n] = str(exc)
+                self._shadow_link_failed[pk] = str(exc)
                 raise
-        prog, loc = self._shadow_progs[n]
+        prog, loc = self._shadow_progs[pk]
         t0 = time.perf_counter()     # the pass itself (not a first link or allocation): SHADOW_LIVE_MS
         if not fbo.isValid() or not fbo.bind():
             raise RuntimeError(f"OpenGL could not create the {aw} x {ah} shadow image")
@@ -858,6 +912,8 @@ class GLRenderer:
             gl.glUniform1f(loc["u_acorr"], float(sh.alphacorr))
             gl.glUniform1i(loc["u_maxsteps"], int(sh.max_steps))
             gl.glUniform4f(loc["u_depth"], *[float(v) for v in sh.depth])
+            if cm is not None:
+                prog.setUniformValue(loc["u_crop"], QtGui.QMatrix4x4(*[float(v) for v in cm.ravel()]))
             for j, (i, lo, hi, near, far) in enumerate(casters):
                 cs, vs = channels[i], volume.channels[i].value_scale
                 self._textures[i].bind(j)
@@ -932,7 +988,8 @@ class GLRenderer:
                           and self._shadow_key is not None
                           and (self._shadow_key == shadow[0]
                                or (self._shadow_stale and self._shadow_key[0] == shadow[0][0])))
-        prog, loc = self._program(len(active), algorithm, not ranges_shared(ranges), lit, use_shadow)
+        cm = crop_from_tex(volume, settings.crop_box) if active else None
+        prog, loc = self._program(len(active), algorithm, not ranges_shared(ranges), lit, use_shadow, cm is not None)
         prog.bind()
         try:
             bg = [float(min(max(c, 0.0), 1.0)) for c in settings.background[:3]]
@@ -942,6 +999,8 @@ class GLRenderer:
             if active:
                 rs = ray_setup(camera, volume, w, h, settings.sampling, step_scale)
                 prog.setUniformValue(loc["u_M"], QtGui.QMatrix4x4(*[float(v) for v in rs.tex_from_pixel.ravel()]))
+                if cm is not None:
+                    prog.setUniformValue(loc["u_crop"], QtGui.QMatrix4x4(*[float(v) for v in cm.ravel()]))
                 gl.glUniform2f(loc["u_size"], float(w), float(h))
                 gl.glUniform2f(loc["u_origin"], 0.0, 0.0)
                 gl.glUniform1f(loc["u_step"], float(rs.step))
@@ -1186,6 +1245,29 @@ def _paint_message(p: QtGui.QPainter, text: str, w: float, h: float) -> None:
     p.drawText(box, int(Qt.AlignCenter | Qt.TextWordWrap), text)
 
 
+def _um(v: float, volume: Volume | None) -> str:
+    return fmt_length(float(v), volume.unit if volume is not None else "µm")
+
+
+def _paint_hint(p: QtGui.QPainter, text: str, w: float) -> None:
+    """A one-line hint at the top of the view (crop box editing)."""
+    if not text:
+        return
+    font = QtGui.QFont(p.font())
+    font.setPixelSize(12)
+    font.setBold(False)
+    p.setFont(font)
+    fm = QtGui.QFontMetricsF(font)
+    text = fm.elidedText(text, Qt.ElideRight, max(w - 40.0, 60.0))
+    tw = fm.horizontalAdvance(text) if hasattr(fm, "horizontalAdvance") else fm.width(text)
+    box = QtCore.QRectF((w - tw) / 2.0 - 10.0, 8.0, tw + 20.0, fm.height() + 8.0)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QtGui.QColor(0, 0, 0, 175))
+    p.drawRoundedRect(box, 5.0, 5.0)
+    p.setPen(QtGui.QColor(*CROP_COLOR))
+    p.drawText(box, int(Qt.AlignCenter), text)
+
+
 def _overlay_image(img: QtGui.QImage, camera: Camera, volume: Volume | None, settings: RenderSettings,
                    logical_w: float, logical_h: float) -> QtGui.QImage:
     """The overlays of a logical_w x logical_h view painted on *img*, scaled to its size."""
@@ -1286,6 +1368,8 @@ class VolumeView(QtWidgets.QOpenGLWidget):
     cameraChanged = QtCore.pyqtSignal()        # after a drag release, wheel, key, preset or set_volume
     glReady = QtCore.pyqtSignal(bool, str)     # GL initialised: ok, renderer description or error text
     lightNotice = QtCore.pyqtSignal(str)       # why lighting is not drawn as set ("" when it is): GLRenderer.light_notice
+    cropChanged = QtCore.pyqtSignal(bool)      # the crop box changed: True when settled (not in the middle of a drag)
+    cropEditChanged = QtCore.pyqtSignal(bool)  # the crop box's handles shown / hidden
 
     _KEYS = {Qt.Key_R, Qt.Key_Home, Qt.Key_F, Qt.Key_Left, Qt.Key_Right, Qt.Key_Up, Qt.Key_Down,
              Qt.Key_Plus, Qt.Key_Minus, Qt.Key_Equal}
@@ -1315,15 +1399,34 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         self._draw_error: str | None = None   # shown instead of the volume until the next settings / volume change
         self._full_ms = 0.0           # time of the last full-quality frame
         self._half_fbo: QtGui.QOpenGLFramebufferObject | None = None
+        # the last full-quality frame without its overlays, while the crop box is edited: a repaint that changes
+        # only the crop overlay (hover, Shift) draws it again instead of ray casting the volume (_update_overlay)
+        self._frame_fbo: QtGui.QOpenGLFramebufferObject | None = None
+        self._frame_ok = False
+        self._scene_dirty = True      # something but the crop overlay changed since the last paint (update())
         self._press: QtCore.QPointF | None = None
         self._press_camera: Camera | None = None
         self._mode = "rotate"
+        self.crop_edit = False        # the crop box's handles are shown and take the mouse (set_crop_edit)
+        # crop boxes before each change (undo_crop), each with the z scale it was set at
+        self.crop_history: list[tuple[CropBox | None, float]] = []
+        # (box, z scale) as the box was last set: a z scale change derives the shown box from it, so changing the
+        # z scale and back gives the same box again (z_scaled of a tilted box is not exactly invertible)
+        self._crop_src: tuple[CropBox | None, float] | None = None
+        self._crop_hover = None       # what the mouse is over: ("face", axis, sign), ("inside",) or None
+        self._crop_shift = False
+        self._crop_drag = None        # what is dragged (a _crop_hit) ...
+        self._crop_press_box: CropBox | None = None   # ... and the box when the drag began
+        self._crop_started = False
         self._auto_fit = True         # re-fit on resize until the user moves the view
         self._fit_state: tuple | None = None   # zoom and pan of the last automatic fit
         self._settle = QtCore.QTimer(self)
         self._settle.setSingleShot(True)
         self._settle.setInterval(SETTLE_MS)
         self._settle.timeout.connect(self.update)
+        # shadows computed for every frame also while the view moves (a 360° preview: frozen shadows would
+        # fall on the wrong side as the sample turns); else a slow shadow pass waits until the view settles
+        self.exact_shadows = False
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAcceptDrops(False)
         self.setMinimumSize(160, 120)
@@ -1351,6 +1454,13 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         if volume is not None and not same:
             self.camera.preset("3D", volume.extent, max(self.width(), 1), max(self.height(), 1))
             self._fitted()
+        if volume is not None and not (old is not None
+                                       and np.allclose(old.extent, volume.extent, rtol=CROP_KEEP_RTOL)):
+            self.crop_history.clear()   # boxes of another volume (also while the crop is off)
+            if self.settings.crop_box is not None:
+                self.settings.crop_box = CropBox.full(volume.extent)   # another box: the crop starts over
+            self._crop_src = (self.settings.crop_box, self.z_scale)
+            self.cropChanged.emit(True)
         self.cameraChanged.emit()
         self.update()
 
@@ -1393,7 +1503,12 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         volume = self.volume
         if k == self.z_scale and (volume is None or volume.z_scale == k):
             return
+        crop = self.settings.crop_box is not None and self.z_scale > 0
+        if crop:
+            self._crop_src = self._crop_entry(self.settings.crop_box)   # at the old z scale
         self.z_scale = k
+        if crop:
+            self.settings.crop_box = self._crop_at(self._crop_src)
         if volume is not None:
             w, h = max(self.width(), 1), max(self.height(), 1)
             before = Camera.base_um_per_px(volume.extent, w, h)
@@ -1406,6 +1521,8 @@ class VolumeView(QtWidgets.QOpenGLWidget):
                 self.camera.zoom = float(min(max(self.camera.zoom * r, ZOOM_RANGE[0]), ZOOM_RANGE[1]))
                 self.camera.pan = (float(self.camera.pan[0] * r), float(self.camera.pan[1] * r))
                 self._auto_fit = False
+        if crop:   # after volume.z_scale: the Crop group takes its ranges from the new extent
+            self.cropChanged.emit(True)
         self.cameraChanged.emit()
         self._draw_error = None
         self._burst()
@@ -1504,9 +1621,11 @@ class VolumeView(QtWidgets.QOpenGLWidget):
     def _context_lost(self) -> None:
         """Free the GL resources of a context that goes away (widget deleted or moved to another window)."""
         self.makeCurrent()
-        if self._half_fbo is not None:
-            sip.delete(self._half_fbo)
-            self._half_fbo = None
+        for name in ("_half_fbo", "_frame_fbo"):
+            if getattr(self, name) is not None:
+                sip.delete(getattr(self, name))
+                setattr(self, name, None)
+        self._frame_ok = False
         self.renderer.release()
         self.doneCurrent()
 
@@ -1550,7 +1669,7 @@ class VolumeView(QtWidgets.QOpenGLWidget):
 
     def _missing_gradients(self, volume: Volume | None) -> list[int]:
         """The lit channels shown whose lighting normals are not computed yet (and did not fail)."""
-        if volume is None or self.settings.algorithm == "mip":
+        if volume is None or self.settings.algorithm in PROJECTIONS:
             return []
         failed = {did for did, _ in self.renderer._grad_failed.values()}
         return [i for i in rendered_channels(self.channels, volume)
@@ -1618,9 +1737,20 @@ class VolumeView(QtWidgets.QOpenGLWidget):
             except Exception as exc:   # out of graphics memory etc.: show it instead of the volume
                 self._upload_error = f"The volume could not be shown: {exc}"
         volume = None if self._upload_error else self.volume
-        if self._draw_error is None:
+        fbo = self._frame_fbo
+        reuse = (not self._scene_dirty and self._frame_ok and self.crop_edit and volume is not None
+                 and self._draw_error is None and fbo is not None and (fbo.width(), fbo.height()) == (w, h)
+                 and self._press is None and not self._settle.isActive())
+        self._scene_dirty = False
+        if reuse:
+            self.renderer.blit(fbo.texture(), w, h)
+            self.last_pass = "cached"
+        elif self._draw_error is None:
+            self._frame_ok = False
             try:
                 self._draw(volume, w, h)
+                if self.last_pass == "full" and volume is not None and self.crop_edit:
+                    self._keep_frame(w, h)
             except Exception as exc:   # a shader the driver cannot link etc.: show it, never raise from paintGL
                 self._draw_error = f"The 3D view could not draw the volume: {exc}"
         p = QtGui.QPainter(self)
@@ -1629,6 +1759,8 @@ class VolumeView(QtWidgets.QOpenGLWidget):
             p.fillRect(self.rect(), _qcolor(NO_VOLUME_BG))
         paint_overlays(p, self.camera, volume, self.settings, self.width(), self.height(),
                        self._upload_error or self._draw_error or self._message)
+        if volume is not None and self.settings.crop_box is not None:
+            self._paint_crop(p)
         p.end()
 
     def _draw(self, volume: Volume | None, w: int, h: int) -> None:
@@ -1642,7 +1774,8 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         # gradients and the shadow volume, before any framebuffer of our own is bound (_draw_half); timed apart
         # from the frame (as _upload), so a one-time cost does not send the next interaction to coarse passes
         tp = time.perf_counter()
-        self.renderer.prepare(self.channels, self.settings, self.camera, volume, interactive)
+        self.renderer.prepare(self.channels, self.settings, self.camera, volume,
+                              interactive and not self.exact_shadows)
         t0 = time.perf_counter()
         if (t0 - tp) * 1000.0 > 0.5:
             self.prepare_ms = (t0 - tp) * 1000.0
@@ -1671,6 +1804,37 @@ class VolumeView(QtWidgets.QOpenGLWidget):
             if volume is not None:
                 self._full_ms = self.last_frame_ms
 
+    def _keep_frame(self, w: int, h: int) -> None:
+        """Copy the frame just drawn (before the overlays) for repaints of the crop overlay only."""
+        fbo = self._frame_fbo
+        if fbo is None or fbo.width() != w or fbo.height() != h:
+            if fbo is not None:
+                sip.delete(fbo)
+            fmt = QtGui.QOpenGLFramebufferObjectFormat()
+            fmt.setAttachment(QtGui.QOpenGLFramebufferObject.NoAttachment)
+            fmt.setInternalTextureFormat(GL_RGBA8)
+            fbo = self._frame_fbo = QtGui.QOpenGLFramebufferObject(w, h, fmt)
+        if not fbo.isValid() or not QtGui.QOpenGLFramebufferObject.hasOpenGLFramebufferBlit():
+            return
+        rect = QtCore.QRect(0, 0, w, h)
+        QtGui.QOpenGLFramebufferObject.blitFramebuffer(fbo, rect, None, rect)   # None: the widget's framebuffer
+        QtGui.QOpenGLFramebufferObject.bindDefault()
+        self._frame_ok = True
+
+    def update(self, *args) -> None:
+        """Draw again, ray casting the volume (_update_overlay redraws only the crop overlay)."""
+        self._scene_dirty = True
+        super().update(*args)
+
+    def repaint(self, *args) -> None:
+        self._scene_dirty = True
+        super().repaint(*args)
+
+    def _update_overlay(self) -> None:
+        """Draw again where only the crop box's overlay changed: the last frame is reused (an update() still
+        pending since the last paint draws the volume again all the same)."""
+        super().update()
+
     def _draw_half(self, volume: Volume, w: int, h: int, step: float = INTERACTIVE_STEP) -> None:
         """Interactive pass at half resolution (ray step *step*) through a framebuffer object, scaled up linearly."""
         hw, hh = max(1, w // 2), max(1, h // 2)
@@ -1695,6 +1859,189 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         self._settle.start()
         self.update()
 
+    # -- crop box ---------------------------------------------------------------------------
+
+    def set_crop_box(self, box: CropBox | None, record: bool = True) -> None:
+        """Crop to *box* (None: no crop box); *record*: the box before can be restored with undo_crop."""
+        old = self.settings.crop_box
+        if box == old:
+            return
+        if record:
+            self._push_crop(old)
+        self.settings.crop_box = box
+        self._crop_src = (box, self.z_scale)
+        if box is None:
+            self.set_crop_edit(False)
+        self._draw_error = None
+        self._burst()
+        self.cropChanged.emit(True)
+
+    def full_crop_box(self) -> CropBox | None:
+        """The crop box that holds the whole volume (untilted); None without a volume."""
+        return CropBox.full(self.volume.extent) if self.volume is not None else None
+
+    def set_crop_edit(self, on: bool) -> None:
+        """Show the crop box's handles and take the mouse for them (only while there is a crop box)."""
+        on = bool(on and self.settings.crop_box is not None)
+        if on == self.crop_edit:
+            return
+        self.crop_edit = on
+        self._crop_hover = None
+        self.setMouseTracking(on)
+        if self._press is None:
+            self.unsetCursor()
+        self.cropEditChanged.emit(on)
+        self.update()
+
+    def undo_crop(self) -> bool:
+        """Back to the crop box before the last change; False if there is none."""
+        if not self.crop_history:
+            return False
+        self._crop_src = self.crop_history.pop()
+        box = self.settings.crop_box = self._crop_at(self._crop_src)
+        if box is None:
+            self.set_crop_edit(False)
+        self._burst()
+        self.cropChanged.emit(True)
+        return True
+
+    def _crop_at(self, entry: tuple[CropBox | None, float]) -> CropBox | None:
+        """The box of a (box, z scale) entry at the current z scale."""
+        box, k = entry
+        return box if box is None or k == self.z_scale else box.z_scaled(self.z_scale / k)
+
+    def _crop_entry(self, box: CropBox | None) -> tuple[CropBox | None, float]:
+        """*box* (shown at the current z scale) as an entry: its source if it was derived from one."""
+        src = self._crop_src
+        if src is not None and self._crop_at(src) == box:
+            return src
+        return box, self.z_scale
+
+    def _push_crop(self, box: CropBox | None) -> None:
+        entry = self._crop_entry(box)
+        if not self.crop_history or self.crop_history[-1] != entry:
+            self.crop_history.append(entry)
+            del self.crop_history[:-CROP_UNDO]
+
+    def _crop_geometry(self) -> CropOverlay | None:
+        box = self.settings.crop_box
+        if box is None or self.volume is None or not self.volume.channels:
+            return None
+        return crop_overlay(self.camera, self.volume, box, self.width(), self.height())
+
+    def _crop_hit(self, pos: QtCore.QPointF):
+        """What the crop box has under *pos*: ("face", axis, sign), ("inside",) or None."""
+        geo = self._crop_geometry()
+        if geo is None:
+            return None
+        best = None
+        for axis, sign, x, y, depth, front in geo.handles:
+            d = math.hypot(pos.x() - x, pos.y() - y)
+            if d <= CROP_HANDLE_HIT:
+                key = (not front, d)
+                if best is None or key < best[0]:
+                    best = (key, ("face", axis, sign))
+        if best is not None:
+            return best[1]
+        if len(geo.hull) >= 3:
+            poly = QtGui.QPolygonF([QtCore.QPointF(float(x), float(y)) for x, y in geo.hull])
+            if poly.containsPoint(pos, Qt.OddEvenFill):
+                return ("inside",)
+        return None
+
+    def _face_cursor(self, axis: int, sign: int) -> Qt.CursorShape:
+        """A resize cursor along the face normal as the screen shows it."""
+        n = np.asarray(self.camera.rotation) @ (self.settings.crop_box.matrix()[:, axis] * sign)
+        if math.hypot(n[0], n[1]) < 0.25:
+            return Qt.SizeVerCursor
+        a = math.degrees(math.atan2(-n[1], n[0])) % 180.0      # screen y points down
+        return [Qt.SizeHorCursor, Qt.SizeBDiagCursor, Qt.SizeVerCursor, Qt.SizeFDiagCursor][int(((a + 22.5) % 180) // 45)]
+
+    def _crop_cursor(self, hit, shift: bool) -> None:
+        if hit is None:
+            self.unsetCursor()
+        elif hit[0] == "face":
+            self.setCursor(self._face_cursor(hit[1], hit[2]))
+        else:
+            self.setCursor(Qt.SizeAllCursor if shift else Qt.OpenHandCursor)
+
+    def _update_hover(self, pos: QtCore.QPointF, shift: bool) -> None:
+        hit = self._crop_hit(pos)
+        hover = (hit, shift)
+        if hover != (self._crop_hover, self._crop_shift):
+            self._crop_hover, self._crop_shift = hit, shift
+            self._crop_cursor(hit, shift)
+            self._update_overlay()
+
+    def crop_hint(self) -> str:
+        """What the mouse does at the crop box right now (shown in the view while editing)."""
+        if self._mode.startswith("crop-"):
+            box = self.settings.crop_box
+            if box is None:
+                return ""
+            if self._mode == "crop-face":
+                axis = self._crop_drag[1]
+                return f"{'xyz'[axis]} size {_um(box.size[axis], self.volume)}"
+            if self._mode == "crop-move":
+                return "Centre " + ", ".join(_um(v, self.volume) for v in box.center)
+            ax, ay, az = box.tilt_deg()
+            return f"Tilt x {ax:.1f}°  y {ay:.1f}°  z {az:.1f}°"
+        hit = self._crop_hover
+        if hit is None:
+            return ("Crop box: drag a handle to move that face · drag inside the box to tilt it, "
+                    "Shift-drag to move it · outside: turn the view · Ctrl+Z: undo")
+        if hit[0] == "face":
+            return f"Handle of the {'−+'[hit[2] > 0]}{'xyz'[hit[1]]} face: drag to move this face"
+        return "Shift-drag: move the box" if self._crop_shift else "Inside the box: drag to tilt it · Shift-drag to move it"
+
+    def _paint_crop(self, p: QtGui.QPainter) -> None:
+        """The crop box over the view: a faint outline, with its handles and a hint while editing."""
+        geo = self._crop_geometry()
+        if geo is None:
+            return
+        p.save()
+        p.setRenderHint(QtGui.QPainter.Antialiasing)
+        edit = self.crop_edit
+        dragging = self._mode.startswith("crop-")
+        hover = self._crop_hover if not dragging else (("inside",) if self._mode in ("crop-tilt", "crop-move")
+                                                       else ("face",) + tuple(self._crop_drag[1:]))
+        inside = edit and hover is not None and hover[0] == "inside"
+        if inside and len(geo.hull) >= 3:       # the whole box is the target: tint it
+            p.setPen(Qt.NoPen)
+            p.setBrush(QtGui.QColor(*CROP_COLOR, 38))
+            p.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(float(x), float(y)) for x, y in geo.hull]))
+        front_pen = QtGui.QPen(QtGui.QColor(*CROP_COLOR, 235 if edit else 110), 2.2 if inside else 1.4)
+        back_pen = QtGui.QPen(QtGui.QColor(*CROP_COLOR, 150 if edit else 60), 1.0, Qt.DashLine)
+        for a, b, front in geo.edges:
+            if not front and not edit:
+                continue
+            p.setPen(front_pen if front else back_pen)
+            p.drawLine(QtCore.QPointF(*geo.corners[a]), QtCore.QPointF(*geo.corners[b]))
+        if edit:
+            for axis, sign, x, y, depth, front in sorted(geo.handles, key=lambda t: -t[4]):   # far ones first
+                hot = hover is not None and hover[0] == "face" and hover[1] == axis and hover[2] == sign
+                r = CROP_HANDLE_R * (1.5 if hot else 1.0)
+                color = QtGui.QColor(*AXIS_COLORS["xyz"[axis]])
+                if hot:
+                    p.setPen(QtGui.QPen(QtGui.QColor(255, 255, 255), 2.0))
+                    p.setBrush(color)
+                elif front:
+                    p.setPen(QtGui.QPen(QtGui.QColor(20, 20, 20), 1.2))
+                    p.setBrush(color)
+                else:
+                    p.setPen(QtGui.QPen(color, 1.2))
+                    p.setBrush(Qt.NoBrush)
+                p.drawEllipse(QtCore.QPointF(x, y), r, r)
+                if hot:
+                    p.setPen(QtGui.QColor(255, 255, 255))
+                    f = QtGui.QFont(p.font())
+                    f.setPixelSize(11)
+                    f.setBold(True)
+                    p.setFont(f)
+                    p.drawText(QtCore.QPointF(x + r + 4.0, y - r - 2.0), f"{'−+'[sign > 0]}{'xyz'[axis]}")
+            _paint_hint(p, self.crop_hint(), self.width())
+        p.restore()
+
     # -- mouse and keys -------------------------------------------------------------------
 
     def mousePressEvent(self, ev) -> None:
@@ -1703,6 +2050,23 @@ class VolumeView(QtWidgets.QOpenGLWidget):
             return
         self._press = QtCore.QPointF(ev.localPos())
         self._press_camera = self.camera.copy()
+        hit = self._crop_hit(self._press) if self.crop_edit and ev.button() == Qt.LeftButton else None
+        if hit is not None:
+            self._crop_press_box = self.settings.crop_box
+            self._crop_drag = hit
+            self._crop_started = hit[0] == "face"       # a tilt / move starts after CROP_DRAG_START pixels
+            if hit[0] == "face":
+                self._mode = "crop-face"
+                self.setCursor(self._face_cursor(hit[1], hit[2]))
+            elif ev.modifiers() & Qt.ShiftModifier:
+                self._mode = "crop-move"
+                self.setCursor(Qt.SizeAllCursor)
+            else:
+                self._mode = "crop-tilt"
+                self.setCursor(Qt.ClosedHandCursor)
+            self.update()
+            ev.accept()
+            return
         self._mode = ("pan" if ev.button() == Qt.MiddleButton or ev.modifiers() & Qt.ShiftModifier
                       else "rotate")
         self._auto_fit = False
@@ -1711,11 +2075,42 @@ class VolumeView(QtWidgets.QOpenGLWidget):
 
     def mouseMoveEvent(self, ev) -> None:
         if self._press is None or self.volume is None:
+            if self.crop_edit and self.volume is not None and self._press is None:
+                self._update_hover(ev.localPos(), bool(ev.modifiers() & Qt.ShiftModifier))
+                ev.accept()
+                return
             super().mouseMoveEvent(ev)
             return
         d = ev.localPos() - self._press
         dx, dy = d.x(), d.y()
         start = self._press_camera
+        if self._mode.startswith("crop-"):
+            box = self._crop_press_box
+            if box is None:
+                return
+            if not self._crop_started:
+                if math.hypot(dx, dy) < CROP_DRAG_START:
+                    return
+                self._crop_started = True
+            if dx == 0.0 and dy == 0.0:
+                pass   # a click: the box as it was (a drag of 0 would still round its rotation)
+            elif self._mode == "crop-face":
+                _, axis, sign = self._crop_drag
+                box = crop_face_drag(box, start, self.volume.extent, self.width(), self.height(), axis, sign, dx, dy)
+            elif self._mode == "crop-move":
+                box = crop_move(box, start, self.volume.extent, self.width(), self.height(), dx, dy)
+            else:
+                if ev.modifiers() & (Qt.AltModifier | Qt.ControlModifier):   # one axis only
+                    if abs(dx) > abs(dy):
+                        dy = 0.0
+                    else:
+                        dx = 0.0
+                box = crop_tilt(box, dx, dy, start)
+            self.settings.crop_box = box
+            self.cropChanged.emit(False)
+            self.update()
+            ev.accept()
+            return
         if self._mode == "rotate":
             if ev.modifiers() & (Qt.AltModifier | Qt.ControlModifier):   # one axis only
                 if abs(dx) > abs(dy):
@@ -1736,10 +2131,28 @@ class VolumeView(QtWidgets.QOpenGLWidget):
             super().mouseReleaseEvent(ev)
             return
         self.mouseMoveEvent(ev)
+        crop = self._mode.startswith("crop-")
+        if crop and self.settings.crop_box != self._crop_press_box:
+            self._push_crop(self._crop_press_box)
+            self._crop_src = (self.settings.crop_box, self.z_scale)
         self._press = self._press_camera = None
+        self._mode, self._crop_drag, self._crop_press_box = "rotate", None, None
         self.unsetCursor()
         self._burst()
-        self.cameraChanged.emit()
+        if crop:
+            self.cropChanged.emit(True)
+            self._crop_hover = None
+            if self.crop_edit:
+                self._update_hover(ev.localPos(), bool(ev.modifiers() & Qt.ShiftModifier))
+        else:
+            self.cameraChanged.emit()
+
+    def leaveEvent(self, ev) -> None:
+        if self._crop_hover is not None and self._press is None:
+            self._crop_hover = None
+            self.unsetCursor()
+            self._update_overlay()
+        super().leaveEvent(ev)
 
     def wheelEvent(self, ev) -> None:
         steps = ev.angleDelta().y() / 120.0
@@ -1759,12 +2172,30 @@ class VolumeView(QtWidgets.QOpenGLWidget):
 
     def event(self, ev) -> bool:
         # keep the main window's single-key shortcuts (F, ...) from taking our keys while we have focus
-        if ev.type() == QtCore.QEvent.ShortcutOverride and self._handles(ev):
+        if ev.type() == QtCore.QEvent.ShortcutOverride and (
+                self._handles(ev) or (self.crop_edit and (ev.matches(QtGui.QKeySequence.Undo)
+                                                          or ev.key() == Qt.Key_Escape))):
             ev.accept()
             return True
         return super().event(ev)
 
+    def keyReleaseEvent(self, ev) -> None:
+        if self.crop_edit and ev.key() == Qt.Key_Shift and self._press is None:
+            self._update_hover(QtCore.QPointF(self.mapFromGlobal(QtGui.QCursor.pos())), False)
+        super().keyReleaseEvent(ev)
+
     def keyPressEvent(self, ev) -> None:
+        if self.crop_edit and ev.matches(QtGui.QKeySequence.Undo):
+            if self._press is None:   # not during a drag: its release records the box it started from
+                self.undo_crop()
+            ev.accept()
+            return
+        if self.crop_edit and ev.key() == Qt.Key_Escape:
+            self.set_crop_edit(False)
+            ev.accept()
+            return
+        if self.crop_edit and ev.key() == Qt.Key_Shift and self._press is None:
+            self._update_hover(QtCore.QPointF(self.mapFromGlobal(QtGui.QCursor.pos())), True)
         if not self._handles(ev) or self.volume is None:
             super().keyPressEvent(ev)
             return

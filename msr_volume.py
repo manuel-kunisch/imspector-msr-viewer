@@ -9,8 +9,9 @@ animating 3D/4D microscopy data using a natural-language-based syntax", Nature
 Methods 16:278-280, 2019; https://github.com/bene51/3Dscript), without the
 animation language.  Orthographic ray casting with per-channel transfer functions
 (intensity min/max/gamma for the colour, the same for the opacity), front-to-back
-compositing ("independent transparency", "combined transparency") or a maximum
-intensity projection, opacity correction for the sampling distance, and 3Dscript's
+compositing ("independent transparency", "combined transparency") or a maximum,
+minimum or mean intensity projection along the ray, an oblique crop box (CropBox),
+opacity correction for the sampling distance, and 3Dscript's
 mouse interaction (drag rotates about the screen axes, shift-drag moves, the wheel
 zooms about the cursor).
 
@@ -56,13 +57,16 @@ from typing import Any, Callable
 
 import numpy as np
 
-# rendering algorithms, in the order of 3Dscript's combo box
-ALGORITHMS = ("independent", "combined", "mip")
+# rendering algorithms: 3Dscript's, in the order of its combo box, then the minimum and mean intensity projections
+ALGORITHMS = ("independent", "combined", "mip", "minip", "mean")
 ALGORITHM_LABELS = {
     "independent": "Independent transparency",
     "combined": "Combined transparency",
     "mip": "Maximum intensity",
+    "minip": "Minimum intensity",
+    "mean": "Mean intensity",
 }
+PROJECTIONS = ("mip", "minip", "mean")   # projections along the ray: no depth, so no lighting or shadows
 # view presets of Camera.preset
 PRESETS = ("3D", "XY", "XZ", "YZ")
 # scale bar positions, in the order of 3Dscript's ordinals (Scalebar.Position): "object - *" is a bar of
@@ -103,6 +107,10 @@ SHADOW_MAX_STEPS = 4096          # cap on the steps of one march
 SHADOW_T_MIN = 1.0 / 512.0       # a march stops below this transmittance
 SHADOW_BIAS = 1.0                # steps a march skips first: a surface does not shadow itself
 SHADOW_OFFSET = 1.5              # a lookup moves this many shadow cells (their extent along the normal) outwards
+MIN_CROP_UM = 1e-3               # smallest edge of a crop box (model µm)
+# a crop box is kept for a volume whose extent differs by up to this much (the same stack loaded at another
+# resolution: binning rounds the extent up to whole binned voxels), as the view is kept
+CROP_KEEP_RTOL = 0.02
 
 
 # -----------------------------------------------------------------------------
@@ -190,6 +198,101 @@ class ChannelSettings:
         return replace(self)
 
 
+@dataclass(frozen=True)
+class CropBox:
+    """An oblique crop box (OsiriX's 3D crop): only what lies inside it is rendered.
+
+    Model space (µm, z times Volume.z_scale, origin at the volume centre): *center*; *size*: the edge
+    lengths along the box's own axes; *rotation*: those axes as the columns of a rotation matrix (model
+    space).  Immutable, so RenderSettings.copy can share it.  Rays are trimmed to it in the shader
+    (crop_from_tex), in render_cpu and in the shadow pass.
+    """
+    center: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    size: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    rotation: tuple[tuple[float, float, float], ...] = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
+
+    @staticmethod
+    def full(extent) -> "CropBox":
+        """The whole volume box, untilted."""
+        return CropBox(size=tuple(float(v) for v in _extent(extent)))
+
+    @staticmethod
+    def make(center, size, rotation) -> "CropBox":
+        """A box from array-likes; the rotation is made orthonormal, the sizes at least MIN_CROP_UM."""
+        r = _orthonormal(np.asarray(rotation, dtype=np.float64).reshape(3, 3))
+        return CropBox(tuple(float(v) for v in np.asarray(center, dtype=np.float64).reshape(3)),
+                       tuple(max(float(v), MIN_CROP_UM) for v in np.asarray(size, dtype=np.float64).reshape(3)),
+                       tuple(tuple(float(v) for v in row) for row in r))
+
+    def matrix(self) -> np.ndarray:
+        """(3, 3) rotation: column i is box axis i in model space."""
+        return np.asarray(self.rotation, dtype=np.float64)
+
+    def tilted(self) -> bool:
+        return not np.allclose(self.matrix(), np.eye(3), atol=1e-9)
+
+    def tilt_deg(self) -> tuple[float, float, float]:
+        """Euler angles (x, y, z) in degrees about the model axes: rotation = Rz(z) @ Ry(y) @ Rx(x)."""
+        m = self.matrix()
+        sy = -m[2, 0]
+        if abs(sy) > 1.0 - 1e-12:      # gimbal lock: only x -+ z is defined; z = 0
+            ay = math.copysign(90.0, sy)
+            ax = math.degrees(math.atan2(-m[1, 2], m[1, 1]))
+            return ax, ay, 0.0
+        ax = math.degrees(math.atan2(m[2, 1], m[2, 2]))
+        ay = math.degrees(math.asin(max(-1.0, min(1.0, sy))))
+        az = math.degrees(math.atan2(m[1, 0], m[0, 0]))
+        return ax, ay, az
+
+    def with_tilt(self, ax: float, ay: float, az: float) -> "CropBox":
+        return CropBox.make(self.center, self.size, _rot_z(az) @ _rot_y(ay) @ _rot_x(ax))
+
+    def with_(self, center=None, size=None, rotation=None) -> "CropBox":
+        return CropBox.make(self.center if center is None else center, self.size if size is None else size,
+                            self.matrix() if rotation is None else rotation)
+
+    def corners(self) -> np.ndarray:
+        """(8, 3) model points, indexed like _CORNERS (4 * ix + 2 * iy + iz)."""
+        return np.asarray(self.center) + (_CORNERS * np.asarray(self.size)) @ self.matrix().T
+
+    def box_from_model(self) -> np.ndarray:
+        """4x4: model point -> box coordinates, the box being [-1, 1]^3."""
+        r = self.matrix()
+        k = np.diag(2.0 / np.maximum(np.asarray(self.size, dtype=np.float64), MIN_CROP_UM))
+        m = np.eye(4)
+        m[:3, :3] = k @ r.T
+        m[:3, 3] = -(k @ r.T @ np.asarray(self.center, dtype=np.float64))
+        return m
+
+    def z_scaled(self, r: float) -> "CropBox":
+        """The box after z is stretched by *r* (a z scale change). Exact for an untilted box; a tilted box would
+        become a parallelepiped, so the faces across its thinnest axis (an oblique cut) are kept exactly, on the
+        same planes of the sample, and the other two axes are the nearest orthonormal pair in their plane."""
+        r = float(r)
+        if r == 1.0:
+            return self
+        s = np.diag([1.0, 1.0, r])
+        s_inv_t = np.diag([1.0, 1.0, 1.0 / r])
+        rot = self.matrix()
+        size = np.asarray(self.size, dtype=np.float64)
+        t = int(np.argmin(size))
+        others = [i for i in range(3) if i != t]
+        normal = s_inv_t @ rot[:, t]                 # a plane's normal maps with S^-T
+        n_len = float(np.linalg.norm(normal))
+        edges = s @ rot[:, others]                   # the edges in that plane map with S (and stay normal to it)
+        lengths = np.linalg.norm(edges, axis=0)
+        u, _, vt = np.linalg.svd(edges, full_matrices=False)
+        axes = np.zeros((3, 3))
+        axes[:, t] = normal / n_len
+        axes[:, others] = u @ vt                     # the orthonormal pair nearest to the stretched edges
+        if np.linalg.det(axes) < 0:
+            axes[:, t] *= -1.0
+        new_size = size.copy()
+        new_size[t] = size[t] / n_len
+        new_size[others] = size[others] * lengths
+        return CropBox.make(s @ np.asarray(self.center, dtype=np.float64), new_size, axes)
+
+
 @dataclass
 class RenderSettings:
     """Global rendering settings.
@@ -224,6 +327,7 @@ class RenderSettings:
     light_from: tuple[float, float, float] = LIGHT_FROM_DEFAULT     # towards the light (unit), see the docstring
     shadows: bool = False
     shadow_strength: float = 1.0                                    # 0 no shadow .. 1 full
+    crop_box: CropBox | None = None                                 # oblique crop box (None: none)
 
     def copy(self) -> "RenderSettings":
         return replace(self)
@@ -879,6 +983,21 @@ def channel_range(settings: RenderSettings, cs: ChannelSettings, volume: Volume,
     return lo, hi, near, far
 
 
+def crop_from_tex(volume: Volume, box: CropBox | None) -> np.ndarray | None:
+    """4x4: texture coordinates -> coordinates of the crop box *box*, which is [-1, 1]^3 there (None: no box).
+
+    Shared by the shader (u_crop), render_cpu and the shadow pass."""
+    if box is None:
+        return None
+    ext = _extent(volume.extent)
+    zf = _z_fraction(volume)
+    span = np.array([ext[0], ext[1], ext[2] / zf])
+    model = np.eye(4)
+    model[:3, :3] = np.diag(span)
+    model[:3, 3] = -span * np.array([0.5, 0.5, 0.5 * zf])
+    return box.box_from_model() @ model
+
+
 def ranges_shared(ranges: list[tuple[np.ndarray, np.ndarray, float, float]]) -> bool:
     """True if every channel_range is the same (the ray casters then skip the per-channel tests)."""
     lo, hi, near, far = ranges[0] if ranges else (None, None, None, None)
@@ -1081,8 +1200,8 @@ def light_volume(volume: Volume, channels: list[ChannelSettings], active: list[i
 
     From each cell centre q, samples q + (SHADOW_BIAS + n + 0.5) * step inside the volume box (the bias: the
     cell's own surface does not shadow it); each casting channel adds weight * its opacity ramp (with the
-    step's opacity correction) inside its box and its near / far range (depth = sh.depth . (p, 1)), and
-    T *= 1 - min(sum, 1), until T < SHADOW_T_MIN.  Rounded to 8 bits like the shader's texture.
+    step's opacity correction) inside its box and its near / far range (depth = sh.depth . (p, 1)) and inside
+    the crop box (RenderSettings.crop_box), and T *= 1 - min(sum, 1), until T < SHADOW_T_MIN.  Rounded to 8 bits like the shader's texture.
     """
     ds, hs, ws = sh.shape
     kk, jj, ii = np.meshgrid(np.arange(ds), np.arange(hs), np.arange(ws), indexing="ij")
@@ -1092,6 +1211,7 @@ def light_volume(volume: Volume, channels: list[ChannelSettings], active: list[i
     T = np.ones(q.shape[0])
     casters = shadow_casters(volume, channels, active, settings)
     shape = volume.shape
+    cm = crop_from_tex(volume, settings.crop_box)
     for n in range(sh.max_steps):
         t = SHADOW_BIAS + n + 0.5
         run = hit & (t < s1) & (T >= SHADOW_T_MIN)
@@ -1103,9 +1223,12 @@ def light_volume(volume: Volume, channels: list[ChannelSettings], active: list[i
         p = q[live] + t * sh.step
         asum = np.zeros(live.size)
         dep = None
+        kept = None if cm is None else np.all(np.abs(p @ cm[:3, :3].T + cm[:3, 3]) <= 1.0, axis=1)
         for i, lo, hi, near, far in casters:
             cs = channels[i]
             inside = np.all(p >= lo, axis=1) & np.all(p <= hi, axis=1)
+            if kept is not None:
+                inside &= kept
             if near > -math.inf or far < math.inf:
                 if dep is None:
                     dep = p @ sh.depth[:3] + sh.depth[3]
@@ -1156,6 +1279,127 @@ def box_edges(camera: Camera, volume: Volume, w: int, h: int,
                 if bin(a ^ b).count("1") == 1:   # corners differ in one coordinate: an edge
                     edges.add((a, b))
     return [((float(pts[a, 0]), float(pts[a, 1])), (float(pts[b, 0]), float(pts[b, 1]))) for a, b in sorted(edges)]
+
+
+# -----------------------------------------------------------------------------
+# crop box: overlay geometry and the mouse gestures of the 3D view
+# -----------------------------------------------------------------------------
+
+CROP_FACES = tuple((axis, sign) for axis in range(3) for sign in (-1, 1))   # (box axis, -1 | +1)
+
+
+@dataclass
+class CropOverlay:
+    """The crop box on the screen (output pixels): corners (8, 2) indexed like _CORNERS; edges (a, b, front),
+    front when one of its two faces faces the viewer; handles (axis, sign, x, y, depth, front) at the face
+    centres; hull: the box's outline (convex polygon, (k, 2))."""
+    corners: np.ndarray
+    edges: list[tuple[int, int, bool]]
+    handles: list[tuple[int, int, float, float, float, bool]]
+    hull: np.ndarray
+
+
+def _facing(camera: Camera, box: CropBox, axis: int, sign: int) -> bool:
+    """True if face (axis, sign) of *box* faces the viewer (its outward normal points out of the screen)."""
+    return float((np.asarray(camera.rotation, dtype=np.float64) @ box.matrix()[:, axis])[2]) * sign < -1e-9
+
+
+def _hull(points: np.ndarray) -> np.ndarray:
+    """Convex hull (counter-clockwise, monotone chain) of (n, 2) points."""
+    pts = sorted(set((float(x), float(y)) for x, y in points))
+    if len(pts) < 3:
+        return np.asarray(pts, dtype=np.float64).reshape(-1, 2)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return np.asarray(lower[:-1] + upper[:-1], dtype=np.float64)
+
+
+def crop_overlay(camera: Camera, volume: Volume, box: CropBox, w: float, h: float) -> CropOverlay:
+    """Where *box* is drawn in a w x h output (see CropOverlay)."""
+    ext = _extent(volume.extent)
+    pts = camera.project(box.corners(), ext, w, h)
+    edges = []
+    for a in range(8):
+        for k in range(3):
+            if (a >> (2 - k)) & 1:
+                continue
+            b = a | (1 << (2 - k))
+            i, j = (ax for ax in range(3) if ax != k)
+            si, sj = (1 if (a >> (2 - ax)) & 1 else -1 for ax in (i, j))
+            edges.append((a, b, _facing(camera, box, i, si) or _facing(camera, box, j, sj)))
+    r = box.matrix()
+    centers = np.array([np.asarray(box.center) + r[:, axis] * sign * box.size[axis] / 2.0
+                        for axis, sign in CROP_FACES])
+    hp = camera.project(centers, ext, w, h)
+    handles = [(axis, sign, float(hp[n, 0]), float(hp[n, 1]), float(hp[n, 2]), _facing(camera, box, axis, sign))
+               for n, (axis, sign) in enumerate(CROP_FACES)]
+    return CropOverlay(pts[:, :2], edges, handles, _hull(pts[:, :2]))
+
+
+def _um_per_screen_px(camera: Camera, extent, w: float, h: float) -> float:
+    return Camera.base_um_per_px(_extent(extent), w, h) / max(float(camera.zoom), 1e-12)
+
+
+def crop_face_drag(box: CropBox, camera: Camera, extent, w: float, h: float, axis: int, sign: int,
+                   dx: float, dy: float) -> CropBox:
+    """*box* with face (axis, sign) moved along its normal by the screen drag (dx, dy) pixels; the opposite
+    face stays.  A face that looks at the viewer (its normal nearly along the view) follows the vertical drag:
+    up pulls it towards the viewer."""
+    r = box.matrix()
+    n = r[:, axis] * sign
+    ns = np.asarray(camera.rotation, dtype=np.float64) @ n
+    d2 = ns[:2]
+    length = float(np.linalg.norm(d2))
+    mu = _um_per_screen_px(camera, extent, w, h)
+    if length >= 0.25:
+        t = (dx * d2[0] + dy * d2[1]) * mu / (length * length)
+    else:
+        t = (-dy if ns[2] < 0 else dy) * mu
+    size = np.asarray(box.size, dtype=np.float64).copy()
+    limit = 3.0 * float(np.linalg.norm(_extent(extent)))
+    new = min(max(size[axis] + t, MIN_CROP_UM), max(limit, size[axis]))
+    center = np.asarray(box.center) + n * (new - size[axis]) / 2.0
+    size[axis] = new
+    return box.with_(center=center, size=size)
+
+
+def crop_move(box: CropBox, camera: Camera, extent, w: float, h: float, dx: float, dy: float) -> CropBox:
+    """*box* moved with the mouse in the plane of the screen by (dx, dy) pixels."""
+    mu = _um_per_screen_px(camera, extent, w, h)
+    shift = np.asarray(camera.rotation, dtype=np.float64).T @ np.array([dx * mu, dy * mu, 0.0])
+    return box.with_(center=np.asarray(box.center) + shift)
+
+
+def crop_tilt(box: CropBox, dx: float, dy: float, camera: Camera) -> CropBox:
+    """*box* turned about its centre like the view by a drag of (dx, dy) pixels (Camera.rotate_by: about the
+    screen y and x axes, the front follows the mouse)."""
+    cr = np.asarray(camera.rotation, dtype=np.float64)
+    rs = _rot_y(-ROT_SPEED * dx) @ _rot_x(ROT_SPEED * dy)
+    return box.with_(rotation=cr.T @ rs @ cr @ box.matrix())
+
+
+def crop_align(box: CropBox, camera: Camera) -> CropBox:
+    """*box* turned so its axes are the screen axes (x right, y down, z into the screen), enlarged to hold the
+    box as it was: its front face is then parallel to the screen."""
+    rot = np.asarray(camera.rotation, dtype=np.float64).T
+    m = np.abs(rot.T @ box.matrix())
+    return box.with_(size=m @ np.asarray(box.size, dtype=np.float64), rotation=rot)
+
+
+def crop_untilted(box: CropBox) -> CropBox:
+    """*box* with its tilt removed (axes along the volume's), same centre and size."""
+    return box.with_(rotation=np.eye(3))
 
 
 def axes_tripod(camera: Camera, length: float = 40.0) -> list[tuple[str, tuple[float, float]]]:
@@ -1356,8 +1600,9 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
                camera: Camera, w: int, h: int, step_scale: float, out: np.ndarray, chunk: int = 32768) -> None:
     """Fill the hit pixels of *out* ((h * w, 3), background already set), in chunks of rays.
 
-    The samples of a ray start at the entry into the union of the channels' boxes;
-    a channel uses those within its own box and near / far range (channel_range).
+    The samples of a ray start at the entry into the union of the channels' boxes (trimmed to the crop box);
+    a channel uses those within its own box and near / far range (channel_range).  The projections
+    (PROJECTIONS) take the maximum, minimum or mean of the clamped colour ramp along the ray.
     """
     rs = ray_setup(camera, volume, w, h, settings.sampling, step_scale)
     m = rs.tex_from_pixel
@@ -1365,8 +1610,11 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
     ranges = [channel_range(settings, channels[i], volume, camera.zoom) for i in active]
     shared = ranges_shared(ranges)
     bg = out[0].copy()
-    mip = settings.algorithm == "mip"
-    wcomb = 1.0 if settings.algorithm == "combined" else 0.0
+    algo = settings.algorithm
+    mip = algo in PROJECTIONS     # a projection: no compositing, no lighting
+    wcomb = 1.0 if algo == "combined" else 0.0
+    cm = crop_from_tex(volume, settings.crop_box)
+    cdu = None if cm is None else cm[:3, :3] @ du
     chans = [channels[i] for i in active]
     datas = [volume.channels[i].data for i in active]
     flats = [d.reshape(-1) for d in datas]
@@ -1417,13 +1665,23 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
             a1 = np.where(hits, np.array([p[2] for p in per]), -np.inf)[:, ids].T
             s0, s1 = a0.min(axis=1), a1.max(axis=1)
         u0 = u0[ids]
+        if cm is not None:     # trimmed to the crop box
+            hit_c, c0, c1 = _slab(u0 @ cm[:3, :3].T + cm[:3, 3], cdu, -np.ones(3), np.ones(3))
+            s0, s1 = np.maximum(s0, c0), np.minimum(s1, c1)
+            keep = np.flatnonzero(hit_c & (s1 > s0))
+            if not keep.size:
+                continue
+            ids, u0, s0, s1 = ids[keep], u0[keep], s0[keep], s1[keep]
+            if a0 is not None:
+                a0, a1 = a0[keep], a1[keep]
         n = ids.size
         # samples k = 0, 1, ... with s0 + (k + 0.5) * step < s1, at most max_steps (as the shader loop)
         nsamp = np.clip(np.ceil((s1 - s0) / rs.step - 0.5), 0, rs.max_steps).astype(np.int64)
         done = nsamp == 0
-        if mip:
-            best = np.full((n, nch), -1.0)
+        if mip:     # maximum: best from -1 up; minimum: from 2 down; mean: sum and count
+            best = np.full((n, nch), 2.0 if algo == "minip" else -1.0)
             vbest = np.zeros((n, nch))
+            count = np.zeros((n, nch))
         else:
             color = np.zeros((n, nch, 3))
             alpha = np.zeros((n, nch))
@@ -1440,8 +1698,13 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
                 if mip:
                     sel, ps = (live, p) if inside is None else (live[inside], p[inside])
                     v = _trilinear(flats[c], shape, ps)
+                    if algo == "mean":
+                        vbest[sel, c] += v
+                        count[sel, c] += 1.0
+                        continue
                     t = np.clip((v - cs.cmin) / max(cs.cmax - cs.cmin, TF_EPS), 0.0, 1.0)
-                    upd = t > best[sel, c]           # first maximum wins (t^gamma is monotonic)
+                    # the first extremum wins (t^gamma is monotonic)
+                    upd = t < best[sel, c] if algo == "minip" else t > best[sel, c]
                     rays = sel[upd]
                     best[rays, c] = t[upd]
                     vbest[rays, c] = v[upd]
@@ -1476,7 +1739,14 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
             if wcomb and not mip:
                 done[live] = alpha[live].sum(axis=1) >= SATURATED
             else:
-                full = best[live] >= 1.0 if mip else alpha[live] >= SATURATED
+                if not mip:
+                    full = alpha[live] >= SATURATED
+                elif algo == "mean":
+                    full = np.zeros((live.size, nch), bool)
+                elif algo == "minip":
+                    full = best[live] <= 0.0
+                else:
+                    full = best[live] >= 1.0
                 if a0 is not None:                   # a channel past its range is finished too
                     full |= s[:, None] >= a1[live]
                 done[live] = full.all(axis=1)
@@ -1484,7 +1754,11 @@ def _cast_rays(volume: Volume, channels: list[ChannelSettings], active: list[int
             col = np.zeros((n, 3))
             a_sum = np.zeros(n)
             for c, cs in enumerate(chans):
-                got = best[:, c] >= 0.0
+                if algo == "mean":
+                    got = count[:, c] > 0.0
+                    vbest[got, c] /= count[got, c]
+                    best[got, c] = np.clip((vbest[got, c] - cs.cmin) / max(cs.cmax - cs.cmin, TF_EPS), 0.0, 1.0)
+                got = (best[:, c] <= 1.0) if algo == "minip" else (best[:, c] >= 0.0)
                 rc = best[got, c] if cs.cgamma == 1.0 else best[got, c] ** cs.cgamma
                 col[got] += cs.weight * _lut_lookup(luts[c], rc)
                 a_sum[got] += cs.weight * ramp(vbest[got, c], cs.amin, cs.amax, cs.agamma)

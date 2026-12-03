@@ -2,6 +2,55 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## v0.8.0 (2026-12-03): projections, a 360° video without a script, and a crop box
+
+- **2D: maximum, minimum and mean projection of a z-stack.** The Z row has a list next to the slider: *Z plane*
+  (as before), *Maximum projection*, *Minimum projection* or *Mean projection*, the brightest, darkest or mean
+  value of every pixel over all planes. Each channel is projected on its own and shown with its Min / Max, LUT
+  and composite colour as usual; the Z slider is off meanwhile, the other sliders (time, channels) still choose
+  the frame. Save view as PNG writes the projection (the file is named e.g. `…_maxZ.png`), Export video of a
+  timelapse writes the projection of every time point (a z sweep shows the planes). Projections are computed
+  plane by plane, so a large stack needs no second copy in memory, and the last ones are kept (up to 16, 512 MB),
+  so switching back is immediate. The mean is computed in floating point.
+- **3D: *Minimum intensity* and *Mean intensity* as rendering algorithms**, next to 3Dscript's three. Minimum
+  intensity draws the darkest value along each ray (a dark structure in bright tissue), mean intensity the mean
+  (an X-ray-like look); in the XY view they are the minimum and mean projection of the stack. As with *Maximum
+  intensity*, there is no lighting. Animation scripts name them as `minimum intensity` (−2) and `mean intensity`
+  (−3), an addition to 3Dscript's language; Record writes them.
+- **3D: a 360° video without a script.** *360° video…* in the 3D tab (also View ▸ 360° video of the 3D view…) turns
+  the view once about an axis of the screen, from the view as it is now, and writes it as MP4, PNG images or a
+  TIFF stack, like the animation window's Render, without a script. The dialog: the axis (X horizontal, Y
+  vertical, Z towards you) and the direction (+360° or −360°, with what the front does, e.g. "the front turns
+  to the left"), the frames and the frame rate (360 frames at 30 fps by default: one degree per frame, 12 s),
+  the size (the view's aspect kept unless unticked) and the file. Contrast, lighting, shadows, crop box,
+  background and overlays are those of the view; while the video is written, the view itself stays as it was. With a
+  crop box on, the turn is about the centre of the box, so a cropped region stays in the picture. *Preview*
+  plays the turn in the 3D view first, at the speed of the video (drawn as while you turn the view; frames it
+  cannot draw in time are left out), and puts the view back afterwards. The choices are kept for the next time.
+- **3D: a crop box you move, resize and tilt.** *Crop box* (3D tab, Crop) renders only what lies inside a box.
+  *Edit in view* shows round handles in the middle of its faces, coloured by the axis of the box (x red,
+  y green, z blue): drag one to move that face (the opposite face stays), drag inside the box to tilt it about
+  the centre (only after the mouse has moved 3 pixels, so a click does not tilt), Shift-drag inside to move it;
+  a drag outside the box turns the view as usual. The mouse over a handle enlarges it, rings it in white and
+  names it (e.g. "+x"), the box is tinted while the mouse is inside it, and a line at the top of the view says
+  what a drag does there (while dragging: the size, centre or tilt). The Crop group shows the box as numbers,
+  centre, size and tilt in x, y and z, which can be typed; *Undo* (Ctrl+Z in the view, 100 steps) returns to an
+  earlier box, *No tilt* removes the tilt and keeps centre and size, *Face the view* turns the box so its front
+  face is parallel to the screen (drag that face to slice perpendicular to the view), *Reset* is the whole
+  volume. The box is applied while each ray is cast on the graphics card (two planes per axis): the volume is
+  not loaded again, so the view follows the mouse without delay, on Windows and on macOS (OpenGL 4.1) alike.
+  What the box cuts away casts no shadow. The box is drawn in saved images, *Copy image*, animations (also
+  when changed during a preview) and 360° videos; its outline and handles are not. It follows *Z scale*, and
+  starts over on the whole volume when a stack of another size is shown. Esc leaves editing.
+- **2D: a crop rectangle.** View ▸ Crop rectangle (or *Crop rectangle* in the Display tab) shows only what lies
+  inside a rectangle, the rest of the image dimmed. *Edit in view*: square handles at the corners and edges
+  resize it, the round handle on its stem tilts it (Shift: steps of 15°), a drag inside moves it, a drag outside
+  moves the image as usual; the handle under the mouse is highlighted and a line at the top of the view says
+  what a drag does. Centre, width, height and tilt are shown and can be typed (in image pixels); *Undo*
+  (Ctrl+Z), *No tilt* and *Reset* as in 3D. Save view as PNG and Export video write only the rectangle; a
+  tilted one is straightened (resampled bilinearly, black outside the image). The rectangle is kept from frame
+  to frame and from stack to stack of the same size.
+
 ## v0.7.3 (2026-12-01): the z length runs from the first to the last plane
 
 - **Fixed: the z step was too small by one plane.** ImSpector records a z-stack's length as the scan range from

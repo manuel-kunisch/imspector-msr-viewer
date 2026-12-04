@@ -62,6 +62,7 @@ GL_RGBA8 = 0x8058
 GL_OUT_OF_MEMORY = 0x0505
 GL_UNPACK_ALIGNMENT = 0x0CF5
 GL_TEXTURE_3D, GL_MAX_TEXTURE_IMAGE_UNITS, GL_MAX_TEXTURE_SIZE = 0x806F, 0x8872, 0x0D33
+GL_VIEWPORT, GL_FRAMEBUFFER, GL_FRAMEBUFFER_BINDING = 0x0BA2, 0x8D40, 0x8CA6
 # free graphics memory, in KiB: NVIDIA (GL_NVX_gpu_memory_info) and AMD (GL_ATI_meminfo, 4 values)
 GL_GPU_MEMORY_DEDICATED_NVX, GL_GPU_MEMORY_AVAILABLE_NVX = 0x9047, 0x9049
 GL_TEXTURE_FREE_MEMORY_ATI = 0x87FC
@@ -584,6 +585,7 @@ class GLRenderer:
         self._uploaded: list[np.ndarray] = []
         self._lut = None
         self._lut_data = None
+        self._flush_fbo = None            # 1 x 1 target of _flush_deletes
         self.max_units = 16               # GL_MAX_TEXTURE_IMAGE_UNITS, after initialize()
         self.max_tex2d = 4096             # GL_MAX_TEXTURE_SIZE, after initialize()
         # lighting: gradient textures per volume channel, the shadow volume (prepare) and its atlas
@@ -1195,6 +1197,7 @@ class GLRenderer:
 
     def release_volume(self) -> None:
         """Delete the volume textures (and the gradient and shadow textures made from them)."""
+        deleted = bool(self._textures or self._grads or self._shadow_tex is not None)
         for t in self._textures:
             t.destroy()
         for _, t in self._grads.values():
@@ -1204,6 +1207,56 @@ class GLRenderer:
         self._textures, self._uploaded, self._grads, self._shadow_tex = [], [], {}, None
         self._shadow_key, self._shadow_stale, self._shadow_failed, self._grad_failed = None, False, None, {}
         self.shadow_error = None
+        if deleted:
+            self._flush_deletes()
+
+    def _flush_deletes(self) -> None:
+        """Have the driver free the textures just deleted, before anything else is uploaded.
+
+        Apple's OpenGL (on Metal) frees a deleted texture's memory only when the next draw call is submitted:
+        not at glFlush or glFinish, and not with a texture upload (an M1 Pro kept a deleted 1 GiB texture through
+        all of these; a draw of one pixel freed it).  Without this the volume shown would stay in the RAM while
+        the next one is uploaded, though the memory limit counts it as free.  One pixel is drawn into a
+        framebuffer of our own with the colour writes off; the framebuffer bound before and the viewport are
+        restored."""
+        gl = self.gl
+        if gl is None or self._copy is None or self._vao is None:
+            return
+        try:
+            ctx = QtGui.QOpenGLContext.currentContext()
+            prev = gl.glGetIntegerv(GL_FRAMEBUFFER_BINDING)
+            prev = int(prev[0] if isinstance(prev, (tuple, list)) else prev)
+            viewport = [int(v) for v in gl.glGetIntegerv(GL_VIEWPORT)]
+            if self._flush_fbo is None:
+                fmt = QtGui.QOpenGLFramebufferObjectFormat()
+                fmt.setAttachment(QtGui.QOpenGLFramebufferObject.NoAttachment)
+                fmt.setInternalTextureFormat(GL_RGBA8)
+                self._flush_fbo = QtGui.QOpenGLFramebufferObject(1, 1, fmt)
+            fbo = self._flush_fbo
+            if not fbo.isValid() or not fbo.bind():
+                return
+            prog, loc = self._copy
+            gl.glColorMask(False, False, False, False)
+            gl.glViewport(0, 0, 1, 1)
+            prog.bind()
+            gl.glActiveTexture(GL_TEXTURE0)
+            gl.glBindTexture(GL_TEXTURE_2D, 0)
+            gl.glUniform1i(loc["u_tex"], 0)
+            gl.glUniform2f(loc["u_viewport"], 1.0, 1.0)
+            self._vao.bind()
+            gl.glDrawArrays(GL_TRIANGLES, 0, 3)
+            self._vao.release()
+            prog.release()
+            gl.glColorMask(True, True, True, True)
+            if ctx is not None and prev == ctx.defaultFramebufferObject():
+                fbo.release()   # Qt's own bookkeeping of the bound framebuffer (a QOpenGLWidget's, or 0)
+            else:
+                gl.glBindFramebuffer(GL_FRAMEBUFFER, prev)
+            if len(viewport) == 4:
+                gl.glViewport(*viewport)
+            gl.glFinish()
+        except Exception:   # never let freeing memory stop a release
+            pass
 
     def release(self) -> None:
         """Delete every GL resource (the context must be current)."""
@@ -1218,12 +1271,14 @@ class GLRenderer:
             self._vbo.destroy()
         if self._shadow_fbo is not None:
             sip.delete(self._shadow_fbo)
+        if self._flush_fbo is not None:
+            sip.delete(self._flush_fbo)
         for prog, _ in (list(self._programs.values()) + list(self._shadow_progs.values())
                         + ([self._copy] if self._copy else [])):
             sip.delete(prog)
         self._programs, self._copy, self._vao, self._vbo, self._lut, self._lut_data = {}, None, None, None, None, None
         self._shadow_progs, self._shadow_fbo, self._shadow_link_failed = {}, None, {}
-        self._failed = {}
+        self._failed, self._flush_fbo = {}, None
         self.gl = None
 
 

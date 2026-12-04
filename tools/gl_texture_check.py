@@ -8,11 +8,13 @@ One R16_UNorm 3D texture of W x H x D, filled with RANDOM uint16 data, is upload
 random data any wrap or alias of addresses beyond 2 or 4 GiB changes the sums.  No window is shown
 (QOffscreenSurface); macOS gets the app's 4.1 core profile.  Needs about twice the texture size in free RAM.
 
-usage: python tools/gl_texture_check.py W H D [--corrupt] [--core]      (Windows / macOS / Linux)
+usage: python tools/gl_texture_check.py W H D [--corrupt] [--core] [--low-ram]   (Windows / macOS / Linux)
        e.g. 2048 2048 640 = 5 GiB, 2048 2048 320 = 2.5 GiB
 --corrupt: change one voxel past 4 GiB in the host copy after the upload (the last voxel of a smaller
 texture), so exactly one column of one chunk must mismatch (proves the check can fail).
 --core: a 4.1 core context also on Windows / Linux (needed with Mesa, whose default context lacks GLSL 3.30).
+--low-ram: no full host copy: each plane's data comes from its own seed, uploaded and checked again in slabs
+of 32 planes, so only the texture and one slab take RAM (a Mac's texture is in the RAM itself).
 One texture per run: for several at once, start several runs side by side.
 Prints one line "RESULT {json}": GL limits, upload time, GL errors and the number of wrong columns (0 = every
 voxel read back correctly).  On NVIDIA, nvidia-smi gives the graphics memory used before and after.
@@ -83,7 +85,8 @@ def errs():
 def main():
     w, h, d = (int(a) for a in sys.argv[1:4])
     corrupt = "--corrupt" in sys.argv
-    res = {"dims": [w, h, d], "GiB": round(w * h * d * 2 / 2**30, 3), "smi_start": smi()}
+    low = "--low-ram" in sys.argv
+    res = {"dims": [w, h, d], "GiB": round(w * h * d * 2 / 2**30, 3), "smi_start": smi(), "low_ram": low}
     app = QtGui.QGuiApplication(sys.argv[:1])
     fmt = QtGui.QSurfaceFormat.defaultFormat()
     if sys.platform == "darwin" or "--core" in sys.argv:   # as the app on macOS (msr_viewer.py _init_opengl)
@@ -104,12 +107,17 @@ def main():
         print("RESULT", json.dumps({**res, "fatal": "a side exceeds GL_MAX_3D_TEXTURE_SIZE"}), flush=True)
         return
     res["renderer"] = gl32.glGetString(0x1F01).decode() + " | " + gl32.glGetString(0x1F02).decode()
-    t0 = time.perf_counter()
-    arr = np.empty((d, h, w), np.uint16)
-    rng = np.random.default_rng(12345)
-    for z in range(d):
-        arr[z] = rng.integers(0, 65536, size=(h, w), dtype=np.uint16)
-    res["fill_s"] = round(time.perf_counter() - t0, 1)
+    def plane(z):   # --low-ram: each plane from its own seed, so a check can make it again
+        return np.random.default_rng([12345, z]).integers(0, 65536, size=(h, w), dtype=np.uint16)
+
+    arr = None
+    if not low:
+        t0 = time.perf_counter()
+        arr = np.empty((d, h, w), np.uint16)
+        rng = np.random.default_rng(12345)
+        for z in range(d):
+            arr[z] = rng.integers(0, 65536, size=(h, w), dtype=np.uint16)
+        res["fill_s"] = round(time.perf_counter() - t0, 1)
     tex = QtGui.QOpenGLTexture(QtGui.QOpenGLTexture.Target3D)
     tex.setFormat(QtGui.QOpenGLTexture.R16_UNorm)
     tex.setSize(w, h, d)
@@ -117,18 +125,35 @@ def main():
     tex.allocateStorage(QtGui.QOpenGLTexture.Red, QtGui.QOpenGLTexture.UInt16)
     gl32.glPixelStorei(0x0CF5, 1)
     t0 = time.perf_counter()
-    tex.setData(QtGui.QOpenGLTexture.Red, QtGui.QOpenGLTexture.UInt16, sip.voidptr(arr.ctypes.data, arr.nbytes))
-    gl32.glFinish()
-    res["upload_s"] = round(time.perf_counter() - t0, 3)
+    if low:   # slabs of CH planes (sub-image uploads); the time to make the data is left out
+        fill = 0.0
+        for z0 in range(0, d, CH):
+            z1 = min(d, z0 + CH)
+            t1 = time.perf_counter()
+            slab = np.stack([plane(z) for z in range(z0, z1)])
+            fill += time.perf_counter() - t1
+            tex.setData(0, 0, z0, w, h, z1 - z0, QtGui.QOpenGLTexture.Red, QtGui.QOpenGLTexture.UInt16,
+                        sip.voidptr(slab.ctypes.data, slab.nbytes))
+        del slab
+        gl32.glFinish()
+        res["fill_s"] = round(fill, 1)
+        res["upload_s"] = round(time.perf_counter() - t0 - fill, 3)
+    else:
+        tex.setData(QtGui.QOpenGLTexture.Red, QtGui.QOpenGLTexture.UInt16, sip.voidptr(arr.ctypes.data, arr.nbytes))
+        gl32.glFinish()
+        res["upload_s"] = round(time.perf_counter() - t0, 3)
     tex.setMinMagFilters(QtGui.QOpenGLTexture.Linear, QtGui.QOpenGLTexture.Linear)
     tex.setWrapMode(QtGui.QOpenGLTexture.ClampToEdge)
     res["err_upload"] = errs()
     res["allocated"] = bool(tex.isStorageAllocated())
     res["smi_after_upload"] = smi()
+    bad_voxel = None
     if corrupt:   # host copy differs from the GPU copy at one voxel past 4 GiB (or the last voxel)
-        flat = arr.reshape(-1)
-        k = min(flat.size - 1, (4 << 30) // 2 + 12345)
-        flat[k] ^= 0x5A5A
+        k = min(w * h * d - 1, (4 << 30) // 2 + 12345)
+        if low:
+            bad_voxel = divmod(k, w * h)   # (plane, index in the plane), changed as the check makes the plane
+        else:
+            arr.reshape(-1)[k] ^= 0x5A5A
         res["corrupted_voxel_index"] = k
     prog = QtGui.QOpenGLShaderProgram()
     assert prog.addShaderFromSourceCode(QtGui.QOpenGLShader.Vertex, VERT)
@@ -152,9 +177,19 @@ def main():
         prog.setUniformValue("u_z1", int(z1))
         gl32.glDrawArrays(0x0004, 0, 3)
         gl32.glReadPixels(0, 0, w, h, 0x1908, 0x1406, out.ctypes.data)
-        blk = arr[z0:z1]
-        s = blk.sum(axis=0, dtype=np.int64)
-        ws = np.tensordot(wts[z0:z1], blk.astype(np.float64), axes=(0, 0))
+        if low:   # plane by plane: no float64 copy of the chunk
+            s = np.zeros((h, w), np.int64)
+            ws = np.zeros((h, w), np.float64)
+            for z in range(z0, z1):
+                p = plane(z)
+                if bad_voxel is not None and bad_voxel[0] == z:
+                    p.reshape(-1)[bad_voxel[1]] ^= 0x5A5A
+                s += p
+                ws += wts[z] * p
+        else:
+            blk = arr[z0:z1]
+            s = blk.sum(axis=0, dtype=np.int64)
+            ws = np.tensordot(wts[z0:z1], blk.astype(np.float64), axes=(0, 0))
         m = (out[..., 0] != s) | (out[..., 1] != s) | (out[..., 2] != ws)
         nb = int(m.sum())
         if nb:

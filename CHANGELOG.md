@@ -15,7 +15,16 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   limit (512 M voxels per channel, 1 G in all) was the app's own, not OpenGL's.
 - Animations over the time points of a time-lapse keep the interactive volume and one time point in memory
   (before: also the previous time point), and leave out a time point that does not fit in the free RAM.
-- `tools/gl_texture_check.py`: checks how large a 3D texture OpenGL holds on a computer, voxel by voxel.
+- `tools/gl_texture_check.py`: checks how large a 3D texture OpenGL holds on a computer, voxel by voxel;
+  `--low-ram` needs only the texture itself in the RAM (no full copy of the data), for Macs.
+- **Checked on a Mac** (M1 Pro, 16 GB, macOS 27): Apple's OpenGL holds single 3D textures of 1 to 5 GiB (also
+  past 4 GiB) and several together, every voxel read back correctly; its limit is 2048 voxels per side, not a
+  size in bytes. A texture takes its own size in the RAM, no copy besides the volume's. Auto (70 % of half the
+  free RAM) keeps the Mac from swapping; a fixed limit of twice Auto loads and turns a 2.5 GB stack at full
+  resolution, with the memory pressure at "warn" and about 1 GB swapped out.
+- macOS: the textures of a volume that is replaced or released are now freed at once. Apple's OpenGL frees a
+  deleted texture only at the next draw call, so the old volume stayed in the RAM while the next one was
+  uploaded (and while a time point of an animation was loaded), though the memory limit counts it as free.
 - **An unknown axis (Q) can be declared z or time** in Tools ▸ Calibration, e.g. the z scan of an adaptive
   optics script, which ImSpector records as "Python Ax" without a unit: *'Python Ax' (36) is: Z slices* turns
   Q into Z with the step from its recorded length (35 over 36 planes: 1 µm), so the 3D view, projections and

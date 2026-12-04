@@ -432,7 +432,10 @@ that does not fit in the free RAM is left out (the status bar says so). Up to v0
 2 GB (512 M voxels per channel, 1 G in all); OpenGL itself has no such limit: on an RTX 5070 single 3D textures
 of up to 8 GB, and several of 10 GB together, were checked voxel by voxel (`tools/gl_texture_check.py` checks
 one), and a 5.4 GB stack turns smoothly at full resolution (8–9 ms per frame while dragging, 16–23 ms with
-lighting).
+lighting). On a Mac (M1 Pro, 16 GB) single textures of 1 to 5 GiB, also past 4 GiB, and two of 2 GiB together
+read back correctly; a texture takes its own size in the RAM, no more. Auto stays clear of swapping there; a
+fixed 4 GB loaded a 2.5 GB stack at full resolution (about 28 ms per frame while dragging with *Fast*, 100–120 ms
+for a full-quality frame), with the memory pressure at "warn" and about 1 GB swapped out.
 
 Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ) and
 perspective projection.

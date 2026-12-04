@@ -2,7 +2,7 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
-## Unreleased (0.8.3): mosaics of ImSpector Pro 7.2.5, mosaic notice
+## Unreleased (0.8.3): mosaics of ImSpector Pro 7.2.5, the channels of a tile together, a mosaic notice
 
 - **ImSpector Pro 7.2.5 files are read from their header again**, not by the structure scan. Their stack header
   holds a list the 7.6 files leave empty: the laser power of every plane of a z power ramp (*xyz-Table
@@ -19,12 +19,14 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   settings, other detectors. Stacks of one scan up to a second apart count as acquired together (the channels of
   a tile can be written in the next second). Of 589 files checked, 143 (many of them backup copies) now export
   their channels together.
-- **A mosaic file says so when it opens**: the status bar names the grid, the channels and where the tiles are;
-  the fused mosaics come first in the file list and the single tiles are in a collapsed *Tiles* group instead
-  of a long list of single stacks. A tile's label gives its channel and position (*S2  PMT P_6 · tile x0
-  y0*), a mosaic's its channel (*Mosaic 10 × 3  P_1 (PMT:0:0)*). A file recorded as a mosaic whose tiles are
-  not recognised gets a warning. Composite (C) on a tile merges the channels of that tile, no longer all tiles
-  of the same size.
+- **A mosaic file says so when it opens, and the channels of a tile stay together** (every ImSpector Pro 7
+  version, e.g. also a 7.6.4 mosaic of 4 × 4 tiles with 3 channels): the status bar names the grid, the channels
+  and where the tiles are; the fused mosaics, one per channel (*Mosaic 4 × 4  630/40*), come first in the file
+  list, and the single tiles are in a collapsed *Tiles* group, tile by tile with the channels of a tile next to
+  each other (*S10  PMT 450/50 · x1 y1*), instead of a long list of single stacks in file order (all tiles of
+  one channel, then the next). Composite (C) on a tile merges the channels of that tile (450/50, 510/20 and
+  630/40 of x1 y1), no longer every stack of the same size: before, all 48 tiles of that mosaic. A file recorded
+  as a mosaic whose tiles are not recognised gets a warning.
 
 ## v0.8.2 (2026-12-04): 3D volumes larger than the 3D texture size at full resolution, as bricks
 

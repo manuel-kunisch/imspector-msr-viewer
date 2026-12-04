@@ -195,7 +195,9 @@ stack times a second apart.
 **Channel loop.** Every multi-channel PMT scan of ImSpector Pro 7 (7.2.5, 7.3.6, 7.6.4 checked) records a loop
 named after the detector device, `PMT Z`, with one index per channel (count = channels; source names
 `PMT - PMT [450/50] `, `PMT - PMT [630/40] `). It is not a position: stacks that differ only in it are the
-channels of one scan.
+channels of one scan. Multi-channel mosaics of 7.6.4 name their tiles like 7.2.5, the channel first:
+`PMT - PMT [630/40 - xyz-Table[0] - xyz-Table[0]]` (a 4 × 4 mosaic with the channels 450/50, 510/20 and 630/40:
+loops `PMT Z` (3), `xyz-Table X` (4), `xyz-Table Y` (4); single-channel mosaics: `PMT - xyz-Table[0] - xyz-Table[0]`).
 
 In the sample (3 × 3 tiles of 512 × 512 × 22, 0.7886 µm/px, 10 % overlap) the tiles fit together with stage
 +X to the right and stage +Y up (row 0 at the top): of the eight ways to map the stage axes onto the image,

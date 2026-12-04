@@ -25,7 +25,8 @@ directly. No ImSpector needed.
 
 
 > **v0.8.2, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
-> scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
+> scanner timelapse, compressed files, mosaics of z-stacks with up to 3 channels) and 7.2.5 files (a 3D mosaic
+> of 2 channels); the reader also reads the headers of 7.3.6 files. Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ![The viewer with a two-channel z-stack in the 3D view, both channels merged by Composite](docs/3d_view.png)
@@ -34,10 +35,11 @@ directly. No ImSpector needed.
 
 - Drag & drop `.msr` files or folders into the viewer, also files saved compressed by ImSpector
 - Overview of all stacks in the measurement workspace
-- Mosaics (tile scans) as one image: the tiles placed at their stage positions, or stitched (the overlaps
-  registered by cross-correlation in 2D or 3D, all shifts solved together, inconsistent ones dropped) and
-  blended (linear feathering, average, maximum or none); saved as OME-TIFF / ImageJ TIFF, PNG or as MP4
-  (z sweep or timelapse) like any other stack
+- Mosaics (tile scans) as one image per channel: the tiles placed at their stage positions, or stitched (the
+  overlaps registered by cross-correlation in 2D or 3D, all shifts solved together, inconsistent ones dropped)
+  and blended (linear feathering, average, maximum or none); saved as OME-TIFF / ImageJ TIFF, PNG or as MP4
+  (z sweep or timelapse) like any other stack. The single tiles stay in a group of their own, the channels of
+  a tile together ([how](#mosaics))
 - Zoom/pan, scale bar, LUTs, histogram/contrast, frame slider
 - Composite (View ▸ Composite, C): the channels of a file merged as in ImageJ's composite mode, each with its
   own colour and levels; the arrow ▾ next to *Composite* chooses which channels are merged; also for PNG and
@@ -140,9 +142,23 @@ Next to the play button you choose *real time* (with a speed factor) or *fixed f
 writes the same as MP4. In real time each frame is held for its recorded interval; the file itself has a
 constant frame rate (60 fps by default), so it plays everywhere and the timing is exact to one video frame.
 
-Mosaics: when a file contains the tiles of a mosaic (ImSpector "2D Mosaic", one stack per tile), the viewer
-adds a stack *Mosaic 3 × 3 PMT:0:4* (one per detector) and opens it. The *Mosaic* tab next to *Display*
-switches between
+### Mosaics
+
+When a file contains the tiles of a mosaic (ImSpector *2D Mosaic* or *3D Mosaic*: one stack per tile and
+channel), the viewer adds a fused stack per channel, *Mosaic 4 × 4  630/40* (named after ImSpector's channel;
+*Mosaic 3 × 3  PMT:0:4* when the file names none), lists these first and opens the first one; the status bar
+says what the file holds. The single tiles are in a collapsed *Tiles* group, tile by tile (x = column,
+y = row) with the channels of a tile together, e.g. *S10  PMT 450/50 · x1 y1*, and Composite (C) on a tile
+merges the channels of that tile. ImSpector Pro 7 (7.2.5, 7.3.6, 7.6) records the channels of a scan as a loop
+of their own ("PMT Z", one index per channel) next to the loops over the stage positions, so the viewer knows
+which stacks belong to one tile; Export all stacks also writes the channels of a tile into one file. A file
+recorded as a mosaic whose tiles are not recognised gets a warning (the ⚠ next to the file in the list).
+
+![A 4 × 4 mosaic with 3 channels: the fused mosaics first in the list, the Tiles group with the channels of each tile together, the notice in the status bar, and the three mosaics merged by Composite](docs/mosaic_tiles.png)
+
+![A single tile with Composite on: the three channels of tile x1 y1 next to each other in the list and merged in the channel table](docs/mosaic_tile_channels.png)
+
+The *Mosaic* tab next to *Display* switches between
 
 - the **stage positions** recorded by ImSpector (stage +X to the right, +Y up, as in ImSpector; *Detect*
   tries all eight orientations if another setup differs), and
@@ -175,8 +191,10 @@ twelve overlaps are used and agree to within 0.6 px; the 2D maximum projection (
 (three are too weak, one false peak in the empty corner tile is dropped) and places every tile within
 1.3 px of the 3D result.
 
+### Composite
+
 Composite merges the stacks of a file that have the same axes and size (the detectors of one acquisition, the
-channels of a TIFF), each scaled to its own levels and added in its own colour, as ImageJ does (red, green,
+channels of a TIFF; of a mosaic tile only the channels of that tile), each scaled to its own levels and added in its own colour, as ImageJ does (red, green,
 blue, gray, cyan, magenta, yellow; the colour button picks another). A click on a channel in the table makes
 Min / Max and the histogram below act on it; frame and zoom stay. Save view as PNG and Export video write
 the composite; the PSF tab measures the selected channel.
@@ -922,16 +940,19 @@ has to end exactly where the stack's settings list starts (a count followed by a
 check also gives the bytes per pixel. If a header variant is not recognised, the reader locates the data
 array by its structure instead, and the same check applies.
 
-Stacks are merged into one multi-channel TIFF only if they were acquired together: same time,
-geometry and settings, but different detectors. Copies or repeats inside a workspace (like `PMT[1]`)
-stay separate files.
+Stacks are merged into one multi-channel TIFF only if they were acquired together: same time (up to a
+second: the channels of a scan are written one after the other), geometry, settings and mosaic tile, but
+different detectors. ImSpector Pro 7 records the channels of a scan as a loop of their own ("PMT Z"), which
+is not a position: the channels of one tile merge, other tiles stay apart. Copies or repeats inside a
+workspace (like `PMT[1]`) stay separate files.
 
 The full byte layout, open questions and why Bio-Formats fails are in [MSR_FORMAT.md](MSR_FORMAT.md).
 
 ## Known limitations
 
-- Reverse engineered from two files. Several PMT channels recorded at the same time, FLIM/TCSPC, timelapse
-  mosaics and mosaics with several detectors are not tested yet.
+- Reverse engineered from two files, then run over 589 files of ImSpector Pro 7.2.5 to 7.6.4 from one lab
+  (multi-channel scans and mosaics with up to 3 channels among them). FLIM/TCSPC and timelapse mosaics are
+  not tested yet.
 - Stitching corrects translations only (the tiles of one mosaic share one scan orientation, so their
   relations are translations); no intensity or flat-field correction besides blending.
 - The minimum and mean projections of a 3D mosaic whose tiles were shifted in z count the empty planes above

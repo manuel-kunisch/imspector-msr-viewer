@@ -145,7 +145,8 @@ def _stack_label(pos: int, s: mr.DataStack) -> str:
     label = f"S{pos + 1}  {s.channel_id.split(':')[0] or s.source}"
     channel = mm.channel_name(s)   # 'P_1', '450/50': the channel name ImSpector puts in the source
     tile = _tile_key(s)
-    return label + (f" {channel}" if channel else "") + (f"  ·  tile x{tile[0]} y{tile[1]}" if tile else "")
+    # short: a tile sits two levels deep in the file list (S10  PMT 450/50 · x1 y1 just fits its default width)
+    return label + (f" {channel}" if channel else "") + (f" · x{tile[0]} y{tile[1]}" if tile else "")
 
 
 def _tile_key(s) -> tuple | None:
@@ -154,6 +155,13 @@ def _tile_key(s) -> tuple | None:
         return None
     idx = mm._tile_index(s)
     return (idx[0], idx[2]) if idx else None
+
+
+def _tile_order(mosaics: list) -> list[int]:
+    """Stack positions of the tiles of *mosaics*, row by row and column by column, the channels of a tile together
+    (in the order of the mosaics)."""
+    return [t.pos for _, _, _, t in sorted((t.iy, t.ix, k, t) for k, m in enumerate(mosaics) for t in m.tiles)
+            ] if mosaics else []
 
 
 def _grids(mosaics: list) -> str:
@@ -1946,20 +1954,23 @@ class MainWindow(QtWidgets.QMainWindow):
             child.setData(0, Qt.UserRole, ("stack", key, pos))
             child.setToolTip(0, _stack_tooltip(s))
             items[pos] = child
-        # the mosaics first; their tiles in a group of their own (collapsed), not as a long list of single stacks
+        # the mosaics first; their tiles in a group of their own (collapsed), not as a long list of single stacks,
+        # tile by tile with the channels of a tile together
         mosaics = self.mosaics.get(key, [])
-        tiles = {t.pos for m in mosaics for t in m.tiles}
+        tiles = _tile_order(mosaics)
+        tile_set = set(tiles)
         group = None
         for pos in sorted(items, key=lambda p: (not isinstance(msr.stacks[p], mm.MosaicStack), p)):
-            if pos not in tiles:
+            if pos not in tile_set:
                 top.addChild(items[pos])
-                continue
-            if group is None:
+            elif group is None:
                 group = QtWidgets.QTreeWidgetItem([_tiles_label(mosaics)])
                 group.setData(0, Qt.UserRole, ("tiles", key))
-                group.setToolTip(0, "The single tiles of the mosaics above, as recorded")
+                group.setToolTip(0, "The single tiles of the mosaics above, as recorded: tile by tile (x column, "
+                                    "y row), the channels of a tile together")
                 top.addChild(group)
-            group.addChild(items[pos])
+                for p in tiles:
+                    group.addChild(items[p])
         self.tree.addTopLevelItem(top)
         top.setExpanded(True)
         self.file_items[key] = top
@@ -2055,7 +2066,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.frames.stop()
         mosaics = self.mosaics.get(key, [])
         if tiles and mosaics:
-            order = sorted(t.pos for m in mosaics for t in m.tiles)
+            order = _tile_order(mosaics)
             self.overview.show_file(msr, self.thumbs[key], order, f"{len(order)} tiles of the {_grids(mosaics)} "
                                     f"mosaic{'s' if len(mosaics) > 1 else ''}")
         else:

@@ -306,8 +306,7 @@ class Mosaic:
 
     @property
     def title(self) -> str:
-        return f"Mosaic {self.nx} × {self.ny}  " + (f"{self.channel}  ({self.detector})" if self.channel
-                                                    else self.detector)
+        return f"Mosaic {self.nx} × {self.ny}  {self.channel or self.detector}"   # 'P_1', else 'PMT:0:4'
 
     def tile_label(self, k: int) -> str:
         t = self.tiles[k]

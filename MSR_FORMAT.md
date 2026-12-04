@@ -102,8 +102,10 @@ CString×8 "None"                   loops the measurement was split by ("xyz-Tab
 int32×8  0                         index of this stack in each loop (mosaic tile: column, row)
 int32×8  1                         length of each loop (3, 3 for a 3 × 3 mosaic)
 36 B     0                         mosaic sample: float32 4.0 in the first 4 bytes of the first tile only
-int32    -1
-16 B     0                         mosaic sample: int32 1 in the last 4 bytes of every tile
+int32    -1                        (7.2.5: 0)
+int32 n, float32[n]                laser power per plane of a z power ramp (xyz-Table PowerIncr): 7.2.5 one
+                                   value per plane (6 … 50 for 556 planes; zeros without a ramp), 7.6 n = 0
+12 B     0                         mosaic sample: int32 1 in the last 4 bytes of every tile
 CString×4 units                    "µm", "µm", "s", ""
 44 B     0
 int32 n, float32[n]                per-frame acquisition time in s (timelapse: 250 values, 16.41 ms apart)
@@ -184,6 +186,17 @@ the loop lengths and the stage position (offset vector); the snapshot settings r
 `XPosMin/XPosMax`, `YPosMin/YPosMax` (stage positions of the first and last tile; `YLen` negative: rows
 step towards −Y).
 
+ImSpector Pro 7.2.5 (`3D Mosaic`, 10 × 3 tiles of 833 × 833 × 124, two PMT channels) names the tiles
+`PMT - PMT [P_1 - xyz-Table[0] - xyz-Table[9]] ` (channel name, then the loops, in brackets), channel ids
+`PMT:0:0:0` … `PMT:0:0:29` and `PMT:0:5:0` … (detector 0 = P_1, 5 = P_6). Its loops are `PMT Z` (count 2: the
+channel, index 0 for P_1, 1 for P_6), `xyz-Table X` (10) and `xyz-Table Y` (3). The channels of a tile can carry
+stack times a second apart.
+
+**Channel loop.** Every multi-channel PMT scan of ImSpector Pro 7 (7.2.5, 7.3.6, 7.6.4 checked) records a loop
+named after the detector device, `PMT Z`, with one index per channel (count = channels; source names
+`PMT - PMT [450/50] `, `PMT - PMT [630/40] `). It is not a position: stacks that differ only in it are the
+channels of one scan.
+
 In the sample (3 × 3 tiles of 512 × 512 × 22, 0.7886 µm/px, 10 % overlap) the tiles fit together with stage
 +X to the right and stage +Y up (row 0 at the top): of the eight ways to map the stage axes onto the image,
 only this one makes all twelve overlaps correlate. The actual overlaps differ from the stage positions by up
@@ -195,5 +208,6 @@ than the one from column 0 to 1. `msr_mosaic.py` registers the overlaps to corre
 
 * Files with several simultaneous PMT channels, FLIM/TCSPC, other data types.
 * Other values of the `spc` container version; files above 4 GB (the size field is 32 bits).
-* Mosaics with several detectors, timelapse mosaics, mosaics that use `xyz-Table FlipXAxis / FlipYAxis`.
+* Timelapse mosaics, mosaics that use `xyz-Table FlipXAxis / FlipYAxis`, mosaics with several detectors from
+  ImSpector 7.6 (a 7.2.5 one is described in §8).
 * Meaning of the `:a:b:c` parts of the channel id, the `uint64×4` block, and the time-axis length.

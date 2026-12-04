@@ -1180,9 +1180,9 @@ class MSRFile:
     def _read_stack_header_v17(self, cur: _Cursor, s: DataStack) -> None:
         """Header fields between the metadata string and the data array.
 
-        Layout decoded from ImSpector Pro 7.6 files (CDataStack schema 17).
-        Blocks that were zero in all samples are kept as raw bytes and reported
-        only when non-zero.
+        Layout decoded from ImSpector Pro 7.6 files (CDataStack schema 17) and checked on 7.2.5 files, which
+        fill the per-plane power list the 7.6 samples leave empty.  Blocks that were zero in all samples
+        are kept as raw bytes and reported only when non-zero.
         """
         h = s.header
         unknown: dict[str, Any] = {}
@@ -1210,8 +1210,16 @@ class MSRFile:
         h["split_index"] = [cur.i32() for _ in range(8)]  # position of this stack in each loop (mosaic tile)
         h["axis_ints_3"] = [cur.i32() for _ in range(8)]  # length of each loop (e.g. 3, 3 for a 3x3 mosaic)
         raw("j", 36)
-        h["int_k"] = cur.i32()  # -1
-        raw("l", 16)
+        h["int_k"] = cur.i32()  # -1 (7.6), 0 (7.2.5)
+        # int32 n, float32[n]: laser power per plane of a z power ramp ('xyz-Table PowerIncr', e.g. 6 -> 50 over
+        # 556 planes); 7.2.5 writes one value per plane (zeros without a ramp), the 7.6 samples none
+        n = cur.i32()
+        if not 0 <= n <= (self.size - cur.pos) // 4:
+            raise MSRFormatError(f"implausible per-plane power count {n}")
+        power = np.frombuffer(cur.raw(4 * n), "<f4")
+        if np.any(power):
+            h["plane_power"] = power.astype(float).tolist()
+        raw("l", 12)
         s.units = [cur.cstring(64) for _ in range(4)]
         raw("m", 44)
         n = cur.i32()
@@ -1438,13 +1446,33 @@ _OME_UNITS = {"µm", "um", "nm", "mm", "cm", "m", "pm", "Å"}
 
 
 def _geometry(s: DataStack) -> tuple:
-    return (s.time, tuple(s.sizes), tuple(round(float(x), 4) for x in s.lengths),
-            tuple(s.labels), s.dtype)
+    return (tuple(s.sizes), tuple(round(float(x), 4) for x in s.lengths), tuple(s.labels), s.dtype)
+
+
+def _seconds(t: str) -> int | None:
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2}):(\d{2})\s*", t or "")
+    return int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else None
+
+
+def _same_time(a: str, b: str) -> bool:
+    """Stack times ('12:26:01') of one scan: equal or one second apart.  The channels of a scan are written one
+    after the other and can straddle a second (P_1 of a mosaic tile at 12:26:01, its P_6 at 12:26:02)."""
+    if a == b:
+        return True
+    x, y = _seconds(a), _seconds(b)
+    return x is not None and y is not None and min((x - y) % 86400, (y - x) % 86400) <= 1
 
 
 def _split_position(s: DataStack) -> tuple:
-    """Position of a stack in the loops it was split by (mosaic tile), () for a normal stack."""
-    return tuple((name, index) for name, index, _ in s.split_axes)
+    """Position of a stack in the loops it was split by (mosaic tile), () for a normal stack.
+
+    A loop of the stack's own detector device ('PMT Z' in ImSpector Pro 7.2.5, 7.3.6 and 7.6 files: index 0, 1, …
+    for the channels of one scan, count = channels) runs over the channels, not over positions; it is left out,
+    so the channels of a scan (or of a mosaic tile) merge.
+    """
+    device = _detector(s).split(":")[0].strip().lower()
+    return tuple((name, index) for name, index, _ in s.split_axes
+                 if not (device and name.strip().lower().startswith(device + " ")))
 
 
 def _detector(s: DataStack) -> str:
@@ -1456,7 +1484,8 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
     """Group stacks into multi-channel images.
 
     mode 'auto': merge only stacks that were acquired together -- same time
-    stamp and geometry, different detectors, identical settings snapshot.
+    stamp (up to a second, :func:`_same_time`), geometry and mosaic tile, different
+    detectors, identical settings snapshot.
     'geometry': merge whenever time stamp and geometry match.  'none': never.
     Returns the groups and notes about stacks that looked similar but were
     kept apart.
@@ -1468,8 +1497,9 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
         if mode != "none" and "C" not in s.axes:
             for members in groups:
                 first = members[0]
-                if _geometry(first) != _geometry(s) or _split_position(first) != _split_position(s):
-                    continue  # other geometry, or another tile of a mosaic
+                if (not _same_time(first.time, s.time) or _geometry(first) != _geometry(s)
+                        or _split_position(first) != _split_position(s)):
+                    continue  # another time or geometry, or another tile of a mosaic
                 if mode == "auto":
                     if any(_detector(m) == _detector(s) for m in members):
                         notes.append(f"#{s.index} {s.channel_id} has the same geometry and time as "

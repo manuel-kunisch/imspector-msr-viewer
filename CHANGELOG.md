@@ -27,6 +27,14 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   one channel, then the next). Composite (C) on a tile merges the channels of that tile (450/50, 510/20 and
   630/40 of x1 y1), no longer every stack of the same size: before, all 48 tiles of that mosaic. A file recorded
   as a mosaic whose tiles are not recognised gets a warning.
+- **Stitching one channel of a mosaic says what it means for the others**: stitching registers the channel
+  shown, the others keep their layout, and Composite cannot merge channels placed otherwise (their fused images
+  differ in size or would not line up), which before happened without a word (the Composite button was simply
+  greyed out). Now the Mosaic tab says so before (while registering) and after, in orange under the result, with
+  a link that places them alike (*Apply to all channels*, highlighted; shown on a channel that is not stitched:
+  *Stitch P_6 like P_1*, which takes over the other's stitching instead of undoing it); the status bar says why
+  Composite leaves a channel out, and so does the tooltip of the greyed-out Composite button. Composite now also
+  leaves out a channel placed otherwise when its size happens to match (it would not line up).
 
 ## v0.8.2 (2026-12-04): 3D volumes larger than the 3D texture size at full resolution, as bricks
 

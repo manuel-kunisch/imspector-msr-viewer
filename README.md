@@ -174,6 +174,15 @@ The *Mosaic* tab next to *Display* switches between
   that still disagree by more than 3 px are dropped. The table lists every overlap (shift against the
   stage, correlation r, used or why not) and every tile.
 
+Stitching registers the channel shown. The other channels of the mosaic keep their layout until *Apply to
+all channels* (below the tables) gives them this one, so a channel can be stitched on its own (e.g. the one
+with the most structure) and its positions used for the others. As long as the channels are placed otherwise
+(one stitched, the other not), Composite cannot merge them (their fused images differ in size or would not
+line up): the Mosaic tab says so in orange under the result with a link that places them alike, the status
+bar says why Composite leaves a channel out, and so does the tooltip of the greyed-out *Composite* button.
+Shown on a channel that is not stitched, the link takes over the stitching of the other one instead of
+undoing it.
+
 Blending: linear feathering across the overlap (hides intensity steps at the seams), average, maximum, or
 none (later tiles on top, to inspect the seams). Tiles are placed on whole pixels by default, so every pixel
 outside the overlaps keeps its raw value; *Sub-pixel placement* interpolates instead. *Tile outlines* draws

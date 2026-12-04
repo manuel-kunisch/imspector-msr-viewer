@@ -1781,8 +1781,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_composite = QtWidgets.QAction(_composite_icon(), "&Composite", self)
         self.a_composite.setCheckable(True)
         self.a_composite.setShortcut(QtGui.QKeySequence("C"))
-        self.a_composite.setToolTip("Merge the channels of the file that have the same size, each with its own colour "
-                                    "and levels (C), in 2D and 3D.\nThe arrow ▾ chooses the channels.")
+        self._composite_tip = ("Merge the channels of the file that have the same size, each with its own colour "
+                               "and levels (C), in 2D and 3D.\nThe arrow ▾ chooses the channels.")
+        self.a_composite.setToolTip(self._composite_tip)
         self.a_composite.setStatusTip("Merge the channels of the file that have the same size (C), in 2D and 3D; "
                                       "the arrow chooses the channels")
         self.a_composite.toggled.connect(self._toggle_composite)
@@ -2437,8 +2438,22 @@ class MainWindow(QtWidgets.QMainWindow):
         stacks = self.files[key].stacks
         s = stacks[pos]
         tile = _tile_key(s)
+        left_out = self._mosaics_placed_otherwise()
         return [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
-                and _tile_key(t) == tile]
+                and _tile_key(t) == tile and not (isinstance(t, mm.MosaicStack) and t.mosaic in left_out)]
+
+    def _mosaics_placed_otherwise(self) -> list:
+        """The other channels of the mosaic shown (same tiles) whose tiles are placed otherwise (one stitched, the
+        other not, or stitched apart): their fused images do not line up, so Composite leaves them out, also when
+        their sizes happen to match."""
+        if self.cur_key is None or self.cur_key[0] not in self.files:
+            return []
+        key, pos = self.cur_key
+        s = self.files[key].stacks[pos]
+        if not isinstance(s, mm.MosaicStack):
+            return []
+        m = s.mosaic
+        return [o for o in self.mosaics.get(key, []) if o is not m and o.same_grid(m) and not o.same_placement(m)]
 
     def _composite_members(self) -> list[tuple]:
         """The merged stacks while Composite is on and there is more than one, else []."""
@@ -2479,6 +2494,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return rgb if rgb is not None else np.zeros(self.frame.shape + (3,), dtype=np.uint8)
 
     def _update_composite_panel(self) -> None:
+        self._composite_mosaic_note()
         members = self._composite_members() if self.center.currentWidget() is self.viewer_page else []
         self.composite.setVisible(bool(members))
         self.display.lut.setEnabled(not members)
@@ -2492,6 +2508,32 @@ class MainWindow(QtWidgets.QMainWindow):
             rows.append({"pos": k[1], "name": _stack_label(k[1], stacks[k[1]]), "color": self._member_color(k, members),
                          "on": self.comp_on.get(k, True), "lo": st.lo, "hi": st.hi})
         self.composite.set_channels(rows, self.cur_key[1])
+
+    def _placement_text(self) -> str:
+        """Why Composite leaves out other channels of the mosaic shown, and the way to place them alike (copying
+        the stitching, never undoing it); '' when none is left out."""
+        left = self._mosaics_placed_otherwise()
+        if not left:
+            return ""
+        m = self.files[self.cur_key[0]].stacks[self.cur_key[1]].mosaic
+        name = m.channel or m.detector
+        names = ", ".join(o.channel or o.detector for o in left)
+        stitched = next((o for o in left if o.layout == "aligned"), None)
+        how = (f"Mosaic tab ▸ Stitch {name} like {stitched.channel or stitched.detector}"
+               if m.layout != "aligned" and stitched is not None else "Mosaic tab ▸ Apply to all channels")
+        return (f"Composite leaves out {names}: placed otherwise than {name} (one stitched, the other not). "
+                f"{how} places them alike.")
+
+    def _composite_mosaic_note(self) -> None:
+        """Composite on a mosaic whose other channels are placed otherwise: the status bar says why they are not
+        merged and where to make them alike (once per state; cleared when they are alike again)."""
+        note = self._placement_text() if self.a_composite.isChecked() else ""
+        current = self.statusBar().currentMessage()
+        if note and note != getattr(self, "_comp_mosaic_note", ""):
+            self.statusBar().showMessage(note, 20000)
+        elif not note and current and current == getattr(self, "_comp_mosaic_note", ""):
+            self.statusBar().clearMessage()
+        self._comp_mosaic_note = note
 
     def _toggle_composite(self, on: bool) -> None:
         if (on and self._composite_members() and self.tabs.currentWidget() is not self.psf
@@ -4210,6 +4252,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_psf.setEnabled(showing_stack or self.a_psf.isChecked())
         self.a_linescan.setEnabled(bool(self.files))
         self.a_composite.setEnabled(showing_stack and len(self._composite_candidates()) > 1)
+        placement = self._placement_text() if showing_stack else ""   # greyed out because of the mosaic layout
+        self.a_composite.setToolTip(self._composite_tip + (f"\n\n{placement}" if placement else ""))
         self.comp_menu.menuAction().setEnabled(self.a_composite.isEnabled())
         self.a_calibrate.setEnabled(showing_stack and not busy
                                     and not self.files[self.cur_key[0]].stacks[self.cur_key[1]].virtual)

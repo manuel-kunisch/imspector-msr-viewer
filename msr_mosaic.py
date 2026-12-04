@@ -419,6 +419,19 @@ class Mosaic:
                 return False
         return abs(self.px - other.px) < 1e-6 * self.px
 
+    def same_placement(self, other: "Mosaic") -> bool:
+        """The tiles sit where *other*'s sit (orientation, stage or stitched layout, registered positions, sub-pixel
+        placement), so the two fused images have the same size and line up: what a composite of the channels needs.
+        Blending is not compared (it changes neither)."""
+        if (tuple(self.orientation) != tuple(other.orientation) or self.layout != other.layout
+                or self.subpixel != other.subpixel):
+            return False
+        if self.layout != "aligned" or self.registration is other.registration:
+            return True
+        a, b = self.registration, other.registration
+        return (a is not None and b is not None and np.shape(a.positions) == np.shape(b.positions)
+                and np.allclose(a.positions, b.positions))
+
     def copy_layout(self, other: "Mosaic") -> None:
         """Take over layout, registration, blending and orientation of a mosaic with the same grid."""
         if not self.same_grid(other):

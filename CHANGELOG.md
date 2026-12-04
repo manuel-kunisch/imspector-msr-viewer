@@ -2,6 +2,29 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased: mosaics of ImSpector Pro 7.2.5, mosaic notice
+
+- **ImSpector Pro 7.2.5 files are read from their header again**, not by the structure scan. Their stack header
+  holds a list the 7.6 files leave empty: the laser power of every plane of a z power ramp (*xyz-Table
+  PowerIncr*, e.g. 6 → 50 over 556 planes; zeros without a ramp). The reader expected that list to be empty, lost
+  its place and fell back to finding the pixels by structure, without the stage positions, loop indices and
+  units of the header. Pixels and sizes were right before; now the header is parsed too.
+- **Mosaics of 7.2.5 files are found**: a 3D mosaic of 10 × 3 tiles with 2 channels (P_1, P_6; 124 planes per
+  tile) shows as two fused mosaics at their stage positions, as 7.6 mosaics do. The tile names of 7.2.5
+  ('PMT - PMT [P_1 - xyz-Table[0] - xyz-Table[9]] ') are recognised also when a header cannot be read.
+- **Export all stacks (OME-TIFF, ImageJ TIFF) merges the channels of a scan again** (ImSpector Pro 7.2.5, 7.3.6 and 7.6): ImSpector
+  records a loop over the channels ('PMT Z', one index per channel), which the export took for a position, so
+  every channel of a multi-channel scan was written as a file of its own. Now the channels of one scan (and of
+  one mosaic tile) go into one multi-channel file, as described: same geometry and settings, other detectors.
+  Stacks of one scan up to a second apart count as acquired together (the channels of a tile can be written in
+  the next second). Of 589 files checked, 143 (many of them backup copies) now export their channels together.
+- **A mosaic file says so when it opens**: the status bar names the grid, the channels and where the tiles are;
+  the fused mosaics come first in the file list and the single tiles are in a collapsed *Tiles* group instead
+  of a long list of single stacks. A tile's label gives its channel and position (*S2  PMT P_6 · tile x0
+  y0*), a mosaic's its channel (*Mosaic 10 × 3  P_1 (PMT:0:0)*). A file recorded as a mosaic whose tiles are
+  not recognised gets a warning. Composite (C) on a tile merges the channels of that tile, no longer all tiles
+  of the same size.
+
 ## v0.8.1 (2026-12-04): a 3D memory limit that follows the free memory, an unknown axis as z, checked on a Mac
 
 - **3D: the memory limit follows the free memory instead of a fixed cap** (512 M voxels per channel, 1 G in all:

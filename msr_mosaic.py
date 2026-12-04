@@ -73,8 +73,18 @@ def orientation_label(o: tuple) -> str:
 # finding the tiles
 # -----------------------------------------------------------------------------
 
-_NAME_RE = re.compile(r"^(?P<base>.+?) - (?P<ay>[^\[\]]+?)\[(?P<iy>\d+)\] - (?P<ax>[^\[\]]+?)\[(?P<ix>\d+)\]\s*$")
+# tile name, outer loop first: 'PMT - xyz-Table[0] - xyz-Table[2]' (7.6), 'PMT - PMT [P_1 - xyz-Table[0] - xyz-Table[2]] '
+# (7.2.5: channel P_1 and the loops in brackets)
+_NAME_RE = re.compile(r"^(?P<base>.+?) - (?P<ay>[^\[\]]+?)\[(?P<iy>\d+)\] - (?P<ax>[^\[\]]+?)\[(?P<ix>\d+)\]\]?\s*$")
 _CHANNEL_RE = re.compile(r"^(?P<dev>.*?):(?P<a>\d+):(?P<det>\d+):(?P<n>\d+)$")
+_CHANNEL_NAME_RE = re.compile(r" \[(?P<name>[^\[\]]+?)(?: - |\])")
+
+
+def channel_name(s: mr.DataStack) -> str:
+    """The channel's name in the stack's source, as ImSpector 7.2.5 writes it: 'P_1' of 'PMT - PMT [P_1 -
+    xyz-Table[0] - xyz-Table[2]] ', 'Green' of 'PMT - PMT [Green] '; '' without one (7.6: 'PMT')."""
+    m = _CHANNEL_NAME_RE.search(s.source or "")
+    return m.group("name").strip() if m else ""
 
 
 @dataclass
@@ -278,6 +288,7 @@ class Mosaic:
         self.ny = max(t.iy for t in self.tiles) + 1
         m = _CHANNEL_RE.match(first.channel_id or "")
         self.detector = f"{m.group('dev')}:{m.group('a')}:{m.group('det')}" if m else (first.channel_id or first.source)
+        self.channel = channel_name(first)   # 'P_1', '' when the file names no channel
         self.base_source = (first.source or "").split(" - ")[0] or "mosaic"
         self.orientation = DEFAULT_ORIENTATION
         self.layout = "stage"
@@ -295,7 +306,8 @@ class Mosaic:
 
     @property
     def title(self) -> str:
-        return f"Mosaic {self.nx} × {self.ny}  {self.detector}"
+        return f"Mosaic {self.nx} × {self.ny}  " + (f"{self.channel}  ({self.detector})" if self.channel
+                                                    else self.detector)
 
     def tile_label(self, k: int) -> str:
         t = self.tiles[k]

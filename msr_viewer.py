@@ -142,7 +142,47 @@ def _thumbnail(stack: mr.DataStack, size: int = 200) -> QtGui.QPixmap:
 def _stack_label(pos: int, s: mr.DataStack) -> str:
     if isinstance(s, mm.MosaicStack):
         return s.mosaic.title
-    return f"S{pos + 1}  {s.channel_id.split(':')[0] or s.source}"
+    label = f"S{pos + 1}  {s.channel_id.split(':')[0] or s.source}"
+    channel = mm.channel_name(s)   # 'P_1', '450/50': the channel name ImSpector puts in the source
+    tile = _tile_key(s)
+    return label + (f" {channel}" if channel else "") + (f"  ·  tile x{tile[0]} y{tile[1]}" if tile else "")
+
+
+def _tile_key(s) -> tuple | None:
+    """(x, y) index of a mosaic tile of an .msr file, None for any other stack."""
+    if not isinstance(s, mr.DataStack) or getattr(s, "virtual", False):
+        return None
+    idx = mm._tile_index(s)
+    return (idx[0], idx[2]) if idx else None
+
+
+def _grids(mosaics: list) -> str:
+    return " and ".join(f"{nx} × {ny}" for nx, ny in sorted({(m.nx, m.ny) for m in mosaics}))
+
+
+def _mosaic_channels(mosaics: list) -> bool:
+    """Several mosaics of one grid from different detectors: the channels of one mosaic scan."""
+    return (len(mosaics) > 1 and len({(m.nx, m.ny) for m in mosaics}) == 1
+            and len({m.detector for m in mosaics}) == len(mosaics))
+
+
+def _mosaic_notice(name: str, mosaics: list) -> str:
+    """Status line for a file with mosaics: grid, channels, where the tiles are."""
+    names = ", ".join(m.channel or m.detector for m in mosaics)
+    channels = _mosaic_channels(mosaics)
+    what = (f", {len(mosaics)} channels ({names})" if channels else
+            f", {len(mosaics)} mosaics ({names})" if len(mosaics) > 1 else f" ({names})")
+    n = sum(len(m.tiles) for m in mosaics)
+    return (f"{name}: mosaic of {_grids(mosaics)} tiles{what}, shown fused at the stage positions. "
+            f"The {n} single tiles are under 'Tiles'; the Mosaic tab stitches them"
+            + ("; Composite (C) shows the channels together." if channels else "."))
+
+
+def _tiles_label(mosaics: list) -> str:
+    n = sum(len(m.tiles) for m in mosaics)
+    more = (f", {len(mosaics)} channels" if _mosaic_channels(mosaics) else
+            f", {len(mosaics)} mosaics" if len(mosaics) > 1 else "")
+    return f"Tiles  ({n} stacks: {_grids(mosaics)}{more})"
 
 
 def _file_part(pos: int, s: mr.DataStack) -> str:
@@ -169,6 +209,10 @@ def _add_mosaics(msr) -> list:
         return []
     for m in mosaics:
         msr.stacks.append(m.stack)
+    modes = sorted({s.meta.get("Measurement Mode", "") for s in msr.stacks if not s.virtual} - {""})
+    if not mosaics and any("mosaic" in mode.lower() for mode in modes):
+        msr._warn(f"measurement mode {', '.join(modes)}, but its tiles were not recognised (no loop indices or "
+                  f"tile names): the stacks are shown one by one, not as a mosaic")
     return mosaics
 
 
@@ -1119,15 +1163,18 @@ class OverviewPage(QtWidgets.QWidget):
         self.list.itemActivated.connect(lambda it: self.stackActivated.emit(it.data(Qt.UserRole)))
         lay.addWidget(self.list, 1)
 
-    def show_file(self, msr: mr.MSRFile, thumbs: dict[int, QtGui.QPixmap]) -> None:
+    def show_file(self, msr: mr.MSRFile, thumbs: dict[int, QtGui.QPixmap], order: list[int] | None = None,
+                  what: str = "") -> None:
+        """*order*: the stacks to show, in this order (default: all, in file order); *what* names them."""
         ws = ", ".join(ps.get("propset_label", "") for ps in msr.property_sets if ps.get("propset_label"))
         self.title.setText(os.path.basename(msr.path))
         self.title.setToolTip(msr.path)
         kind = f"{msr.kind} · " if isinstance(msr, mt.TIFFFile) else ""
-        self.subtitle.setText(f"{kind}{len(msr.stacks)} stacks{' · workspace ' + ws if ws else ''} · "
+        self.subtitle.setText(f"{kind}{what or f'{len(msr.stacks)} stacks'}{' · workspace ' + ws if ws else ''} · "
                               "click a stack to open it")
         self.list.clear()
-        for pos, s in enumerate(msr.stacks):
+        for pos in (range(len(msr.stacks)) if order is None else order):
+            s = msr.stacks[pos]
             px = s.pixel_size[0]
             extra = " · ".join(x for x in (s.time, f"{px:.3g} µm/px" if px else "") if x)
             it = QtWidgets.QListWidgetItem(QtGui.QIcon(thumbs[pos]), f"{_stack_label(pos, s)}\n{_shape_text(s)}  "
@@ -1520,6 +1567,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.qsettings = QtCore.QSettings("MSRViewer", "MSRViewer")
         self.files: dict[str, mr.MSRFile] = {}
         self.file_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
+        self.stack_items: dict[str, dict[int, QtWidgets.QTreeWidgetItem]] = {}  # file key -> stack -> its item
         self.thumbs: dict[str, dict[int, QtGui.QPixmap]] = {}
         self.states: dict[tuple, DisplayState] = {}
         self.cur_key: tuple | None = None
@@ -1831,7 +1879,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 files += found
             elif os.path.isfile(mr._fs_path(p)):
                 files.append(p)
-        errors, last = [], None
+        errors, last, notices = [], None, []
         QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             for f in files:
@@ -1850,6 +1898,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.files[key] = msr
                 self.mosaics[key] = _add_mosaics(msr)
                 last = self._add_file_item(key, msr)
+                if self.mosaics[key]:
+                    notices.append(_mosaic_notice(os.path.basename(f), self.mosaics[key]))
+                elif any(w.startswith("measurement mode") for w in msr.warnings):
+                    notices.append(f"{os.path.basename(f)}: recorded as a mosaic, but its tiles were not recognised "
+                                   f"(see the file's warnings)")
                 self.qsettings.setValue("last_dir", os.path.dirname(os.path.abspath(f)))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -1857,8 +1910,13 @@ class MainWindow(QtWidgets.QMainWindow):
             key = last.data(0, Qt.UserRole)[1]
             stacks = self.files[key].stacks
             first = next((i for i, s in enumerate(stacks) if isinstance(s, mm.MosaicStack)), 0)  # a mosaic first
-            self.tree.setCurrentItem(last.child(first) if last.childCount() else last)
+            self.tree.setCurrentItem(self.stack_items[key].get(first) or last)
             self._focus_view()
+        if notices:   # after the selection: showing the stack may write its own status line
+            self._open_notice = "   ".join(notices)
+            self.statusBar().showMessage(self._open_notice, 20000)
+        elif files and self.statusBar().currentMessage() == getattr(self, "_open_notice", None):
+            self.statusBar().clearMessage()   # the notice of the file opened before
         if errors:
             QtWidgets.QMessageBox.warning(self, APP_NAME, "Could not open:\n\n" + "\n\n".join(errors))
         self._update_actions()
@@ -1874,6 +1932,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if msr.warnings:
             top.setIcon(0, self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxWarning))
         self.thumbs[key] = {}
+        items = self.stack_items[key] = {}
         for pos, s in enumerate(msr.stacks):
             try:
                 thumb = _thumbnail(s)
@@ -1886,7 +1945,21 @@ class MainWindow(QtWidgets.QMainWindow):
             child.setIcon(0, QtGui.QIcon(thumb))
             child.setData(0, Qt.UserRole, ("stack", key, pos))
             child.setToolTip(0, _stack_tooltip(s))
-            top.addChild(child)
+            items[pos] = child
+        # the mosaics first; their tiles in a group of their own (collapsed), not as a long list of single stacks
+        mosaics = self.mosaics.get(key, [])
+        tiles = {t.pos for m in mosaics for t in m.tiles}
+        group = None
+        for pos in sorted(items, key=lambda p: (not isinstance(msr.stacks[p], mm.MosaicStack), p)):
+            if pos not in tiles:
+                top.addChild(items[pos])
+                continue
+            if group is None:
+                group = QtWidgets.QTreeWidgetItem([_tiles_label(mosaics)])
+                group.setData(0, Qt.UserRole, ("tiles", key))
+                group.setToolTip(0, "The single tiles of the mosaics above, as recorded")
+                top.addChild(group)
+            group.addChild(items[pos])
         self.tree.addTopLevelItem(top)
         top.setExpanded(True)
         self.file_items[key] = top
@@ -1937,7 +2010,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.mosaic_panel.set_mosaic(None)
         self.mosaics.pop(key, None)
         self._update_outlines()
-        item = self.file_items.pop(key)
+        item = self.file_items[key]
+        # the file's own row current first: removing it then moves the selection to the next file (Qt sends no
+        # signal when a stack or the Tiles group of the file is current, and the closed file would stay on screen)
+        self.tree.setCurrentItem(item)
+        del self.file_items[key]
+        self.stack_items.pop(key, None)
         self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
         self.thumbs.pop(key, None)
         for d in (self.states, self._comp_arrays, self._comp_mappers):
@@ -1955,8 +2033,9 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _select_stack(self, pos: int) -> None:
         key = self._current_file_key()
-        if key is not None and pos < self.file_items[key].childCount():
-            self.tree.setCurrentItem(self.file_items[key].child(pos))
+        item = self.stack_items.get(key, {}).get(pos)
+        if item is not None:
+            self.tree.setCurrentItem(item)
             self._focus_view()
 
     def _on_tree_current(self, cur, prev) -> None:
@@ -1964,16 +2043,24 @@ class MainWindow(QtWidgets.QMainWindow):
             self.center.setCurrentWidget(self.welcome)
         else:
             data = cur.data(0, Qt.UserRole)
-            if data[0] == "file":
-                self._show_file(data[1])
+            if data[0] in ("file", "tiles"):
+                self._show_file(data[1], tiles=data[0] == "tiles")
             else:
                 self._show_stack(data[1], data[2])
         self._update_actions()
 
-    def _show_file(self, key: str) -> None:
+    def _show_file(self, key: str, tiles: bool = False) -> None:
+        """The file's overview, in the order of the tree (mosaics first); *tiles*: only the tiles of its mosaics."""
         msr = self.files[key]
         self.frames.stop()
-        self.overview.show_file(msr, self.thumbs[key])
+        mosaics = self.mosaics.get(key, [])
+        if tiles and mosaics:
+            order = sorted(t.pos for m in mosaics for t in m.tiles)
+            self.overview.show_file(msr, self.thumbs[key], order, f"{len(order)} tiles of the {_grids(mosaics)} "
+                                    f"mosaic{'s' if len(mosaics) > 1 else ''}")
+        else:
+            order = sorted(range(len(msr.stacks)), key=lambda p: (not isinstance(msr.stacks[p], mm.MosaicStack), p))
+            self.overview.show_file(msr, self.thumbs[key], order)
         self.center.setCurrentWidget(self.overview)
         self.info.show_sections(self._file_sections(msr))
         self.settings_panel.set_sources(self._setting_sources(msr, None), msr.labels)
@@ -2331,13 +2418,16 @@ class MainWindow(QtWidgets.QMainWindow):
     # -- composite --------------------------------------------------------------------
 
     def _composite_candidates(self) -> list[tuple]:
-        """(file, stack) keys that can be merged with the current stack: same file, axes and shape."""
+        """(file, stack) keys that can be merged with the current stack: same file, axes and shape; of a mosaic
+        tile only the channels of the same tile, not the other tiles."""
         if self.cur_key is None or self.cur_key[0] not in self.files:
             return []
         key, pos = self.cur_key
         stacks = self.files[key].stacks
         s = stacks[pos]
-        return [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape]
+        tile = _tile_key(s)
+        return [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
+                and _tile_key(t) == tile]
 
     def _composite_members(self) -> list[tuple]:
         """The merged stacks while Composite is on and there is more than one, else []."""
@@ -2542,7 +2632,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if pos is not None:
             thumb = _thumbnail(mosaic.stack)
             self.thumbs[key][pos] = thumb
-            item = self.file_items[key].child(pos)
+            item = self.stack_items[key][pos]
             item.setIcon(0, QtGui.QIcon(thumb))
             item.setText(0, f"{_stack_label(pos, mosaic.stack)}\n{_shape_text(mosaic.stack)}"
                          + (f"  ·  {mosaic.stack.time}" if mosaic.stack.time else ""))
@@ -4033,7 +4123,7 @@ class MainWindow(QtWidgets.QMainWindow):
             except ValueError as exc:
                 errors.append(f"{_stack_label(where[id(t)], t)}: {exc}")
         for i, t in enumerate(f.stacks):
-            self.file_items[key].child(i).setToolTip(0, _stack_tooltip(t))
+            self.stack_items[key][i].setToolTip(0, _stack_tooltip(t))
         # shown again (sliders' times, scale bar, Info, PSF tab, 3D view use the new values); the frame and
         # the 2D zoom and pan stay
         view = self.view

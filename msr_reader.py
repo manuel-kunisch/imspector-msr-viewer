@@ -45,7 +45,7 @@ from typing import Any, ClassVar, Iterator
 
 import numpy as np
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"
 
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")

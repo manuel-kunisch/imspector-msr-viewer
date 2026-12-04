@@ -2,7 +2,7 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
-## Unreleased
+## v0.8.2 (2026-12-04): 3D volumes larger than the 3D texture size at full resolution, as bricks
 
 - **3D: volumes wider or deeper than the largest 3D texture are shown at full resolution, as bricks.** OpenGL
   allows 3D textures of at most 2048 voxels per side on every Mac (Apple Silicon and Intel, also through Metal,
@@ -29,6 +29,9 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   renderer with a small texture size forced against one texture and `render_cpu` (every algorithm, lighting,
   shadows, crop box, channel boxes, bricks cut in z, 8-bit, 16-bit and float data); `MSR_TEST_PERF=1` runs
   `tests/test_bricks_perf.py`, the frame times of 1 against 4 bricks (about 2.5 GB of RAM).
+- Checked on Windows (RTX 5070, OpenGL 4.6, 16384 per side, so real volumes stay in one texture there): the brick
+  tests pass with the texture size forced small, and a real 2-channel stack (38 × 1024 × 1024) drawn as 4 bricks
+  matches one texture within one grey level except at 2 of 262 144 pixels (3 levels), with no seams.
 
 ## v0.8.1 (2026-12-04): a 3D memory limit that follows the free memory, an unknown axis as z, checked on a Mac
 

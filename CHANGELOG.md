@@ -4,34 +4,38 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
 
 ## v0.8.1 (2026-12-04): a 3D memory limit that follows the free memory, an unknown axis as z, checked on a Mac
 
-- **3D: the memory limit follows the free memory instead of a fixed 2 GB.** A volume may now take 85 % of the
-  free graphics memory the driver reports (NVIDIA, AMD), at most 70 % of the free RAM (its copy there; on
-  Windows also of half the free commit charge, as the driver reserves as much again); with memory shared by
-  the graphics (Apple Silicon, integrated graphics) 70 % of half the free RAM, otherwise 2 GB, software
-  OpenGL 0.5 GB. Lighting textures are counted in, and the volume shown counts as free (the next one replaces
-  it; for other channels it is dropped first if both would not fit in the RAM). So *Full* keeps every voxel of
-  much larger stacks (on a 12 GB card about 8.5 GB including the lighting textures, i.e. about 6.8 GB of 16-bit
-  data), without the view having to swap: a 5.4 GB stack turns at 8–9 ms per frame while dragging. The old
-  limit (512 M voxels per channel, 1 G in all) was the app's own, not OpenGL's.
+- **3D: the memory limit follows the free memory instead of a fixed cap** (512 M voxels per channel, 1 G in all:
+  2 GiB of 16-bit data). A volume may now take 85 % of the free graphics memory the driver reports (NVIDIA,
+  AMD), at most 70 % of the free RAM (its copy there; on Windows also of half the free commit charge, as the
+  driver reserves as much again); with memory shared by the graphics (Apple Silicon, integrated graphics) 70 %
+  of half the free RAM, otherwise 2 GB (less with little free RAM), software OpenGL at most 0.5 GB. Lighting
+  textures are counted in, and the volume shown counts as free (the next one replaces it; before another
+  volume is loaded, of other channels or another time point, the one shown is dropped first if both would not
+  fit in the RAM). So Resolution *Full* keeps every voxel of much larger stacks (on a 12 GB card about 8.6 GB
+  including the lighting textures, i.e. about 6.9 GB of 16-bit data), without the view having to swap: a
+  5.4 GB stack turns at 8–9 ms per frame while dragging. The old cap was the app's own, not OpenGL's.
 - Animations over the time points of a time-lapse keep the interactive volume and one time point in memory
-  (before: also the previous time point), and leave out a time point that does not fit in the free RAM.
-- `tools/gl_texture_check.py`: checks how large a 3D texture OpenGL holds on a computer, voxel by voxel;
-  `--low-ram` needs only the texture itself in the RAM (no full copy of the data), for Macs.
+  (before: also the previous time point). A time point that does not fit in the free RAM is not loaded (the
+  status bar says why): the preview shows the interactive volume in its place, and a video or frame export
+  stops.
+- `tools/gl_texture_check.py`: checks how large a 3D texture OpenGL holds on a computer, every voxel checked
+  through checksums; `--low-ram` needs only the texture itself in the RAM (no full copy of the data), for Macs.
 - **Checked on a Mac** (M1 Pro, 16 GB, macOS 27): Apple's OpenGL holds single 3D textures of 1 to 5 GiB (also
-  past 4 GiB) and several together, every voxel read back correctly; its limit is 2048 voxels per side, not a
-  size in bytes. A texture takes its own size in the RAM, no copy besides the volume's. Auto (70 % of half the
-  free RAM) keeps the Mac from swapping; a fixed limit of twice Auto loads and turns a 2.5 GB stack at full
+  past 4 GiB) and two of 2 GiB together, every voxel read back correctly; its limit is 2048 voxels per side, no
+  limit in bytes up to the 5 GiB tested. A texture takes its own size in the RAM, no copy besides the volume's.
+  At Auto (70 % of half the free RAM) the Mac did not swap; a fixed limit of twice Auto loads and turns a 2.5 GB stack at full
   resolution, with the memory pressure at "warn" and about 1 GB swapped out. Still on the Mac: a stack wider
   (or deeper) than 2048 voxels is averaged down to fit, as Metal, under Apple's OpenGL, allows no larger 3D
   texture (Vulkan and wgpu on a Mac run on Metal too); splitting a volume into several textures ("bricks") is
-  being worked on for 0.8.2. Current NVIDIA cards allow 16384 per side.
+  work in progress, planned for 0.8.2. The NVIDIA card tested (RTX 5070) allows 16384 per side.
 - macOS: the textures of a volume that is replaced or released are now freed at once. Apple's OpenGL frees a
   deleted texture only at the next draw call, so the old volume stayed in the RAM while the next one was
   uploaded (and while a time point of an animation was loaded), though the memory limit counts it as free.
 - **An unknown axis (Q) can be declared z or time** in Tools ▸ Calibration, e.g. the z scan of an adaptive
   optics script, which ImSpector records as "Python Ax" without a unit: *'Python Ax' (36) is: Z slices* turns
   Q into Z with the step from its recorded length (35 over 36 planes: 1 µm), so the 3D view, projections and
-  z exports work. For the channels of the scan, until the file is closed; *Restore recorded* undoes it. A stack
+  z exports work. By default for the channels of the scan (*Apply to*), until the file is closed; *Restore
+  recorded* undoes it. A stack
   with such an axis says so the first time it is selected (status bar), its Q slider has an orange link *set Z
   or T…* to Tools ▸ Calibration (its tooltip explains), and the disabled 3D view button's tooltip gives the
   reason.

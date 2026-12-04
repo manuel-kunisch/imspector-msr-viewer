@@ -336,11 +336,11 @@ The *3D* tab next to *Display*:
 - **Resolution** (at the top): the resolution on the graphics card, Auto, Full, ½ or ¼. *Auto (3 × 3 × 1)*
   names the binning Auto chose for this stack. While the volume is shown binned, an orange line says so and
   why (Auto's limit of 64 M voxels per channel, the memory limit or the texture size of the graphics card), and
-  *Full resolution* loads every voxel.
-- **Memory limit** (below Resolution): how much of the graphics card a volume may take. *Auto (8.6 GB)* follows
-  the free memory, so a volume never has to be swapped out and the view does not lag; a size from the list
-  (1 GB to 64 GB, or *Other…*) is used as it is, also above the free memory (the 3D tab then warns). Kept
-  between sessions.
+  *Full resolution* loads as many voxels as the texture size and the memory limit allow.
+- **Memory limit** (below Resolution): how much of the graphics card a volume may take (it matters at
+  Resolution *Full*, ½ and ¼; Resolution *Auto* stays at 64 M voxels per channel). *Auto (8.6 GB)* follows the
+  free memory, so a volume need not be swapped out and the view should not lag; a size from the list (1 GB to
+  64 GB, or *Other…*) is used as it is (above Auto's size the 3D tab warns). Kept between sessions.
 - **Channels**: visibility and colour per channel: a colour, or one of the lookup tables Fire, Viridis, HiLo
   and Inverted. A channel starts with its colour in 2D (composite colour or LUT) and its 2D Min / Max. Click a
   channel to edit its contrast. Below the channels, when the file has more channels of this size: how many
@@ -413,31 +413,36 @@ be loaded, the view stays empty (it does not show the previous stack instead) an
 again; only a change of the resolution keeps the volume shown, at its resolution. With resolution *Auto*, a
 channel larger than 64 M voxels is averaged down in x and y (in z where its step is finer than the x/y voxels,
 or where the texture size requires it). *Full* keeps every voxel, up to the texture size limit of the graphics
-card (16384 voxels per side on current NVIDIA cards, 2048 on a Mac) and the memory limit; beyond that x and y
-are averaged further (the 3D tab says "capped" and names the limit). ½ and ¼ are faster on large stacks. A
-change between modes that give the same binning does not load the volume again. When 3D is switched off, a
-volume of up to 1 GB stays loaded, so it is back at once; a larger one is released.
+card (16384 voxels per side on the NVIDIA card tested, 2048 on a Mac) and the memory limit: a stack wider or
+deeper than the texture size is averaged along that side (the orange line names the texture size), and one
+larger than the memory limit is averaged further in x and y (the 3D tab says "capped" and names the limit).
+½ and ¼ are faster on large stacks. A change between modes that give the same binning does not load the volume
+again. When 3D is switched off, a volume of up to 1 GiB stays loaded, so it is back at once; a larger one is
+released.
 
-The memory limit counts the volume's textures on the graphics card, 1, 2 or 4 bytes per voxel (8-bit, 16-bit,
-anything else as 32-bit float), plus half a byte per voxel for the lighting textures. *Auto* takes 85 % of the
+The memory limit counts the volume's textures on the graphics card, 1 or 2 bytes per voxel for unsigned 8- or
+16-bit data and 4 bytes (32-bit float) for anything else, plus half a byte per voxel for the lighting textures. *Auto* takes 85 % of the
 free graphics memory that the driver reports (NVIDIA and AMD), but at most 70 % of the free RAM, since the
 volume keeps a copy there (on Windows also at most 70 % of half the free commit charge: the graphics driver
 reserves as much memory again for each texture). Where the graphics use the RAM (Apple Silicon, integrated
 graphics, also AMD's) the texture is in the RAM too: 70 % of half the free RAM. Where the free graphics memory
 cannot be read: 2 GB (less with little free RAM); software OpenGL (`MSR_VIEWER_SOFTWARE_GL=1`): 0.5 GB. The
-volume shown counts as free, since the next one replaces it; before a volume of other channels is loaded, the
-one shown is dropped first if both would not fit in the free RAM together. Auto measures for each set of
+volume shown counts as free, since the next one replaces it; before another volume is loaded (other channels,
+another time point; not a change of resolution), the one shown is dropped first if both would not fit in the
+free RAM together. Auto measures for each set of
 channels, and again when *Auto* is chosen, after *Reload* and after a volume was released; not while you work
 (the free memory moves all the time, and a volume is not loaded again for that). During an animation over the
 time points of a time-lapse, the interactive volume and one time point are in memory at a time; a time point
-that does not fit in the free RAM is left out (the status bar says so). Up to v0.8.0 the limit was fixed at
-2 GB (512 M voxels per channel, 1 G in all); OpenGL itself has no such limit: on an RTX 5070 single 3D textures
-of up to 8 GB, and several of 10 GB together, were checked voxel by voxel (`tools/gl_texture_check.py` checks
-one), and a 5.4 GB stack turns smoothly at full resolution (8–9 ms per frame while dragging, 16–23 ms with
-lighting). On a Mac (M1 Pro, 16 GB) single textures of 1 to 5 GiB, also past 4 GiB, and two of 2 GiB together
-read back correctly; a texture takes its own size in the RAM, no more. Auto stays clear of swapping there; a
-fixed 4 GB loaded a 2.5 GB stack at full resolution (about 28 ms per frame while dragging with *Fast*, 100–120 ms
-for a full-quality frame), with the memory pressure at "warn" and about 1 GB swapped out.
+that does not fit in the free RAM is not loaded (the status bar says why): the preview shows the interactive
+volume in its place, and a video or frame export stops. Up to v0.8.0 the limit was fixed at 512 M voxels per
+channel and 1 G in all (2 GiB of 16-bit data); OpenGL itself has no such limit: on an RTX 5070 single 3D
+textures of up to 8 GiB, and several with 10 GiB in all, read back correctly, every voxel checked through
+checksums (`tools/gl_texture_check.py` checks one), and a 5.4 GB stack turns smoothly at full resolution (GPU
+time 8–9 ms per frame while dragging, 16–23 ms with lighting). On a Mac (M1 Pro, 16 GB) single textures of 1 to
+5 GiB, also past 4 GiB, and two of 2 GiB together read back correctly; a texture takes its own size in the RAM,
+no more. At Auto the Mac did not swap in the test; a fixed 4 GB loaded a 2.5 GB stack at full resolution
+(about 28 ms per frame while dragging with *Fast*, 100–120 ms for a full-quality frame), with the memory
+pressure at "warn" and about 1 GB swapped out.
 
 Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ) and
 perspective projection.

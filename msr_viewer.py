@@ -1144,10 +1144,15 @@ def _recorded_text(s: mr.DataStack) -> str:
     if not rec:
         return ""
     parts = []
+    declared = getattr(s, "axis_as", None) or {}
+    for k in declared:   # an unknown axis the user declared z or t
+        parts.append(f"axis '{(s.labels[k] if k < len(s.labels) else '').strip() or k + 1}' unknown (Q)")
     for name, letter, unit in (("pixel size", "X", "µm"), ("z step", "Z", "µm"), ("frame interval", "T", "s")):
         if letter not in s.dim_letters:
             continue
         k = s.dim_letters.index(letter)
+        if k in declared:
+            continue
         length = rec["lengths"][k] if k < len(rec["lengths"]) else 0.0
         if letter == "T" and len(rec["timestamps"]) > 1:
             parts.append("per-frame times")
@@ -1192,18 +1197,48 @@ def _same_scan(a: mr.DataStack, b: mr.DataStack) -> bool:
     return all(x == y or (x != x and y != y) or mr._close(x, y, 1e-6) for x, y in zip(la, lb))
 
 
+def _values_for(s: mr.DataStack, values: dict) -> dict:
+    """CalibrationDialog.values for stack *s*: the unknown axis only for a stack that has one and not already
+    the axis it is declared (a stack with a z axis and another unknown one keeps that one unknown)."""
+    q = values.get("q_as")
+    if q and (not getattr(s, "unknown_axes", lambda: [])()
+              or (q in ("Z", "T") and q in s._letters(declared=False))):
+        return {**values, "q_as": None}
+    return values
+
+
 def _overrides(s: mr.DataStack, values: dict) -> bool:
-    """Calibration values (CalibrationDialog.values) differ from what ImSpector recorded for *s*."""
+    """Calibration values (CalibrationDialog.values) differ from what ImSpector recorded for *s*.  A stack with
+    a declared axis is an override already: the values count when they change it and it stays one (not when
+    they undo the declaration or repeat what is set)."""
+    if getattr(s, "axis_as", None):
+        import copy
+
+        c = copy.copy(s)
+        c.lengths, c.units, c.timestamps = list(s.lengths), list(s.units), list(s.timestamps)
+        c.recorded = dict(s.recorded) if s.recorded else None
+        c.axis_as = dict(s.axis_as)
+
+        def state(t) -> tuple:
+            return list(t.lengths), list(t.units), list(t.timestamps), dict(t.axis_as or {})
+
+        before = state(c)
+        c.set_calibration(**_values_for(c, values))
+        return bool(c.calibration_overridden or c.axis_as) and state(c) != before
     c = _as_recorded(s)
-    c.set_calibration(**values)
-    return c.calibration_overridden
+    c.set_calibration(**_values_for(c, values))
+    return c.calibration_overridden or bool(getattr(c, "axis_as", None))
 
 
 def _calibration_applies(s: mr.DataStack, values: dict) -> bool:
-    """The values change something of *s*: a pixel size every stack, a z step only a stack with Z,
-    a frame interval only one with T."""
-    return (values.get("pixel_size") is not None or (values.get("z_step") is not None and "Z" in s.axes)
-            or (values.get("frame_interval") is not None and "T" in s.axes))
+    """The values change something of *s*: a pixel size every stack, a z step only a stack with Z (or an
+    unknown axis declared z here), a frame interval only one with T, the unknown axis a stack that has one."""
+    q = _values_for(s, values).get("q_as")
+    unknown = bool(q)
+    return (values.get("pixel_size") is not None
+            or (values.get("z_step") is not None and ("Z" in s.axes or (unknown and q == "Z")))
+            or (values.get("frame_interval") is not None and ("T" in s.axes or (unknown and q == "T")))
+            or unknown)
 
 
 class CalibrationDialog(QtWidgets.QDialog):
@@ -1246,6 +1281,25 @@ class CalibrationDialog(QtWidgets.QDialog):
 
         self.pixel = spin(stack.pixel_size[0], " µm", 5)
         form.addRow("Pixel size", self.pixel)
+        # .msr: an axis ImSpector did not name (Q), e.g. a z scan a script drove, declared z or time points
+        unknown = stack.unknown_axes() if self.msr and hasattr(stack, "unknown_axes") else []
+        self.q_axis = None
+        self._q_now = "Q"
+        if unknown:
+            k, label, size = unknown[0]
+            self._q_dim, self._q_label, self._q_size = k, label or f"axis {k + 1}", size
+            self._q_now = (getattr(stack, "axis_as", None) or {}).get(k, "Q")
+            natural = set(stack._letters(declared=False))
+            self.q_axis = QtWidgets.QComboBox()
+            for text, letter in (("unknown (Q)", "Q"), ("Z slices", "Z"), ("time points", "T")):
+                self.q_axis.addItem(text, letter)
+                if letter != "Q" and letter in natural:   # the stack has that axis already
+                    self.q_axis.model().item(self.q_axis.count() - 1).setEnabled(False)
+            self.q_axis.setCurrentIndex(self.q_axis.findData(self._q_now))
+            self.q_axis.setToolTip(f"ImSpector recorded the axis '{self._q_label}' ({size} planes) without saying "
+                                   "what it is, e.g. a z scan driven by a script.\nZ slices: its recorded "
+                                   "length is taken in µm, from the first plane to the last, as for any z axis.")
+            form.addRow(f"'{self._q_label}' ({size}) is", self.q_axis)
         self.frames = QtWidgets.QComboBox()
         self.frames.addItems(["Z slices", "time points"])
         self.frames.setCurrentIndex(1 if self.assumed == "T" else 0)
@@ -1311,8 +1365,21 @@ class CalibrationDialog(QtWidgets.QDialog):
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
         self.frames.currentIndexChanged.connect(self._rows)
+        if self.q_axis is not None:
+            self.q_axis.currentIndexChanged.connect(self._q_changed)
         self._rows()
         self.setMinimumWidth(380)
+
+    def _q_changed(self) -> None:
+        """The unknown axis declared z or t: its step from the recorded length (unchanged values keep it)."""
+        letter = self.q_axis.currentData()
+        if letter in ("Z", "T") and letter != self._q_now:
+            length = abs(float(_recorded_lengths(self.stack)[self._q_dim] or 0.0))
+            step = length / mr.length_steps(letter, self._q_size) if length and np.isfinite(length) else 0.0
+            sb = self.z_step if letter == "Z" else self.interval
+            sb.setValue(step)
+            sb.setProperty("initial", sb.value())   # untouched: the recorded length stays (exact)
+        self._rows()
 
     def _restore(self) -> None:
         self.restore = True
@@ -1323,6 +1390,9 @@ class CalibrationDialog(QtWidgets.QDialog):
         if self.assumed:
             letters.discard(self.assumed)
             letters.add("ZT"[self.frames.currentIndex()])
+        if self.q_axis is not None:   # the unknown axis as chosen here
+            letters.discard(self._q_now)
+            letters.add(self.q_axis.currentData())
         return letters
 
     def _rows(self) -> None:
@@ -1344,21 +1414,29 @@ class CalibrationDialog(QtWidgets.QDialog):
     def values(self) -> dict:
         """Keyword arguments for set_calibration of TIFFStack and DataStack."""
         letters = self._letters()
-        return {"pixel_size": self._value(self.pixel),
-                "frames": "ZT"[self.frames.currentIndex()] if self.assumed else None,
-                "z_step": self._value(self.z_step) if "Z" in letters else None,
-                "frame_interval": self._value(self.interval) if "T" in letters and self.interval.isEnabled()
-                else None}
+        out = {"pixel_size": self._value(self.pixel),
+               "frames": "ZT"[self.frames.currentIndex()] if self.assumed else None,
+               "z_step": self._value(self.z_step) if "Z" in letters else None,
+               "frame_interval": self._value(self.interval) if "T" in letters and self.interval.isEnabled()
+               else None}
+        if self.msr:   # DataStack only: the unknown axis declared z or t (None: as it is)
+            q = self.q_axis.currentData() if self.q_axis is not None else None
+            out["q_as"] = q if q is not None and q != self._q_now else None
+        return out
 
     def changed(self) -> list[str]:
         """What the values set, e.g. ['z step 2 µm'] (.msr stacks); a recorded value is marked so."""
         v = self.values()
-        return [f"{name} {'unknown' if not x else f'{x:g} {unit}'}"
-                + (" (as recorded)" if self.msr and x == sb.property("recorded") else "")
-                for name, x, unit, sb in (("pixel size", v["pixel_size"], "µm", self.pixel),
-                                          ("z step", v["z_step"], "µm", self.z_step),
-                                          ("frame interval", v["frame_interval"], "s", self.interval))
-                if x is not None]
+        out = []
+        if v.get("q_as"):
+            out.append(f"axis '{self._q_label}' as " + {"Z": "Z slices", "T": "time points",
+                                                         "Q": "an unknown axis (Q), as recorded"}[v["q_as"]])
+        return out + [f"{name} {'unknown' if not x else f'{x:g} {unit}'}"
+                      + (" (as recorded)" if self.msr and x and x == sb.property("recorded") else "")
+                      for name, x, unit, sb in (("pixel size", v["pixel_size"], "µm", self.pixel),
+                                                ("z step", v["z_step"], "µm", self.z_step),
+                                                ("frame interval", v["frame_interval"], "s", self.interval))
+                      if x is not None]
 
 
 class Task(QtCore.QThread):
@@ -1417,6 +1495,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._vol_channels: dict[tuple, object] = {}   # (file, stack) -> its 3D ChannelSettings, kept while open
         self._vol_looks: dict[tuple, tuple] = {}       # (file, stack) -> (colour, lut) last taken from the 2D view
         self._vol_resolution = "auto"            # resolution mode asked for (the 3D tab's Resolution)
+        # 3D memory limit: 0 = Auto (follows the free graphics memory and RAM), else GB set in the 3D tab (kept)
+        try:
+            self._vol_limit_gb = float(self.qsettings.value("volume_memory_limit_gb", 0.0))
+        except (TypeError, ValueError):
+            self._vol_limit_gb = 0.0
+        if not math.isfinite(self._vol_limit_gb) or self._vol_limit_gb < 0:
+            self._vol_limit_gb = 0.0
+        self._vol_limit_gb = min(self._vol_limit_gb, 4096.0)
+        self._vol_limit_cache = None             # {channel keys: (bytes, why, memory status)} of Auto, or None
         # 3D tab "Flip upward scans": stacks with a negative z length in reverse plane order (kept between sessions)
         self._vol_flip_up = self.qsettings.value("volume_flip_upward", False) in (True, "true", "1", 1)
         self._vol_mode = None                    # ... of the volume in the 3D view
@@ -2492,6 +2579,8 @@ class MainWindow(QtWidgets.QMainWindow):
         panel = msr_volume_panel.VolumePanel(view)
         panel.set_resolution(self._vol_resolution)
         panel.resolutionChanged.connect(self._volume_resolution)
+        panel.set_memory_limit(self._vol_limit_gb, None, "", None, {})
+        panel.memoryLimitChanged.connect(self._volume_memory_limit)
         panel.fromTwoDRequested.connect(self._volume_from_2d)
         panel.linkChanged.connect(lambda on: self._sync_volume_levels() if on else None)
         panel.windowEdited.connect(self._volume_window_edited)
@@ -2569,7 +2658,7 @@ class MainWindow(QtWidgets.QMainWindow):
         keys = [k for k in members if self.comp_on.get(k, True)] or [self.cur_key]
         index = self.frames.index()
         others = tuple((a, i) for a, i in zip(s.axes[:-2], index) if a != "Z")
-        factor, effective = self._volume_factors(s, self._vol_resolution, len(keys))
+        factor, effective = self._volume_factors(s, self._vol_resolution, keys)
 
         def ident(k: tuple) -> tuple:
             t = stacks[k[1]]
@@ -2580,13 +2669,107 @@ class MainWindow(QtWidgets.QMainWindow):
         reverse = bool(self._vol_flip_up and msr_volume.scanned_upward(stacks[keys[0][1]]))
         return (tuple(ident(k) for k in keys), others, effective, reverse), keys, index, factor
 
-    def _volume_factors(self, s: mr.DataStack, mode: str, n: int) -> tuple[tuple, tuple]:
-        """(downsampling of resolution *mode*, the same after load_volume's memory cap for *n* channels)."""
+    def _volume_factors(self, s: mr.DataStack, mode: str, keys: list) -> tuple[tuple, tuple]:
+        """(downsampling of resolution *mode*, the same after load_volume's memory cap for the channels *keys*)."""
         import msr_volume
         factor = msr_volume.stack_factors(s, mode, self.volume_view.max_texture_size())
         zi = s.axes[:-2].find("Z")
         shape = (int(s.shape[zi]), int(s.shape[-2]), int(s.shape[-1]))
-        return factor, msr_volume.cap_factors(shape, factor, n)[0]
+        limit, why = self._volume_limit(keys)[:2]
+        stacks = [self.files[k[0]].stacks[k[1]] for k in keys if k[0] in self.files] or [s]
+        per_channel, total, _text = msr_volume.volume_caps(stacks, limit, why)
+        return factor, msr_volume.cap_factors(shape, factor, len(keys), per_channel, total)[0]
+
+    def _volume_limit(self, keys: list) -> tuple[int, str, int, dict]:
+        """(bytes, why, Auto's bytes, memory status) a volume of the channels *keys* may take on the graphics card.
+
+        Auto is measured once per set of channels and kept (_vol_limit_cache), not measured at every update:
+        the free memory moves all the time, and the load key, which holds the capped factors, must not follow
+        it (that would reload the volume for nothing).  It is measured again when Auto or a size is chosen in
+        the 3D tab, when GL comes up, after Reload, and once the volume is released (3D off with a large
+        volume, file closed).  The volume shown counts as free (memory_limit's own bytes): it is replaced.
+        A limit set in the 3D tab wins over Auto."""
+        import msr_volume
+        ident = tuple(tuple(k) for k in keys)
+        cached = self._vol_limit_cache.get(ident) if self._vol_limit_cache else None
+        if cached is None:
+            status = self.volume_view.memory_status() if self.volume_view is not None else {}
+            ram = msr_volume.system_memory()
+            auto, why = msr_volume.memory_limit(status.get("free"), status.get("own", 0), status.get("shared", False),
+                                                ram, software=status.get("software", False),
+                                                ram_own=status.get("ram_own", 0))
+            cached = (auto, why, dict(status, ram=ram, auto_why=why))
+            if status.get("gl"):   # before GL is up nothing is known about the graphics: measured again later
+                if self._vol_limit_cache is None or len(self._vol_limit_cache) >= 16:
+                    self._vol_limit_cache = {}
+                self._vol_limit_cache[ident] = cached
+        auto, why, status = cached
+        if self._vol_limit_gb > 0:
+            limit, why_set = msr_volume.memory_limit(override=self._vol_limit_gb * 1e9)
+            return limit, why_set, auto, status
+        return auto, why, auto, status
+
+    def _shared_graphics_memory(self) -> bool:
+        """The graphics use the RAM (VolumeView.memory_status's verdict: by renderer name, and AMD processors'
+        graphics by the memory they report)."""
+        if self.volume_view is None or self.volume_view.renderer.gl is None:
+            return False
+        return bool(self.volume_view.memory_status().get("shared"))
+
+    def _make_room(self, keys: list, key: tuple) -> None:
+        """Before another volume is loaded (other channels, another time point, the other plane order): drop
+        the volume shown if both would not fit in the free RAM together.  Auto counts the volume shown as
+        free, as the next one replaces it, but it stays on screen while the next one loads.  A change of the
+        resolution only keeps it on screen (the README promises so; the two are of related sizes)."""
+        import msr_volume
+        shown = self.volume_view.volume if self.volume_view is not None else None
+        if shown is None or not shown.channels:
+            return
+        old = self._vol_key
+        if old is not None and tuple(key[:2]) == tuple(old[:2]) and tuple(key[3:]) == tuple(old[3:]):
+            return   # the same channels and frame at another resolution
+        if self._anim_saved is not None:   # an animation's time point is shown: its interactive volume is the base
+            return
+        stacks = [self.files[k[0]].stacks[k[1]] for k in keys if k[0] in self.files]
+        s = stacks[0] if stacks else None
+        if s is None:
+            return
+        zi = s.axes[:-2].find("Z")
+        nz, ny, nx = int(s.shape[zi]), int(s.shape[-2]), int(s.shape[-1])
+        fx, fy, fz = (int(f) for f in key[2])
+        voxels = -(-nz // fz) * -(-ny // fy) * -(-nx // fx)
+        need = voxels * sum(msr_volume.voxel_bytes(msr_volume.stack_dtype(t)) for t in stacks)
+        ram = msr_volume.system_memory()   # now, with the volume shown counted as used
+        shared = self._shared_graphics_memory()
+        room = None
+        if ram.get("available"):
+            room = msr_volume.RAM_FREE_SHARE * ram["available"] / (2 if shared else 1)
+        if ram.get("commit"):   # Windows: the copy and the driver's reservation of the texture
+            commit_room = msr_volume.RAM_FREE_SHARE * ram["commit"] / 2
+            room = commit_room if room is None else min(room, commit_room)
+        if room is not None and need > room:
+            cache = self._vol_limit_cache   # measured with the volume shown counted as free: still right
+            self._drop_volume()   # its RAM and textures go first; the view says "Loading…" meanwhile
+            self._vol_limit_cache = cache
+
+    def _volume_memory_limit(self, gb: float) -> None:
+        """Memory limit of the 3D tab: 0 = Auto (measured again now), else GB; kept between sessions."""
+        self._vol_limit_gb = max(0.0, float(gb))
+        self.qsettings.setValue("volume_memory_limit_gb", self._vol_limit_gb)
+        self._vol_limit_cache = None
+        self._vol_skip_key = None
+        self._update_volume()
+        self._sync_volume_resolution()
+        if not self._shown_volume_keys() and self.volume_panel is not None:   # nothing shown: the row still follows
+            s = self._current_stack()
+            keys = None
+            if s is not None and self.volume_view is not None and self.a_volume.isChecked():
+                members = self._composite_members()
+                keys = [k for k in members if self.comp_on.get(k, True)] or [self.cur_key]
+            if keys:
+                self.volume_panel.set_memory_limit(self._vol_limit_gb, *self._volume_limit(keys))
+            else:
+                self.volume_panel.set_memory_limit(self._vol_limit_gb, None, "", None, {})
 
     def _shown_volume_keys(self) -> list[tuple]:
         """(file, stack) keys of the channels of the volume in the 3D view (the interactive one), [] if none."""
@@ -2599,8 +2782,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self._stop_volume_loads()
         stacks = self.files[self.cur_key[0]].stacks
         sources = [(_stack_label(k[1], stacks[k[1]]), _frozen(stacks[k[1]]), k) for k in keys]
+        limit, why = self._volume_limit(keys)[:2]
+        self._make_room(keys, key)
         thread = msr_volume_view.VolumeLoadThread(sources, index, factor=factor, key=key,
-                                                  reverse_z=bool(key[3]) if len(key) > 3 else False, parent=self)
+                                                  reverse_z=bool(key[3]) if len(key) > 3 else False,
+                                                  limit_bytes=limit, limit_why=why, parent=self)
         thread.progress.connect(lambda done, total, t=thread: self._volume_progress(t, done, total))
         thread.done.connect(lambda volume, t=thread: self._volume_loaded(t, volume))
         thread.failed.connect(lambda msg, t=thread: self._volume_failed(t, msg))
@@ -2721,6 +2907,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _reload_volume(self) -> None:
         """Reload in the 3D tab, after a cancelled or failed load."""
         self._vol_skip_key = None
+        self._vol_limit_cache = None   # Auto's memory limit is measured again (memory may have been freed)
         self._update_volume()
 
     def _drop_volume(self) -> None:
@@ -2733,6 +2920,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self.volume_view.set_volume(None, [])
             self.volume_panel.set_volume(None)
         self._vol_key = self._vol_mode = None
+        self._vol_limit_cache = None            # its memory is free again: Auto is measured anew next time
 
     def _enter_volume(self) -> None:
         """The 3D view in place of the 2D view, its tab, and the Z slider off."""
@@ -2793,6 +2981,9 @@ class MainWindow(QtWidgets.QMainWindow):
         for d in (self._vol_channels, self._vol_looks):
             for k in [k for k in d if k[0] == key]:
                 del d[k]
+        if self._vol_limit_cache:   # Auto's measurements of its channels (the file may be opened again later)
+            for k in [k for k in self._vol_limit_cache if any(ch[0] == key for ch in k)]:
+                del self._vol_limit_cache[k]
         self._vol_zscale.pop(key, None)
         self.volume_panel.forget(key)   # Reset snapshots live as long as the settings above
 
@@ -2860,6 +3051,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _volume_gl_ready(self, ok: bool, text: str) -> None:
         self._vol_gl_ok, self._vol_gpu = ok, text
+        self._vol_limit_cache = None   # the graphics memory can be read now (or another context came up)
         if not ok:
             self._stop_volume_loads()
         self._volume_info()
@@ -2933,13 +3125,17 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _sync_volume_resolution(self) -> None:
         """What Auto and Full load for the volume shown, and its mode -> the 3D tab's Resolution row."""
+        if self.volume_panel is None:
+            return
         keys = self._shown_volume_keys()
         if not keys:
             self.volume_panel.set_resolution_info(None, None, None)
             return
         s = self.files[keys[0][0]].stacks[keys[0][1]]
-        auto = self._volume_factors(s, "auto", len(keys))[1]
-        full, full_loaded = self._volume_factors(s, "full", len(keys))
+        auto = self._volume_factors(s, "auto", keys)[1]
+        full, full_loaded = self._volume_factors(s, "full", keys)
+        limit, why, auto_limit, status = self._volume_limit(keys)
+        self.volume_panel.set_memory_limit(self._vol_limit_gb, limit, why, auto_limit, status)
         self.volume_panel.set_resolution_info(auto, full_loaded, self._vol_mode, tuple(full) != tuple(full_loaded))
 
     def _volume_z_scale(self, k: float) -> None:
@@ -3201,15 +3397,35 @@ class MainWindow(QtWidgets.QMainWindow):
             others = dict(key[1])
             index = tuple(t - 1 if a == "T" else 0 if a == "Z" else others.get(a, 0) for a in s.axes[:-2])
             sources = [(_stack_label(k[1], stacks[k[1]]), _frozen(stacks[k[1]]), k) for k in keys]
+            if view.volume is not base:
+                # the previous time point goes first (its RAM and textures): with the base volume kept for the
+                # interactive view, two volumes are in memory at a time, not three.  The view gets the base
+                # back (the same box: camera, crop box and its history stay) without its textures; nothing
+                # is drawn before the next time point replaces it (the load is synchronous).
+                view.set_volume(base, view.channels, keep_view=True)
+                self.volume_panel.volume = base
+                view.release_textures()
+                self._anim_t = None
+            short = self._timepoint_memory_short(base)
+            if short:
+                self._timepoint_failed(view, base, f"Time point {t} was not loaded: {short}")
+                return None
             QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
             try:
+                # base.factor is already capped by the memory limit it was loaded with: no cap again
                 volume = msr_volume.load_volume(sources, index, factor=tuple(base.factor),
-                                                reverse_z=bool(getattr(base, "reversed_z", False)))
+                                                reverse_z=bool(getattr(base, "reversed_z", False)),
+                                                limit_bytes=2 ** 62)
             except Exception as exc:   # the window carries on without it
-                self.statusBar().showMessage(f"Time point {t} could not be loaded: {exc}", 10000)
+                self._timepoint_failed(view, base, f"Time point {t} could not be loaded: {exc}")
                 return None
             finally:
                 QtWidgets.QApplication.restoreOverrideCursor()
+            capped = next((p for p in (base.note or "").split("; ") if p.startswith("binned further (capped)")), "")
+            if capped and capped not in (volume.note or ""):   # binned like the base: the notice says why
+                volume.note = "; ".join(p for p in (volume.note, capped) if p)
+            if self.statusBar().currentMessage().startswith("Time point "):   # an earlier time point's failure
+                self.statusBar().clearMessage()
         if view.volume is not volume:
             view.set_volume(volume, view.channels, keep_view=True)
             self.volume_panel.set_volume(volume)
@@ -3220,6 +3436,33 @@ class MainWindow(QtWidgets.QMainWindow):
             QtWidgets.QApplication.restoreOverrideCursor()
         self._anim_t = t
         return volume
+
+    def _timepoint_memory_short(self, base) -> str:
+        """Why another time point of *base*'s size does not fit in the free RAM now ("" if it does or the RAM is
+        unknown): its copy in the RAM (with shared graphics memory its texture too), on Windows also the commit
+        charge (the copy and the driver's reservation of the texture)."""
+        import msr_volume
+        ram = msr_volume.system_memory()
+        # the data and, for lit channels, the lighting normals computed right after the load
+        need = int(base.nbytes) + sum(int(c.gradient.nbytes) for c in base.channels
+                                      if getattr(c, "gradient", None) is not None)
+        shared = self._shared_graphics_memory()
+        avail, commit = ram.get("available"), ram.get("commit")
+        if avail and avail * 0.9 < need * (2 if shared else 1):
+            return (f"it needs {msr_volume.gigabytes(need * (2 if shared else 1))} of RAM, "
+                    f"{msr_volume.gigabytes(avail)} are free")
+        if commit and commit * 0.9 < 2 * need:
+            return f"it needs {msr_volume.gigabytes(2 * need)} of memory, {msr_volume.gigabytes(commit)} are free"
+        return ""
+
+    def _timepoint_failed(self, view, base, text: str) -> None:
+        """A time point could not be loaded: the view shows the base volume (uploaded again at the next frame),
+        and the status bar says why."""
+        if view.volume is not base:
+            view.set_volume(base, view.channels, keep_view=True)
+        self.volume_panel.set_volume(base)
+        self._anim_t = self._key_timepoint(self._anim_saved[1]) if self._anim_saved is not None else None
+        self.statusBar().showMessage(text, 10000)
 
     def animation_restore(self) -> None:
         """Back to the interactive volume after an animation showed other time points (the window restores
@@ -3721,7 +3964,7 @@ class MainWindow(QtWidgets.QMainWindow):
         errors = []
         for t in ([] if dlg.restore else targets):
             try:
-                t.set_calibration(**values)
+                t.set_calibration(**(_values_for(t, values) if dlg.msr else values))
             except ValueError as exc:
                 errors.append(f"{_stack_label(where[id(t)], t)}: {exc}")
         for i, t in enumerate(f.stacks):

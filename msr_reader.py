@@ -534,22 +534,35 @@ class DataStack:
     data_file: Any = field(default=None, repr=False, compare=False)
     # the calibration ImSpector recorded, kept while the user overrides it (set_calibration); None = not overridden
     recorded: dict | None = field(default=None, repr=False, compare=False)
+    # an unknown axis (Q) the user declared z or t (set_calibration q_as): {stored dimension: letter}
+    axis_as: dict | None = field(default=None, repr=False, compare=False)
     virtual: ClassVar[bool] = False  # True for stacks made from others (msr_mosaic.MosaicStack)
 
     # -- geometry ---------------------------------------------------------
 
-    @property
-    def dim_letters(self) -> list[str]:
-        """Axis code per stored dimension ('' for unused singleton dimensions)."""
+    def _letters(self, declared: bool = True) -> list[str]:
         letters = ["X", "Y"]
-        for size, label in zip(self.sizes[2:], self.labels[2:]):
+        for k, (size, label) in enumerate(zip(self.sizes[2:], self.labels[2:]), start=2):
             letter = _axis_letter(label) if size > 1 else ""
             if size > 1 and not letter:
                 letter = "Q"
+            if declared and size > 1 and self.axis_as and k in self.axis_as:
+                letter = self.axis_as[k]
             if letter and letter in letters:
                 letter = next((c for c in "QZTC" if c not in letters), "Q")
             letters.append(letter)
         return letters
+
+    @property
+    def dim_letters(self) -> list[str]:
+        """Axis code per stored dimension ('' for unused singleton dimensions)."""
+        return self._letters()
+
+    def unknown_axes(self) -> list[tuple[int, str, int]]:
+        """(stored dimension, label, size) of the axes ImSpector did not name as x, y, z, t etc. (Q), also when
+        set_calibration declared one z or t, e.g. a z scan driven by a script ('Python Ax')."""
+        return [(k, (self.labels[k] if k < len(self.labels) else "").strip(), int(self.sizes[k]))
+                for k, c in enumerate(self._letters(declared=False)) if c == "Q"]
 
     @property
     def axes(self) -> str:
@@ -592,6 +605,8 @@ class DataStack:
         if not devices:
             return None
         k = self.dim_letters.index("Z") if "Z" in self.dim_letters else None
+        if k is not None and self.axis_as and k in self.axis_as:
+            return None   # an unknown axis declared z (Tools ▸ Calibration): no z device of the measurement drove it
         label = self.labels[k].strip() if k is not None and k < len(self.labels) else ""
         return next((a for a in devices if a["device"] == label), devices[0])
 
@@ -620,18 +635,32 @@ class DataStack:
         return self.recorded is not None
 
     def set_calibration(self, pixel_size: float | None = None, z_step: float | None = None,
-                        frame_interval: float | None = None, frames: str | None = None) -> None:
+                        frame_interval: float | None = None, frames: str | None = None,
+                        q_as: str | None = None) -> None:
         """Override the recorded pixel size and z step (µm) and frame interval (s), in memory only.
 
         For files whose recorded calibration is known to be wrong; the .msr file is not changed.
         0 makes a value unknown, None keeps it.  A frame interval replaces the per-frame times (unless
         it is their recorded median: they stay).  A value equal to the recorded one up to float noise
         counts as the recorded one; when nothing differs from the recording any more, the override ends.
+        *q_as* "Z" or "T" declares the stack's unknown axis (Q, :meth:`unknown_axes`) z or time, e.g. a z
+        scan a script drove: its recorded length (no unit) is taken in µm or s, so a z step follows from it
+        as for any z axis (length / (planes - 1)); "Q" undoes that, None keeps it.  ValueError if the stack
+        has no unknown axis or already has that axis.
         *frames* exists for the signature of :meth:`msr_tiff.TIFFStack.set_calibration` and is ignored.
         The recorded values stay in :attr:`recorded`; :meth:`restore_calibration` puts them back.
         """
         if self.virtual:
             raise ValueError("the calibration of a mosaic follows its tiles")
+        if q_as is not None:
+            unknown = self.unknown_axes()
+            if not unknown:
+                raise ValueError("the stack has no unknown axis")
+            q_as = str(q_as).upper()
+            if q_as not in ("Z", "T", "Q"):
+                raise ValueError(f"an unknown axis can be Z or T, not {q_as!r}")
+            if q_as != "Q" and q_as in self._letters(declared=False):
+                raise ValueError(f"the stack has a {q_as} axis already")
         if self.recorded is None:
             self.recorded = {"lengths": list(self.lengths), "units": list(self.units),
                              "timestamps": list(self.timestamps)}
@@ -641,6 +670,14 @@ class DataStack:
         rec_units = list(rec["units"]) + [""] * (n - len(rec["units"]))
         self.lengths = list(self.lengths) + [0.0] * (n - len(self.lengths))
         self.units = list(self.units) + [""] * (n - len(self.units))
+        if q_as is not None:
+            k = unknown[0][0]
+            before = (self.axis_as or {}).get(k, "Q")
+            if q_as != before:   # declared anew: from the recorded length (a step set for the other letter goes)
+                self.axis_as = None if q_as == "Q" else {k: q_as}
+                self.lengths[k] = rec_lengths[k]
+                self.units[k] = (rec_units[k] if q_as == "Q" else
+                                 ("µm" if q_as == "Z" else "s") if rec_lengths[k] else "")
         def length(value: float, k: int) -> float:
             """value per step as the length of dimension k (z: first to last plane), counted the way
             ImSpector recorded it"""
@@ -665,18 +702,22 @@ class DataStack:
                     else:
                         self.timestamps = []
         for k in range(n):   # as recorded up to float noise (a value typed back): exactly as recorded
+            if self.axis_as and k in self.axis_as:
+                continue   # a declared axis keeps its unit (the recorded one is empty)
             if _same_length(self.lengths[k], self.units[k], rec_lengths[k], rec_units[k]):
                 self.lengths[k], self.units[k] = rec_lengths[k], rec_units[k]
-        if self.lengths == rec_lengths and self.units == rec_units and self.timestamps == rec["timestamps"]:
+        if (self.lengths == rec_lengths and self.units == rec_units and self.timestamps == rec["timestamps"]
+                and not self.axis_as):
             self.restore_calibration()   # the same as recorded: no override
 
     def restore_calibration(self) -> None:
-        """Back to the calibration ImSpector recorded."""
+        """Back to the calibration ImSpector recorded (an unknown axis declared z or t is unknown again)."""
         if self.recorded is not None:
             self.lengths = list(self.recorded["lengths"])
             self.units = list(self.recorded["units"])
             self.timestamps = list(self.recorded["timestamps"])
             self.recorded = None
+        self.axis_as = None
 
     # -- position and mosaic --------------------------------------------------
 

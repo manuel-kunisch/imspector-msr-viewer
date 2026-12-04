@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import sys
 import time
 
@@ -61,6 +62,58 @@ GL_RGBA8 = 0x8058
 GL_OUT_OF_MEMORY = 0x0505
 GL_UNPACK_ALIGNMENT = 0x0CF5
 GL_TEXTURE_3D, GL_MAX_TEXTURE_IMAGE_UNITS, GL_MAX_TEXTURE_SIZE = 0x806F, 0x8872, 0x0D33
+# free graphics memory, in KiB: NVIDIA (GL_NVX_gpu_memory_info) and AMD (GL_ATI_meminfo, 4 values)
+GL_GPU_MEMORY_DEDICATED_NVX, GL_GPU_MEMORY_AVAILABLE_NVX = 0x9047, 0x9049
+GL_TEXTURE_FREE_MEMORY_ATI = 0x87FC
+AMD_SHARED_BELOW = 2 * 2 ** 30   # less free memory than this from GL_ATI_meminfo: an APU's carve-out, not a card
+# renderers that keep textures in the system RAM (unified or shared memory, software OpenGL)
+SHARED_MEMORY_RENDERERS = ("apple", "intel", "llvmpipe", "softpipe", "software", "gdi generic", "swiftshader",
+                           "microsoft basic render")
+
+
+SOFTWARE_RENDERERS = ("llvmpipe", "softpipe", "software", "gdi generic", "swiftshader", "microsoft basic render")
+
+
+def shared_memory_renderer(renderer: str) -> bool:
+    """True for a GL_RENDERER that uses the system RAM as graphics memory.  Intel Arc cards (A770, B580: a model
+    number) have their own; the integrated "Arc(TM) Graphics" of newer Intel processors does not."""
+    r = (renderer or "").lower()
+    if "intel" in r and re.search(r"\barc(\(tm\))?\s+(pro\s+)?[ab]\d", r):   # also Arc Pro A60, B60
+        return False
+    return any(k in r for k in SHARED_MEMORY_RENDERERS)
+
+
+def software_renderer(renderer: str) -> bool:
+    """True for a GL_RENDERER that draws on the processor (Mesa llvmpipe, Windows' GDI Generic, ...)."""
+    r = (renderer or "").lower()
+    return any(k in r for k in SOFTWARE_RENDERERS)
+
+
+def _glget_ints(gl, pname: int, n: int) -> list[int] | None:
+    """*n* integers of glGetIntegerv(*pname*) in the current context, or None.
+
+    PyQt5's wrapper knows the size of the standard queries only, so a query of several values goes through
+    the system's OpenGL library with a buffer of the right size."""
+    if n == 1:
+        try:
+            v = gl.glGetIntegerv(pname)
+            return [int(v[0] if isinstance(v, (tuple, list)) else v)]
+        except Exception:
+            return None
+    try:
+        import ctypes
+        import ctypes.util
+        if sys.platform == "win32":
+            lib = ctypes.windll.opengl32
+        elif sys.platform == "darwin":
+            lib = ctypes.CDLL("/System/Library/Frameworks/OpenGL.framework/OpenGL")
+        else:
+            lib = ctypes.CDLL(ctypes.util.find_library("GL") or "libGL.so.1")
+        buf = (ctypes.c_int * n)()
+        lib.glGetIntegerv(ctypes.c_uint(pname), buf)
+        return [int(x) for x in buf]
+    except Exception:
+        return None
 SHADOW_LIVE_MS = 30.0      # while the view moves, a shadow pass slower than this is not repeated per frame
 
 STRIP_ROWS = 256           # rows per draw call of full-quality passes (keeps each call short: GPU watchdog)
@@ -610,6 +663,40 @@ class GLRenderer:
     def max_texture_size(self) -> int:
         """Largest 3D texture side of the driver (DEFAULT_MAX_DIM before initialize)."""
         return self.max_3d
+
+    def shared_memory(self) -> bool:
+        """The graphics use the system RAM (Apple Silicon, integrated graphics, software OpenGL)."""
+        return shared_memory_renderer(self.info.split(", OpenGL")[0])
+
+    def software(self) -> bool:
+        """OpenGL is drawn on the processor (Qt's llvmpipe, MSR_VIEWER_SOFTWARE_GL=1)."""
+        return software_renderer(self.info.split(", OpenGL")[0])
+
+    def gpu_memory(self) -> tuple[int | None, int | None, str]:
+        """(free bytes, total bytes, driver) of the graphics memory, as the driver reports it: NVIDIA
+        (GL_NVX_gpu_memory_info) and AMD (GL_ATI_meminfo, free only); (None, None, "") for others."""
+        ctx = QtGui.QOpenGLContext.currentContext()
+        if self.gl is None or ctx is None:
+            return None, None, ""
+        try:
+            if ctx.hasExtension(b"GL_NVX_gpu_memory_info"):
+                free = _glget_ints(self.gl, GL_GPU_MEMORY_AVAILABLE_NVX, 1)
+                total = _glget_ints(self.gl, GL_GPU_MEMORY_DEDICATED_NVX, 1)
+                if free and free[0] > 0:
+                    return free[0] * 1024, (total[0] * 1024 if total and total[0] > 0 else None), "NVIDIA"
+            if ctx.hasExtension(b"GL_ATI_meminfo"):
+                v = _glget_ints(self.gl, GL_TEXTURE_FREE_MEMORY_ATI, 4)
+                if v and v[0] > 0:
+                    return v[0] * 1024, None, "AMD"
+        except Exception:
+            pass
+        return None, None, ""
+
+    def gpu_bytes(self) -> int:
+        """Bytes of the volume and gradient textures on the graphics card now (the shadow volume is ≤ 8 MiB)."""
+        n = sum(int(a.nbytes) for a in self._uploaded)
+        n += sum(int(a.nbytes) for a, _t in self._grads.values())
+        return n
 
     def _link(self, fragment: str, n: int,
               names: list[str] | None = None) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
@@ -1592,6 +1679,47 @@ class VolumeView(QtWidgets.QOpenGLWidget):
         """Largest 3D texture side (DEFAULT_MAX_DIM until GL is up)."""
         return self.renderer.max_3d if self.renderer.gl is not None else DEFAULT_MAX_DIM
 
+    def memory_status(self) -> dict:
+        """Graphics memory for msr_volume.memory_limit: {"free", "total", "driver", "own", "ram_own", "shared",
+        "software", "gl"}; free and total are None when the driver does not report them; own / ram_own: what the
+        volume shown takes on the graphics card / in the RAM (its data and gradient arrays); "gl" is False
+        before GL is up (nothing measured on the graphics card)."""
+        status = {"free": None, "total": None, "driver": "", "own": 0, "ram_own": 0, "shared": False,
+                  "software": False, "gl": False}
+        v = self.volume
+        if v is not None:
+            status["ram_own"] = int(v.nbytes) + sum(int(c.gradient.nbytes) for c in v.channels
+                                                    if getattr(c, "gradient", None) is not None)
+        ctx = self.context()
+        if self.renderer.gl is None or ctx is None or not ctx.isValid():
+            return status
+        status["gl"] = True
+        self.makeCurrent()
+        try:
+            status["free"], status["total"], status["driver"] = self.renderer.gpu_memory()
+            status["own"] = self.renderer.gpu_bytes()
+            status["shared"] = self.renderer.shared_memory()
+            status["software"] = self.renderer.software()
+        finally:
+            self.doneCurrent()
+        if (status["driver"] == "AMD" and status["free"] is not None
+                and status["free"] + status["own"] < AMD_SHARED_BELOW):   # our own textures do not make it small
+            # an AMD processor's graphics (APU): GL_ATI_meminfo reports only the small part of the RAM set
+            # aside for it, while textures can use the RAM itself
+            status["free"], status["shared"] = None, True
+        return status
+
+    def release_textures(self) -> None:
+        """Free the volume's textures and the renderer's references to its data; the volume, camera and crop
+        stay (the next frame uploads the textures again)."""
+        ctx = self.context()
+        if self.renderer.gl is not None and ctx is not None and ctx.isValid():
+            self.makeCurrent()
+            try:
+                self.renderer.release_volume()
+            finally:
+                self.doneCurrent()
+
     def gl_info(self) -> str:
         """Renderer and OpenGL version, or the error text ("" before GL is initialised)."""
         return self._gl_error or self._info
@@ -2279,10 +2407,12 @@ class VolumeLoadThread(QtCore.QThread):
     failed = QtCore.pyqtSignal(str)           # "ExceptionType: message"
 
     def __init__(self, sources: list, index: tuple, *, max_dim: int = DEFAULT_MAX_DIM, budget: int = DEFAULT_BUDGET,
-                 factor: tuple[int, int, int] | None = None, key=None, reverse_z: bool = False, parent=None):
+                 factor: tuple[int, int, int] | None = None, key=None, reverse_z: bool = False,
+                 limit_bytes: int | None = None, limit_why: str = "", parent=None):
         super().__init__(parent)
         self.sources, self.index = list(sources), tuple(index)
         self.max_dim, self.budget, self.factor = max_dim, budget, factor
+        self.limit_bytes, self.limit_why = limit_bytes, limit_why   # memory limit (msr_volume.memory_limit)
         self.reverse_z = bool(reverse_z)   # planes last to first (Flip upward scans)
         self.key = key                 # the caller's identifier of this load
         self._cancel = False
@@ -2301,7 +2431,7 @@ class VolumeLoadThread(QtCore.QThread):
         try:
             volume = load_volume(self.sources, self.index, max_dim=self.max_dim, budget=self.budget,
                                  factor=self.factor, progress=self._progress, cancelled=lambda: self._cancel,
-                                 reverse_z=self.reverse_z)
+                                 reverse_z=self.reverse_z, limit_bytes=self.limit_bytes, limit_why=self.limit_why)
             self.done.emit(None if self._cancel else volume)
         except InterruptedError:
             self.done.emit(None)

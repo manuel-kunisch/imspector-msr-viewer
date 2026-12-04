@@ -91,8 +91,15 @@ PRESET_3D = (-25.0, -60.0)       # rotate_by() angles of the "3D" preset from id
 SATURATED = 0.99                 # accumulated opacity at which a ray stops (3Dscript)
 TF_EPS = 1e-12                   # smallest transfer-function window (max - min)
 MAX_RAY_STEPS = 65536            # safety cap on the samples per ray (a 16384^3 box at 2 samples per voxel needs 56756)
-MAX_VOXELS_CHANNEL = 512 * 2 ** 20   # hard cap of a loaded volume, per channel (any resolution mode) ...
-MAX_VOXELS_TOTAL = 2 ** 30           # ... and over all channels (load_volume bins x/y further)
+MAX_VOXELS_CHANNEL = 512 * 2 ** 20   # the fixed cap of earlier versions, per channel ... (load_volume without
+MAX_VOXELS_TOTAL = 2 ** 30           # ... a memory limit; 2 GiB of uint16 in all)
+# memory limit of a loaded volume (memory_limit): bytes of its textures, gradients included
+GPU_FREE_SHARE = 0.85            # of the free graphics memory (frame buffers, other programs, what the driver pads)
+RAM_FREE_SHARE = 0.7             # of the available RAM, for the CPU copy of the volume (and the GPU copy: shared memory)
+FALLBACK_LIMIT_BYTES = 2 * 10 ** 9   # graphics memory that cannot be read and is not shared with the RAM
+SOFTWARE_LIMIT_BYTES = 500 * 10 ** 6  # software OpenGL (llvmpipe): slow, and its textures stop near 1 GB each
+MIN_LIMIT_BYTES = 250 * 10 ** 6      # never less (the volume is binned; a tiny limit would show nothing useful)
+LIGHT_BYTES_PER_VOXEL = 0.5      # a lit channel's gradient texture: RGBA8 at half resolution in x, y and z
 _CHUNK = 1 << 22                 # voxels per step of the histogram and NaN passes (bounded temporaries)
 # lighting (3Dscript's model) and shadows (not in 3Dscript)
 LIGHT_FRAMES = ("view", "sample")   # the light keeps its place on the screen / turns with the sample
@@ -631,8 +638,8 @@ def stack_factors(stack, mode: str = "auto", max_dim: int = DEFAULT_MAX_DIM,
     auto: choose_factors with *budget*; full: only what the texture side cap *max_dim*
     requires (in x/y and in z separately); half / quarter: the full factors times 2 / 4
     in x and y, and in z as far as the z voxels stay no coarser than the x/y voxels (the
-    rule of choose_factors).  load_volume caps the result at MAX_VOXELS_CHANNEL /
-    MAX_VOXELS_TOTAL (cap_factors).
+    rule of choose_factors).  load_volume caps the result at the memory limit (volume_caps,
+    cap_factors).
     """
     zi = stack.axes[:-2].find("Z")
     if zi < 0:
@@ -676,6 +683,172 @@ def cap_factors(shape_zyx: tuple[int, int, int], factor: tuple[int, int, int], n
             return (gx, gy, fz), True
     fx, fy = nx, ny   # one voxel in x/y and still too large: z too
     return (fx, fy, min(max(fz, -(-nz // limit)), nz)), True
+
+
+# -----------------------------------------------------------------------------
+# memory limit of a volume
+# -----------------------------------------------------------------------------
+
+def voxel_bytes(dtype) -> int:
+    """Bytes per voxel of a channel loaded from data of *dtype*: uint8 and uint16 stay, the rest is float32."""
+    dt = np.dtype(dtype)
+    return 1 if dt.kind == "u" and dt.itemsize == 1 else 2 if dt.kind == "u" and dt.itemsize == 2 else 4
+
+
+def limit_voxels(limit_bytes: float, dtypes) -> tuple[int, int]:
+    """(per channel, total) voxels for cap_factors so the channels of *dtypes* (one per channel) take at most
+    *limit_bytes*, a gradient texture each included (lighting can be switched on later)."""
+    dtypes = list(dtypes) or [np.uint16]
+    per_voxel = max(voxel_bytes(d) for d in dtypes) + LIGHT_BYTES_PER_VOXEL
+    total = max(1, int(float(limit_bytes) // per_voxel))
+    return total, total   # one channel may take it all
+
+
+def gigabytes(nbytes: float) -> str:
+    """'7.9 GB' (decimal units, as the 3D tab's MB)."""
+    gb = float(nbytes) / 1e9
+    return f"{gb:.0f} GB" if gb >= 99.95 else f"{gb:.1f} GB" if gb >= 9.95 else f"{gb:.2g} GB"
+
+
+def stack_dtype(stack) -> np.dtype:
+    """The data type of a stack without reading it (DataStack.dtype, MosaicStack.dtype; else its array's)."""
+    dt = getattr(stack, "dtype", None)
+    try:
+        return np.dtype(dt) if dt is not None else np.dtype(stack.asarray().dtype)
+    except TypeError:
+        return np.dtype(np.uint16)
+
+
+def volume_caps(stacks, limit_bytes: int | None = None, limit_why: str = "") -> tuple[int, int, str]:
+    """(voxels per channel, voxels in all, text for the note) for cap_factors: from *limit_bytes* (memory_limit)
+    and the stacks' data types, or the fixed caps of earlier versions when there is no limit."""
+    if limit_bytes is None:
+        return (MAX_VOXELS_CHANNEL, MAX_VOXELS_TOTAL,
+                f"at most {MAX_VOXELS_CHANNEL / 2 ** 20:g} M voxels per channel and {MAX_VOXELS_TOTAL / 2 ** 30:g} G "
+                "in all")
+    per_channel, total = limit_voxels(limit_bytes, [stack_dtype(s) for s in stacks])
+    why = f", {limit_why}" if limit_why else ""
+    return per_channel, total, f"the 3D memory limit of {gigabytes(limit_bytes)}{why}"
+
+
+def _windows_memory() -> dict:
+    import ctypes
+
+    class MEMORYSTATUSEX(ctypes.Structure):
+        _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+
+    st = MEMORYSTATUSEX()
+    st.dwLength = ctypes.sizeof(st)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)):
+        return {}
+    # ullAvailPageFile is the commit charge still available (RAM + page file): the graphics driver reserves
+    # system memory for each texture there, besides the volume's own copy
+    return {"total": int(st.ullTotalPhys), "available": int(st.ullAvailPhys), "commit": int(st.ullAvailPageFile)}
+
+
+def _mac_memory() -> dict:
+    import os
+    import re
+    import subprocess
+    out = {}
+    try:
+        out["total"] = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
+    except (ValueError, OSError, AttributeError):
+        pass
+    try:   # free + inactive + speculative + purgeable pages: what macOS can hand out without swapping
+        text = subprocess.run(["vm_stat"], capture_output=True, text=True, timeout=3).stdout
+        page = int(re.search(r"page size of (\d+) bytes", text).group(1))
+        pages = 0
+        for name in ("free", "inactive", "speculative", "purgeable"):
+            m = re.search(rf"Pages {name}:\s+(\d+)", text)
+            pages += int(m.group(1)) if m else 0
+        if pages:
+            out["available"] = pages * page
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        pass
+    return out
+
+
+def _linux_memory() -> dict:
+    out = {}
+    try:
+        with open("/proc/meminfo", encoding="ascii") as fh:
+            for line in fh:
+                key, _, rest = line.partition(":")
+                if key in ("MemTotal", "MemAvailable"):
+                    out["total" if key == "MemTotal" else "available"] = int(rest.split()[0]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return out
+
+
+def system_memory() -> dict:
+    """RAM of this computer: {"total", "available"} in bytes, on Windows also "commit" (the commit charge still
+    available); keys that cannot be read are missing."""
+    import sys
+    try:
+        if sys.platform == "win32":
+            return _windows_memory()
+        if sys.platform == "darwin":
+            return _mac_memory()
+        return _linux_memory()
+    except Exception:   # never let a memory query stop the 3D view
+        return {}
+
+
+def memory_limit(gpu_free: int | None = None, gpu_own: int = 0, shared: bool = False,
+                 ram: dict | None = None, override: float | None = None, software: bool = False,
+                 ram_own: int = 0) -> tuple[int, str]:
+    """(bytes, why) a loaded volume may take on the graphics card, gradient textures included.
+
+    *override* (bytes > 0, at least MIN_LIMIT_BYTES) is the user's setting and wins.  Otherwise:
+    *gpu_free*: free graphics memory the driver reports (NVIDIA, AMD), or None;  *shared*: the graphics use
+    the RAM (Apple Silicon, integrated graphics, software OpenGL);  *ram*: system_memory().
+    *gpu_own* / *ram_own*: what the volume shown takes on the graphics card / in the RAM now.  The next
+    volume replaces it, so both count as free (else Auto, measured again while a large volume is shown,
+    would come out smaller each time and load the same volume binned).
+
+    The limit is GPU_FREE_SHARE of the free graphics memory, at most RAM_FREE_SHARE of the available RAM
+    for the volume's copy there; on Windows also at most RAM_FREE_SHARE of half the available commit charge
+    (the copy and the driver's reservation of the texture).  With shared memory the texture is in the RAM
+    too: RAM_FREE_SHARE of half the available RAM (and commit).  Graphics memory that cannot be read on a
+    card of its own: FALLBACK_LIMIT_BYTES.  *software* OpenGL (llvmpipe): at most SOFTWARE_LIMIT_BYTES (it
+    draws on the processor, and its textures stop near 1 GB each).
+    """
+    if override is not None and math.isfinite(override) and override > 0:
+        return max(MIN_LIMIT_BYTES, int(override)), "your setting"
+    if software:
+        limit, why = memory_limit(gpu_free, gpu_own, True, ram, ram_own=ram_own)
+        return (min(limit, SOFTWARE_LIMIT_BYTES), "software OpenGL" if limit > SOFTWARE_LIMIT_BYTES else why)
+    ram = ram or {}
+    gpu_own, ram_own = max(0, int(gpu_own or 0)), max(0, int(ram_own or 0))
+    avail, commit = ram.get("available"), ram.get("commit")
+    ram_budget = None
+    if avail:
+        avail += ram_own + (gpu_own if shared else 0)
+        ram_budget = RAM_FREE_SHARE * avail / (2 if shared else 1)
+        if commit:   # Windows: the copy in the RAM and the driver's reservation of the texture
+            ram_budget = min(ram_budget, RAM_FREE_SHARE * (commit + ram_own + gpu_own) / 2)
+    if gpu_free is not None and gpu_free > 0:
+        gpu_budget = GPU_FREE_SHARE * (gpu_free + gpu_own)
+        if ram_budget is not None and ram_budget < gpu_budget:
+            limit, why = ram_budget, "free RAM"
+        else:
+            limit, why = gpu_budget, "free graphics memory"
+    elif shared:
+        if ram_budget is None:
+            limit, why = FALLBACK_LIMIT_BYTES, "default (free memory unknown)"
+        else:
+            limit, why = ram_budget, "free memory (shared by the graphics)"
+    else:
+        limit, why = FALLBACK_LIMIT_BYTES, "default (graphics memory unknown)"
+        if ram_budget is not None and ram_budget < limit:
+            limit, why = ram_budget, "free RAM"
+    return max(MIN_LIMIT_BYTES, int(limit)), why
 
 
 # length units -> µm, for a z step stored in another unit than x/y
@@ -812,15 +985,17 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
                 max_dim: int = DEFAULT_MAX_DIM, budget: int = DEFAULT_BUDGET,
                 factor: tuple[int, int, int] | None = None,
                 progress: Callable[[int, int], None] | None = None,
-                cancelled: Callable[[], bool] | None = None, reverse_z: bool = False) -> Volume:
+                cancelled: Callable[[], bool] | None = None, reverse_z: bool = False,
+                limit_bytes: int | None = None, limit_why: str = "") -> Volume:
     """Read the (Z, Y, X) volume of each source at *index*.
 
     *sources*: (name, stack, key) per channel; stack is an msr_reader.DataStack (mosaics
     already frozen by the caller), all with the same axes and shape.  *index*: one entry
     per axis of stack.axes[:-2] (the entry of the Z axis is ignored and may be a slice;
     missing entries are 0).  *factor* forces a downsampling, otherwise choose_factors
-    decides; either is capped by cap_factors (MAX_VOXELS_CHANNEL per channel,
-    MAX_VOXELS_TOTAL in all; the volume's note then says "capped").  Planes are read
+    decides; either is capped by cap_factors so the volume fits *limit_bytes* (memory_limit, its
+    reason *limit_why*; without one: MAX_VOXELS_CHANNEL per channel, MAX_VOXELS_TOTAL in all), and the
+    volume's note then says "capped".  Planes are read
     one at a time and block averaged (x/y blocks at the right and bottom edges, and the
     last group of planes, average the pixels that exist; the voxel size is factor times
     the source voxel, and the box ends at the last source plane: Volume.z_fraction), and
@@ -848,10 +1023,10 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
     voxel, unit, calibrated, note = _voxel_size(first)
     if factor is None:
         factor = choose_factors((nz, ny, nx), voxel, max_dim, budget)
-    (fx, fy, fz), capped = cap_factors((nz, ny, nx), factor, len(sources), MAX_VOXELS_CHANNEL, MAX_VOXELS_TOTAL)
+    per_channel, total_voxels, cap_text = volume_caps([s for _n, s, _k in sources], limit_bytes, limit_why)
+    (fx, fy, fz), capped = cap_factors((nz, ny, nx), factor, len(sources), per_channel, total_voxels)
     if capped:
-        note = "; ".join(t for t in (note, f"binned further (capped): at most {MAX_VOXELS_CHANNEL / 2 ** 20:g} M "
-                                           f"voxels per channel and {MAX_VOXELS_TOTAL / 2 ** 30:g} G in all") if t)
+        note = "; ".join(t for t in (note, f"binned further (capped): {cap_text}") if t)
     cz, cy, cx = -(-nz // fz), -(-ny // fy), -(-nx // fx)
     total, done = len(sources) * nz, 0
     channels = []

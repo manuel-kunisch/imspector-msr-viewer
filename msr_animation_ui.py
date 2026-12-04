@@ -757,6 +757,10 @@ def _internal_text(exc: BaseException) -> str:
     return text if len(text) <= 300 else text[:297] + "…"
 
 
+class _TimepointMissing(Exception):
+    """A time point of the script could not be loaded while rendering (the text says why)."""
+
+
 class _BrokenProgram:
     """Stands in for msr_animation.Program when reading the script failed unexpectedly (a bug or an
     exhausted resource in the language core): one error, nothing to play, the editor stays usable."""
@@ -2952,6 +2956,9 @@ class AnimationWindow(QtWidgets.QMainWindow):
         try:
             self._framing = framing
             self._apply(fr, mode)
+        except _TimepointMissing as exc:   # rendering: the reason in the message bar, the render stops
+            self._say(str(exc), "error")
+            return False
         except Exception as exc:   # the view may be half way: back to the interactive state
             self._internal_error(exc, f"Showing frame {t}")
             try:
@@ -2965,6 +2972,7 @@ class AnimationWindow(QtWidgets.QMainWindow):
         view = self.host.volume_view
         if self._base.n_timepoints > 1 and fr.timepoint != self._shown_t:
             volume = None
+            self._base.shown = None   # no reference of ours keeps the previous time point while the next loads
             try:
                 volume = self.host.animation_load_timepoint(fr.timepoint)
             except Exception as exc:   # the frame is shown with the volume there is
@@ -2976,6 +2984,15 @@ class AnimationWindow(QtWidgets.QMainWindow):
                 self.status.setText(f"Time point {fr.timepoint} could not be loaded.")
             view = self.host.volume_view
             self._base.shown = view.volume    # the animation's own load: not another volume of the host
+            if volume is None and mode == "render":   # a video must not show another time point in its place
+                why = ""
+                try:
+                    msg = self.host.statusBar().currentMessage()
+                    why = f" ({msg.split(': ', 1)[1]})" if msg.startswith("Time point ") and ": " in msg else ""
+                except Exception:
+                    pass
+                raise _TimepointMissing(f"Time point {fr.timepoint} could not be loaded{why}; the rendering "
+                                        "stopped, so that no frame shows another time point in its place.")
         for live, cs in zip(view.channels, fr.channels):
             _assign(live, cs)
         _assign(view.settings, fr.settings)

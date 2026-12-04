@@ -2,6 +2,29 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased
+
+- **3D: the memory limit follows the free memory instead of a fixed 2 GB.** A volume may now take 85 % of the
+  free graphics memory the driver reports (NVIDIA, AMD), at most 70 % of the free RAM (its copy there; on
+  Windows also of half the free commit charge, as the driver reserves as much again); with memory shared by
+  the graphics (Apple Silicon, integrated graphics) 70 % of half the free RAM, otherwise 2 GB, software
+  OpenGL 0.5 GB. Lighting textures are counted in, and the volume shown counts as free (the next one replaces
+  it; for other channels it is dropped first if both would not fit in the RAM). So *Full* keeps every voxel of
+  much larger stacks (on a 12 GB card about 8.5 GB including the lighting textures, i.e. about 6.8 GB of 16-bit
+  data), without the view having to swap: a 5.4 GB stack turns at 8–9 ms per frame while dragging. The old
+  limit (512 M voxels per channel, 1 G in all) was the app's own, not OpenGL's.
+- Animations over the time points of a time-lapse keep the interactive volume and one time point in memory
+  (before: also the previous time point), and leave out a time point that does not fit in the free RAM.
+- `tools/gl_texture_check.py`: checks how large a 3D texture OpenGL holds on a computer, voxel by voxel.
+- **An unknown axis (Q) can be declared z or time** in Tools ▸ Calibration, e.g. the z scan of an adaptive
+  optics script, which ImSpector records as "Python Ax" without a unit: *'Python Ax' (36) is: Z slices* turns
+  Q into Z with the step from its recorded length (35 over 36 planes: 1 µm), so the 3D view, projections and
+  z exports work. For the channels of the scan, until the file is closed; *Restore recorded* undoes it.
+- **3D tab: *Memory limit*** below Resolution: *Auto* (with the size it measured) or a fixed size from 1 GB to
+  64 GB or *Other…*, kept between sessions. A size above Auto's is used as it is, with a warning that the view
+  may lag. The tooltip shows the free graphics memory and RAM it was measured from; the orange binning notice
+  names the limit that binned the volume.
+
 ## v0.8.0 (2026-12-03): projections, a 360° video without a script, and a crop box
 
 - **2D: maximum, minimum and mean projection of a z-stack.** The Z row has a list next to the slider: *Z plane*

@@ -74,7 +74,9 @@ directly. No ImSpector needed.
   missing ones can be set (Tools ▸ Calibration)
 - Wrong calibration recorded in an `.msr` (pixel size, z step, frame interval) can be overridden in
   Tools ▸ Calibration, for one stack or all channels of the scan, with a warning; the file is not changed,
-  and *Restore recorded* undoes it
+  and *Restore recorded* undoes it. An axis ImSpector recorded without saying what it is (shown as Q, e.g. a
+  z scan driven by a script, "Python Ax") can be declared Z slices or time points there: Q becomes Z, with
+  the z step from its recorded length, and the 3D view, projections and z-exports work as for any z-stack
 - The z step is the scan range over planes − 1: ImSpector's z length runs from the first plane to the last
   (10 µm over 51 planes: 0.2 µm). ImSpector's own OME-TIFF export divides by the planes instead (0.196 µm);
   such TIFFs open with the step of their `.msr`
@@ -245,7 +247,11 @@ stack writes it into an OME-TIFF). A calibrated ImageJ TIFF without a `spacing` 
 as in ImageJ, which writes `spacing` only when it is not 1.
 
 For an `.msr` whose recorded calibration is known to be wrong, Tools ▸ Calibration overrides the pixel size,
-z step or frame interval. *Apply to* chooses the stacks: *this stack*, *the N channels of this scan* (same
+z step or frame interval. A stack with an axis ImSpector did not name (Q in the view, e.g. "Python Ax" of a z
+scan a script drove) gets a row *'Python Ax' (36) is*: *unknown (Q)*, *Z slices* or *time points*. With
+*Z slices* its recorded length (stored without a unit) is taken in µm from the first plane to the last, as for
+any z axis, so 35 over 36 planes gives a 1 µm step; a z step typed there replaces it. *Apply to* chooses the
+stacks: *this stack*, *the N channels of this scan* (same
 size, recorded calibration and time; the default when there are several, so a 3D composite stays
 consistent), *the N tiles of this mosaic* or *all N stacks of this file*. Only the values changed in the
 dialog are overridden; a warning lists them and the stacks they apply to (a z step only reaches z-stacks)
@@ -327,8 +333,12 @@ The *3D* tab next to *Display*:
 
 - **Resolution** (at the top): the resolution on the graphics card, Auto, Full, ½ or ¼. *Auto (3 × 3 × 1)*
   names the binning Auto chose for this stack. While the volume is shown binned, an orange line says so and
-  why (Auto's limit of 64 M voxels per channel, the memory cap or the texture size of the graphics card), and
+  why (Auto's limit of 64 M voxels per channel, the memory limit or the texture size of the graphics card), and
   *Full resolution* loads every voxel.
+- **Memory limit** (below Resolution): how much of the graphics card a volume may take. *Auto (8.6 GB)* follows
+  the free memory, so a volume never has to be swapped out and the view does not lag; a size from the list
+  (1 GB to 64 GB, or *Other…*) is used as it is, also above the free memory (the 3D tab then warns). Kept
+  between sessions.
 - **Channels**: visibility and colour per channel: a colour, or one of the lookup tables Fire, Viridis, HiLo
   and Inverted. A channel starts with its colour in 2D (composite colour or LUT) and its 2D Min / Max. Click a
   channel to edit its contrast. Below the channels, when the file has more channels of this size: how many
@@ -399,11 +409,30 @@ Rendering algorithms, as in 3Dscript:
 The volume is read in the background (progress and Cancel in the 3D tab). After Cancel, or when it could not
 be loaded, the view stays empty (it does not show the previous stack instead) and *Reload* in the 3D tab tries
 again; only a change of the resolution keeps the volume shown, at its resolution. With resolution *Auto*, a
-channel larger than 64 M voxels is averaged down in x and y (in z only if needed). *Full* keeps every voxel, up to the texture size limit of the graphics card and at most 512 M voxels
-per channel and 1 G over all channels (beyond that x and y are averaged further; the 3D tab says "capped");
-½ and ¼ are faster on large stacks. A change between modes that give the same binning does not load the
-volume again. When 3D is switched off, a volume of up to 1 GB stays loaded, so it is back at once; a larger
-one is released.
+channel larger than 64 M voxels is averaged down in x and y (in z where its step is finer than the x/y voxels,
+or where the texture size requires it). *Full* keeps every voxel, up to the texture size limit of the graphics
+card (16384 voxels per side on current NVIDIA cards, 2048 on a Mac) and the memory limit; beyond that x and y
+are averaged further (the 3D tab says "capped" and names the limit). ½ and ¼ are faster on large stacks. A
+change between modes that give the same binning does not load the volume again. When 3D is switched off, a
+volume of up to 1 GB stays loaded, so it is back at once; a larger one is released.
+
+The memory limit counts the volume's textures on the graphics card, 1, 2 or 4 bytes per voxel (8-bit, 16-bit,
+anything else as 32-bit float), plus half a byte per voxel for the lighting textures. *Auto* takes 85 % of the
+free graphics memory that the driver reports (NVIDIA and AMD), but at most 70 % of the free RAM, since the
+volume keeps a copy there (on Windows also at most 70 % of half the free commit charge: the graphics driver
+reserves as much memory again for each texture). Where the graphics use the RAM (Apple Silicon, integrated
+graphics, also AMD's) the texture is in the RAM too: 70 % of half the free RAM. Where the free graphics memory
+cannot be read: 2 GB (less with little free RAM); software OpenGL (`MSR_VIEWER_SOFTWARE_GL=1`): 0.5 GB. The
+volume shown counts as free, since the next one replaces it; before a volume of other channels is loaded, the
+one shown is dropped first if both would not fit in the free RAM together. Auto measures for each set of
+channels, and again when *Auto* is chosen, after *Reload* and after a volume was released; not while you work
+(the free memory moves all the time, and a volume is not loaded again for that). During an animation over the
+time points of a time-lapse, the interactive volume and one time point are in memory at a time; a time point
+that does not fit in the free RAM is left out (the status bar says so). Up to v0.8.0 the limit was fixed at
+2 GB (512 M voxels per channel, 1 G in all); OpenGL itself has no such limit: on an RTX 5070 single 3D textures
+of up to 8 GB, and several of 10 GB together, were checked voxel by voxel (`tools/gl_texture_check.py` checks
+one), and a 5.4 GB stack turns smoothly at full resolution (8–9 ms per frame while dragging, 16–23 ms with
+lighting).
 
 Not in this version yet: drawing the opacity curve freely (it follows Min / Max with Opacity γ) and
 perspective projection.

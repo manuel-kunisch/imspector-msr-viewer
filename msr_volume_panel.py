@@ -37,7 +37,8 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
 from msr_volume import (ALGORITHM_LABELS, ALGORITHMS, DEFAULT_BUDGET, LIGHT_FRAME_LABELS, LIGHT_FRAMES,
-                        LIGHT_FROM_DEFAULT, MAX_CHANNELS, MAX_VOXELS_CHANNEL, MAX_VOXELS_TOTAL, PREVIEW_LABELS,
+                        LIGHT_FROM_DEFAULT, MAX_CHANNELS, PREVIEW_LABELS, FALLBACK_LIMIT_BYTES, GPU_FREE_SHARE,
+                        RAM_FREE_SHARE, SOFTWARE_LIMIT_BYTES, gigabytes,
                         PREVIEW_MODES, PROJECTIONS, SCALEBAR_DEFAULT, SCALEBAR_POSITIONS, ChannelSettings, Volume,
                         VolumeChannel, CROP_KEEP_RTOL, crop_align, crop_untilted, light_angles, light_from_angles, light_from_in_frame, z_scale_text)
 from msr_widgets import CROP_EDIT_STYLE, LUTS, ElidedLabel, nice_length, rgb_to_qimage
@@ -49,6 +50,7 @@ COLORS = (("Red", "#ff0000"), ("Green", "#00ff00"), ("Blue", "#0000ff"), ("Cyan"
 LUT_NAMES = ("Fire", "Viridis", "HiLo", "Inverted")
 SAMPLING = (("Fast", 0.5), ("Normal", 1.0), ("Fine", 2.0))           # samples per voxel along the ray
 RESOLUTIONS = (("Auto", "auto"), ("Full", "full"), ("½", "half"), ("¼", "quarter"))
+MEMORY_LIMIT_CHOICES = (1, 2, 4, 8, 16, 32, 64)   # GB in the Memory limit list (besides Auto and Other…)
 Z_SCALE_RANGE = (0.05, 50.0)
 HINT_STYLE = "color: #9a9a9a;"
 NOTICE_STYLE = "color: #e0a040;"
@@ -800,6 +802,7 @@ class VolumePanel(QtWidgets.QWidget):
     """
 
     resolutionChanged = QtCore.pyqtSignal(str)    # "auto" | "full" | "half" | "quarter"
+    memoryLimitChanged = QtCore.pyqtSignal(float)  # "Memory limit": 0 = Auto, else GB
     fromTwoDRequested = QtCore.pyqtSignal(int)    # channel index: copy the 2D display range, gamma 1 (viewer, then
     #                                               refresh()); once per channel with Shift
     linkChanged = QtCore.pyqtSignal(bool)         # "Follow 2D" switched: 2D levels -> 3D windows and back
@@ -862,6 +865,28 @@ class VolumePanel(QtWidgets.QWidget):
         rrow.addWidget(QtWidgets.QLabel("Resolution"))
         rrow.addWidget(self.res_combo, 1)
         lay.addLayout(rrow)
+        # memory limit of a volume: Auto (the free memory) or a size set here
+        mrow = QtWidgets.QHBoxLayout()
+        mrow.setSpacing(6)
+        self.mem_combo = QtWidgets.QComboBox()
+        self.mem_combo.addItem("Auto", 0.0)
+        for gb in MEMORY_LIMIT_CHOICES:
+            self.mem_combo.addItem(f"{gb:g} GB", float(gb))
+        self.mem_combo.addItem("Other…", -1.0)
+        self.mem_combo.activated.connect(self._memory_chosen)
+        mrow.addWidget(QtWidgets.QLabel("Memory limit"))
+        mrow.addWidget(self.mem_combo, 1)
+        lay.addLayout(mrow)
+        self.mem_warn = QtWidgets.QLabel()
+        self.mem_warn.setWordWrap(True)
+        self.mem_warn.setStyleSheet(NOTICE_STYLE)
+        self.mem_warn.hide()
+        lay.addWidget(self.mem_warn)
+        self._limit_gb = 0.0                      # set_memory_limit: the setting (0 = Auto) ...
+        self._limit = None                        # ... the limit in bytes, why, Auto's limit, memory status
+        self._limit_why = ""
+        self._auto_limit = None
+        self._mem_status: dict = {}
         nrow = QtWidgets.QHBoxLayout()
         nrow.setSpacing(6)
         self.binned = QtWidgets.QLabel()
@@ -1574,6 +1599,91 @@ class VolumePanel(QtWidgets.QWidget):
         self._resolution_tips()
         self._sync_binning()
 
+    def set_memory_limit(self, setting_gb: float, limit: int | None, why: str, auto: int | None,
+                         status: dict) -> None:
+        """The Memory limit row: the setting (0 = Auto, else GB), the limit in bytes and why (None: not known yet),
+        what Auto would allow, and the memory status it was measured from (VolumeView.memory_status, with "ram")."""
+        self._limit_gb = max(0.0, float(setting_gb))
+        self._limit, self._limit_why, self._auto_limit = limit, why, auto
+        self._mem_status = dict(status or {})
+        with _blocked(self.mem_combo):
+            i = self.mem_combo.findData(0.0) if self._limit_gb <= 0 else self.mem_combo.findData(self._limit_gb)
+            if i < 0:   # a size from Other…: one item of its own before Other… (replaces an earlier one)
+                for j in range(self.mem_combo.count() - 1, 0, -1):
+                    d = float(self.mem_combo.itemData(j))
+                    if d > 0 and d not in MEMORY_LIMIT_CHOICES:
+                        self.mem_combo.removeItem(j)
+                self.mem_combo.insertItem(self.mem_combo.count() - 1, f"{self._limit_gb:g} GB", self._limit_gb)
+                i = self.mem_combo.findData(self._limit_gb)
+            self.mem_combo.setCurrentIndex(i)
+            self.mem_combo.setItemText(self.mem_combo.findData(0.0),
+                                       "Auto" if auto is None else f"Auto ({gigabytes(auto)})")
+        over = self._limit_gb > 0 and auto is not None and self._limit_gb * 1e9 > auto
+        if over:
+            auto_why = self._mem_status.get("auto_why") or "the free memory"
+            self.mem_warn.setText(f"{self._limit_gb:g} GB is more than Auto's {gigabytes(auto)} ({auto_why}): "
+                                  "a volume this large may not fit in the free graphics memory, and the view can lag "
+                                  "or the volume fail to load.")
+        self.mem_warn.setVisible(over)
+        self._memory_tips()
+        self._resolution_tips()
+        self._sync_binning()
+
+    def memory_limit_setting(self) -> float:
+        """The Memory limit row's setting: 0 = Auto, else GB."""
+        return self._limit_gb
+
+    def _memory_chosen(self, index: int) -> None:
+        gb = float(self.mem_combo.itemData(index))
+        if gb < 0:   # Other…
+            start = self._limit_gb or (round(self._auto_limit / 1e9, 1) if self._auto_limit else 4.0)
+            gb, ok = QtWidgets.QInputDialog.getDouble(self, "3D memory limit",
+                                                      "Largest volume on the graphics card (GB):",
+                                                      max(0.5, start), 0.5, 4096.0, 2)
+            if not ok:
+                self.set_memory_limit(self._limit_gb, self._limit, self._limit_why, self._auto_limit, self._mem_status)
+                return
+        if gb > 0 and gb == self._limit_gb:   # the same size again: nothing changes (Auto again measures anew)
+            self.set_memory_limit(self._limit_gb, self._limit, self._limit_why, self._auto_limit, self._mem_status)
+            return
+        self.memoryLimitChanged.emit(max(0.0, float(gb)))
+
+    def _memory_tips(self) -> None:
+        st = self._mem_status
+        ram = st.get("ram") or {}
+        now = []
+        if st.get("free") is not None:
+            total = f" of {gigabytes(st['total'])}" if st.get("total") else ""
+            now.append(f"free graphics memory {gigabytes(st['free'])}{total} ({st.get('driver') or 'driver'})")
+            if st.get("own"):
+                now.append(f"the volume shown takes {gigabytes(st['own'])} of it")
+        elif st.get("gl"):
+            now.append("software OpenGL" if st.get("software") else
+                       "the graphics memory is shared with the RAM" if st.get("shared") else
+                       "the driver does not report its free graphics memory")
+        if ram.get("available"):
+            now.append(f"free RAM {gigabytes(ram['available'])}")
+        if self._auto_limit is not None:
+            now.append(f"Auto allows {gigabytes(self._auto_limit)}")
+        self.mem_combo.setToolTip(
+            "How much of the graphics card a 3D volume may take, the textures for lighting included; a larger\n"
+            "volume is binned (Resolution). Auto keeps it within the free memory, so the view does not lag:\n"
+            f"{GPU_FREE_SHARE:.0%} of the free graphics memory (NVIDIA and AMD drivers report it), at most "
+            f"{RAM_FREE_SHARE:.0%} of the free RAM\n"
+            "(the volume keeps a copy there; on Windows the driver reserves as much again). Where the graphics use\n"
+            "the RAM (Apple Silicon, integrated graphics) half of that; where the free graphics memory cannot be\n"
+            f"read, {gigabytes(FALLBACK_LIMIT_BYTES)}; software OpenGL at most {gigabytes(SOFTWARE_LIMIT_BYTES)}. "
+            "The volume shown counts as free\n(the next one replaces it). Auto measures for each set of channels, "
+            "and again when Auto is chosen here\nor after Reload; not while you work, so the volume is not loaded "
+            "again because the free memory moved.\nA size set here is used as it is, also above the free memory."
+            + (f"\n\nNow: {'; '.join(now)}." if now else ""))
+
+    def _limit_reason(self) -> str:
+        """'the 3D memory limit of 8.2 GB (free graphics memory)' for the notices."""
+        if self._limit is None:
+            return "the 3D memory limit"
+        return f"the 3D memory limit of {gigabytes(self._limit)} ({self._limit_why or 'Memory limit'})"
+
     def set_axes(self, axes: dict) -> None:
         """2D histogram axis (lo, hi) per channel key: the transfer function spans at least that axis."""
         self._axes = dict(axes)
@@ -1739,14 +1849,14 @@ class VolumePanel(QtWidgets.QWidget):
 
     def _resolution_tips(self) -> None:
         """Tooltips of the Resolution combo and its items, with the factors of set_resolution_info."""
-        budget, per_ch, total = DEFAULT_BUDGET / 2 ** 20, MAX_VOXELS_CHANNEL / 2 ** 20, MAX_VOXELS_TOTAL / 2 ** 30
+        budget = DEFAULT_BUDGET / 2 ** 20
         auto, full = self._auto_factor, self._full_factor
         auto_tip = f"The finest resolution with at most {budget:g} M voxels per channel"
         if auto is not None:
             auto_tip += (": every voxel for this stack" if auto == (1, 1, 1) else
                          f": binned {_factor_text(auto)} for this stack")
-        full_tip = ("Every voxel, as far as the graphics card's 3D texture size and the memory cap\n"
-                    f"({per_ch:g} M voxels per channel, {total:g} G in all) allow")
+        full_tip = ("Every voxel, as far as the graphics card's 3D texture size and\n"
+                    f"{self._limit_reason()} allow (Memory limit below)")
         if full is not None:
             full_tip += (": every voxel for this stack" if full == (1, 1, 1) else
                          f": still binned {_factor_text(full)} for this stack")
@@ -1766,9 +1876,11 @@ class VolumePanel(QtWidgets.QWidget):
             self.b_full_res.hide()
             return
         mode = self._shown_mode or self.resolution()
-        if "capped" in (v.note or "") or (mode == "full" and self._full_capped):
-            why = (f"the memory cap allows {MAX_VOXELS_CHANNEL / 2 ** 20:g} M voxels per channel, "
-                   f"{MAX_VOXELS_TOTAL / 2 ** 30:g} G in all")
+        note = v.note or ""
+        if "binned further (capped): " in note:   # the limit this volume was loaded with (not a newer setting)
+            why = note.split("binned further (capped): ", 1)[1].split(";")[0]
+        elif mode == "full" and self._full_capped:
+            why = self._limit_reason()
         elif mode == "auto":
             why = f"Auto keeps ≤ {DEFAULT_BUDGET / 2 ** 20:g} M voxels per channel"
         elif mode == "full":

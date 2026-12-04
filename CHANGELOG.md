@@ -36,14 +36,16 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   Each channel still takes one texture unit (Apple's OpenGL has 16), so lighting and shadows work for as many
   channels as before, and the texture takes the volume's own size plus the shared voxels (0.1–0.3 % for stacks
   of a few thousand voxels per side), no copy. The shader finds the brick of a sample with a few multiplications,
-  once per sample for all channels: on an M1 Pro a 2047 × 2047 × 128 volume draws as 4 bricks as fast as in one
-  texture (72 against 75 ms per 1024 × 1024 frame, maximum intensity 62 against 64 ms, lit 97 against 99 ms);
-  uploading it takes 0.86 s instead of 0.68 s. A 2900 × 2900 × 100 stack at Full: 70 ms per frame (20 ms
-  binned to 1450 × 1450 as before), 1.68 GB of texture (1.81 GB of graphics memory with Apple's padding, see
-  below). A volume that fits one texture (any volume on the
-  NVIDIA card tested, which allows 16384 per side) is uploaded and drawn exactly as before. Only a channel of
-  about 2048³ voxels or more (17 GB of 16-bit data) is still averaged down for the texture size. The memory
-  limit counts the shared voxels of the bricks. Not taken: 2D texture arrays (16384 per side, but Apple's OpenGL
+  once per sample for all channels: on an M1 Pro a 2047 × 2047 × 128 volume, forced into 4 bricks by a texture
+  size of 1025, draws almost as fast as in one texture (one texture against 4 bricks: 72 against 75 ms per
+  1024 × 1024 frame, maximum intensity 62 against 64 ms, lit 97 against 99 ms); uploading it takes 0.86 s
+  instead of 0.68 s. A 2900 × 2900 × 100 stack at Full: 70 ms per frame (20 ms binned to 1450 × 1450 as
+  before), 1.68 GB of texture (1.81 GB of graphics memory with Apple's padding, see below); it needs a Memory
+  limit of about 2.2 GB, so Auto on a 16 GB Mac (about 2 GB) still averages it, now for memory. A volume that
+  fits one texture (any volume on the NVIDIA card tested, which allows 16384 per side) is uploaded and drawn
+  exactly as before. Only a channel of roughly 14 to 17 GB of 16-bit data or more (one texture holds at most
+  2048³ voxels) is still averaged down for the texture size. The memory limit counts the whole texture of the
+  bricks, their shared voxels included. Not taken: 2D texture arrays (16384 per side, but Apple's OpenGL
   stores each at twice its size and keeps part of it after deletion) and a texture per brick (each takes a
   texture unit, so a 2900 × 2900 stack of 3 channels would leave none for lighting).
 - Apple's OpenGL pads a 3D texture to whole tiles (16-bit data: multiples of 128 voxels in x and 64 in y), so a

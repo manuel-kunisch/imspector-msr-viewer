@@ -418,12 +418,13 @@ than the largest 3D texture of the graphics card (16384 voxels per side on the N
 Mac, Intel ones too, and with software OpenGL) is split into bricks of at most that size, which neighbour
 bricks overlap by one voxel so the view shows no seams, all in one texture per channel (like a texture atlas):
 a 2900 × 2900 × 100 stack, which v0.8.1 averaged down to 1450 × 1450 on a Mac, is shown with every voxel as
-4 bricks. Bricks cost no time of their own (an M1 Pro draws a 2047 × 2047 × 128 volume as 4 bricks as fast as
-in one texture, 72 ms against 75 ms per 1024 × 1024 frame) and no texture units (each channel still takes one,
-so lighting and shadows work as before); the 2900 × 2900 × 100 stack takes 70 ms per frame, about 3.5 times
-as long as at 1450 × 1450, for 4 times the voxels. Only a channel of about as many voxels as a single texture
-can hold (2048³ on a Mac, 17 GB of 16-bit data) or more is still averaged down for its size (the orange line names the 3D texture
-size).
+4 bricks when the memory limit allows it (about 2.2 GB; *Auto* on a 16 GB Mac, about 2 GB, still averages it,
+now for memory). Bricks cost little time (an M1 Pro draws a 2047 × 2047 × 128 volume, forced into 4 bricks, at
+75 ms per 1024 × 1024 frame, against 72 ms in one texture) and no extra texture units (each channel still takes
+one for its data, so lighting and shadows work as before); the 2900 × 2900 × 100 stack takes 70 ms per frame,
+about 3.5 times as long as at 1450 × 1450, for 4 times the voxels. Only a channel of roughly 14 to 17 GB of 16-bit
+data or more (a single texture holds at most 2048³ voxels on a Mac) is still averaged down for its size (the
+orange line names the 3D texture size).
 ½ and ¼ are faster on large stacks. A change between modes that give the same binning does not load the volume
 again. When 3D is switched off, a volume of up to 1 GiB stays loaded, so it is back at once; a larger one is
 released.

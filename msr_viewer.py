@@ -48,7 +48,7 @@ from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, PROJECTION_LABELS
                          numpy_to_qimage, paint_overlays, render_rgb, rgb_to_qimage, z_projection)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.8.0"
+__version__ = "0.8.1"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
@@ -211,6 +211,45 @@ def _z_planes(s: mr.DataStack) -> int:
     """Number of Z planes of a stack (0 without a Z axis)."""
     zi = s.axes[:-2].find("Z")
     return int(s.shape[zi]) if zi >= 0 else 0
+
+
+NOTICE_COLOR = "#e0a040"   # orange notices (as the 3D tab's)
+
+
+def unknown_axis_choices(s) -> str:
+    """'ZT', 'Z', 'T' or '': what Tools ▸ Calibration can declare the stack's unknown axis (Q) — only an .msr
+    stack's own (not a TIFF's, not a mosaic's), only its first unknown axis while that one is still Q, and only
+    a letter the stack does not have already."""
+    if "Q" not in s.axes[:-2] or isinstance(s, mt.TIFFStack) or getattr(s, "virtual", False) \
+            or not hasattr(s, "unknown_axes"):
+        return ""
+    unknown = s.unknown_axes()
+    if not unknown or s.dim_letters[unknown[0][0]] != "Q":
+        return ""
+    natural = set(s._letters(declared=False))
+    return "".join(c for c in "ZT" if c not in natural)
+
+
+def unknown_axis_text(s, long: bool = False) -> str:
+    """What to tell about a stack's axis the file does not name (shown as Q), e.g. the z scan of a script
+    ('Python Ax'), when Tools ▸ Calibration can declare it z or t (unknown_axis_choices); "" otherwise."""
+    choices = unknown_axis_choices(s)
+    if not choices:
+        return ""
+    k, label, n = s.unknown_axes()[0]
+    name = f"'{label or f'axis {k + 1}'}'"
+    what = {"ZT": "Z slices or time points", "Z": "Z slices", "T": "time points"}[choices]
+    no_3d = _z_planes(s) < 2
+    if not long:
+        return (f"The file does not say what the axis {name} ({n} planes) is: it is shown as Q"
+                + (", and the 3D view is off" if no_3d and "Z" in choices else "")
+                + f". Tools ▸ Calibration can declare it {what}.")
+    return (f"The file does not say what the axis {name} ({n} planes) is, so it is shown as Q"
+            + (",\nand the 3D view, projections and the z step are off" if no_3d and "Z" in choices else "")
+            + ".\nIf it is a z scan or a time series (e.g. driven by a script): Tools ▸ Calibration declares it\n"
+            + {"ZT": "Z slices (with a z step) or time points (with a frame interval)",
+               "Z": "Z slices (with a z step)", "T": "time points (with a frame interval)"}[choices]
+            + ". Click 'set " + {"ZT": "Z or T", "Z": "Z", "T": "T"}[choices] + "…' next to the slider.")
 
 
 def _swatch(color: QtGui.QColor, w: int = 30, h: int = 14) -> QtGui.QIcon:
@@ -780,6 +819,7 @@ class FrameControls(QtWidgets.QWidget):
 
     indexChanged = QtCore.pyqtSignal()
     projectionChanged = QtCore.pyqtSignal(str)     # "" (one plane), "max", "min" or "mean" over Z
+    calibrateRequested = QtCore.pyqtSignal()       # the link next to an unknown axis (Q): Tools ▸ Calibration
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -864,12 +904,23 @@ class FrameControls(QtWidgets.QWidget):
             info.setMinimumWidth(120)
             slider.valueChanged.connect(lambda v, i=i: self._on_slider(i, v))
             spin.valueChanged.connect(lambda v, i=i: self.rows[i]["slider"].setValue(v - 1))
+            link = ""
+            if letter == "Q":   # an axis the file does not name: say so, and where to declare it z or t
+                tip = unknown_axis_text(stack, long=True)
+                choices = unknown_axis_choices(stack)
+                if tip and choices:
+                    for w in (label, slider, spin, info):
+                        w.setToolTip(tip)
+                    info.setTextFormat(Qt.RichText)
+                    info.setTextInteractionFlags(Qt.LinksAccessibleByMouse)
+                    info.linkActivated.connect(lambda _link: self.calibrateRequested.emit())
+                    link = "set " + {"ZT": "Z or T", "Z": "Z", "T": "T"}[choices] + "…"
             for col, w in enumerate((label, slider, spin, info)):
                 self.grid.addWidget(w, i, col)
                 for x in [w] + w.findChildren(QtWidgets.QWidget):
                     x.setAcceptDrops(False)  # let file drops reach the main window
             self.rows.append({"letter": letter, "n": n, "label": label, "slider": slider, "spin": spin,
-                              "info": info})
+                              "info": info, "link": link})
             if letter == "Z" and n > 1:
                 self.grid.addWidget(self.projection, i, 7)
                 self.projection.show()
@@ -1030,6 +1081,8 @@ class FrameControls(QtWidgets.QWidget):
             elif r["letter"] == "Z" and s.step("Z"):
                 unit = (s.axis_info("Z") or {}).get("unit") or "µm"
                 text = f"z = {v * s.step('Z'):.3g} {unit}"
+            elif r["letter"] == "Q" and r.get("link"):   # short: the info column is 120 px wide
+                text = f"<a href='calibrate' style='color: {NOTICE_COLOR};'>{r['link']}</a>"
             r["info"].setText(text)
 
 
@@ -1556,6 +1609,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.frames = FrameControls()
         self.frames.indexChanged.connect(self._index_changed)
         self.frames.projectionChanged.connect(self._projection_changed)
+        # as Tools ▸ Calibration: not while an export reads the stacks
+        self.frames.calibrateRequested.connect(lambda: self.a_calibrate.isEnabled() and self.edit_calibration())
+        self._q_told: set = set()   # (file, stack) keys whose unknown axis the status bar has explained
         self.view.cropChanged.connect(self._crop_2d_to_widgets)
         self.view.cropEditChanged.connect(self._crop_2d_to_widgets)
         self.view.stepRequested.connect(self.frames.step)
@@ -1684,6 +1740,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_volume.setToolTip("Show z-stacks and 3D mosaics as a volume: drag rotates, Shift+drag moves, "
                                  "wheel zooms (3)")
         self.a_volume.setStatusTip(self.a_volume.toolTip())
+        self._volume_tip = self.a_volume.toolTip()   # _update_actions adds why a stack has no 3D view
         self.a_volume.toggled.connect(self.toggle_volume)
         self.a_animation = act("3D &animation…", self.open_animation,
                                tip="Animate the 3D view with a script in 3Dscript's language; preview it and render "
@@ -1949,6 +2006,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self.view.unit = s.units[0] if s.units and s.units[0] else "µm"
             self.display.set_state(st, np.issubdtype(self.arr.dtype, np.integer))
             self._render_frame(reset=not same, new_stack=True)
+            why = unknown_axis_text(s)
+            if why and (key, pos) not in self._q_told:
+                # why there is a Q slider (and no 3D view), and where to change that: once per stack, as the
+                # message hides the pixel readout meanwhile (the slider's link and tooltips stay)
+                self._q_told.add((key, pos))
+                self.statusBar().showMessage(why, 10000)
+            elif not why and self.statusBar().currentMessage().startswith("The file does not say what"):
+                self.statusBar().clearMessage()
         self.center.setCurrentWidget(self.viewer_page)
         self.display.setEnabled(True)
         self._update_composite_panel()
@@ -4025,6 +4090,11 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_crop2d.setEnabled(showing_stack and not volume)
         stack = self.files[self.cur_key[0]].stacks[self.cur_key[1]] if showing_stack else None
         self.a_volume.setEnabled(stack is not None and _z_planes(stack) > 1)
+        why = unknown_axis_text(stack) if stack is not None and not self.a_volume.isEnabled() else ""
+        tip = self._volume_tip + (f"\n\n{why}" if why else "")
+        if self.a_volume.toolTip() != tip:
+            self.a_volume.setToolTip(tip)
+            self.a_volume.setStatusTip(why or self._volume_tip)   # the reason alone fits the status bar
         self.a_animation.setEnabled(self.a_volume.isEnabled())
         self.a_turntable.setEnabled(self.a_volume.isEnabled())
         for a in (self.a_play, self.a_prev, self.a_next):

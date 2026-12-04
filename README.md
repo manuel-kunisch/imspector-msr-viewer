@@ -24,7 +24,7 @@ directly. No ImSpector needed.
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.8.0, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.8.1, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
@@ -259,7 +259,9 @@ before anything changes. The file is not changed: the values hold until it is cl
 Info tab show the recorded ones, the 2D view keeps its zoom and frame, open line-scan windows and the 3D
 view follow, saved TIFFs carry the new values and a note that they were set by hand, and `metadata.json`
 marks the stack. Typing the recorded value back, or *Restore recorded*, ends the override. A mosaic keeps the
-calibration its tiles recorded. Uncompressed data are
+calibration its tiles recorded. A stack with an unnamed axis says so the first time it is selected (status bar),
+its Q slider has an orange link *set Z or T…* to Tools ▸ Calibration with the explanation in its tooltip, and
+the tooltip of the disabled 3D view button gives the reason. Uncompressed data are
 memory-mapped, also when written page by page as cameras do; LZW / JPEG compressed TIFFs need
 `pip install imagecodecs`. Export all stacks stays an `.msr` function, single TIFF stacks can be saved again.
 

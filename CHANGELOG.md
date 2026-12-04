@@ -2,7 +2,7 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
-## Unreleased
+## v0.8.1 (2026-12-04): a 3D memory limit that follows the free memory, an unknown axis as z, checked on a Mac
 
 - **3D: the memory limit follows the free memory instead of a fixed 2 GB.** A volume may now take 85 % of the
   free graphics memory the driver reports (NVIDIA, AMD), at most 70 % of the free RAM (its copy there; on
@@ -21,14 +21,20 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   past 4 GiB) and several together, every voxel read back correctly; its limit is 2048 voxels per side, not a
   size in bytes. A texture takes its own size in the RAM, no copy besides the volume's. Auto (70 % of half the
   free RAM) keeps the Mac from swapping; a fixed limit of twice Auto loads and turns a 2.5 GB stack at full
-  resolution, with the memory pressure at "warn" and about 1 GB swapped out.
+  resolution, with the memory pressure at "warn" and about 1 GB swapped out. Still on the Mac: a stack wider
+  (or deeper) than 2048 voxels is averaged down to fit, as Metal, under Apple's OpenGL, allows no larger 3D
+  texture (Vulkan and wgpu on a Mac run on Metal too); splitting a volume into several textures ("bricks") is
+  being worked on for 0.8.2. Current NVIDIA cards allow 16384 per side.
 - macOS: the textures of a volume that is replaced or released are now freed at once. Apple's OpenGL frees a
   deleted texture only at the next draw call, so the old volume stayed in the RAM while the next one was
   uploaded (and while a time point of an animation was loaded), though the memory limit counts it as free.
 - **An unknown axis (Q) can be declared z or time** in Tools ▸ Calibration, e.g. the z scan of an adaptive
   optics script, which ImSpector records as "Python Ax" without a unit: *'Python Ax' (36) is: Z slices* turns
   Q into Z with the step from its recorded length (35 over 36 planes: 1 µm), so the 3D view, projections and
-  z exports work. For the channels of the scan, until the file is closed; *Restore recorded* undoes it.
+  z exports work. For the channels of the scan, until the file is closed; *Restore recorded* undoes it. A stack
+  with such an axis says so the first time it is selected (status bar), its Q slider has an orange link *set Z
+  or T…* to Tools ▸ Calibration (its tooltip explains), and the disabled 3D view button's tooltip gives the
+  reason.
 - **3D tab: *Memory limit*** below Resolution: *Auto* (with the size it measured) or a fixed size from 1 GB to
   64 GB or *Other…*, kept between sessions. A size above Auto's is used as it is, with a warning that the view
   may lag. The tooltip shows the free graphics memory and RAM it was measured from; the orange binning notice

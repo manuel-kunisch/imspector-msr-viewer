@@ -2735,15 +2735,18 @@ class MainWindow(QtWidgets.QMainWindow):
         return (tuple(ident(k) for k in keys), others, effective, reverse), keys, index, factor
 
     def _volume_factors(self, s: mr.DataStack, mode: str, keys: list) -> tuple[tuple, tuple]:
-        """(downsampling of resolution *mode*, the same after load_volume's memory cap for the channels *keys*)."""
+        """(downsampling of resolution *mode*, the same after load_volume's memory cap for the channels *keys*).
+        A channel larger than the 3D texture size is drawn as bricks (msr_volume.brick_layout): only one
+        whose bricks do not fit one texture is binned for its size, and the cap counts the bricks' overlap."""
         import msr_volume
-        factor = msr_volume.stack_factors(s, mode, self.volume_view.max_texture_size())
+        max_dim = self.volume_view.max_texture_size()
+        factor = msr_volume.stack_factors(s, mode, max_dim, bricks=True)
         zi = s.axes[:-2].find("Z")
         shape = (int(s.shape[zi]), int(s.shape[-2]), int(s.shape[-1]))
         limit, why = self._volume_limit(keys)[:2]
         stacks = [self.files[k[0]].stacks[k[1]] for k in keys if k[0] in self.files] or [s]
         per_channel, total, _text = msr_volume.volume_caps(stacks, limit, why)
-        return factor, msr_volume.cap_factors(shape, factor, len(keys), per_channel, total)[0]
+        return factor, msr_volume.cap_factors(shape, factor, len(keys), per_channel, total, max_dim=max_dim)[0]
 
     def _volume_limit(self, keys: list) -> tuple[int, str, int, dict]:
         """(bytes, why, Auto's bytes, memory status) a volume of the channels *keys* may take on the graphics card.
@@ -2851,7 +2854,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._make_room(keys, key)
         thread = msr_volume_view.VolumeLoadThread(sources, index, factor=factor, key=key,
                                                   reverse_z=bool(key[3]) if len(key) > 3 else False,
-                                                  limit_bytes=limit, limit_why=why, parent=self)
+                                                  limit_bytes=limit, limit_why=why, bricks=True,
+                                                  max_dim=self.volume_view.max_texture_size(), parent=self)
         thread.progress.connect(lambda done, total, t=thread: self._volume_progress(t, done, total))
         thread.done.connect(lambda volume, t=thread: self._volume_loaded(t, volume))
         thread.failed.connect(lambda msg, t=thread: self._volume_failed(t, msg))

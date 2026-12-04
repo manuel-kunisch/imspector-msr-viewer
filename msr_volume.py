@@ -49,6 +49,7 @@ Conventions
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 import threading
@@ -83,6 +84,8 @@ RESOLUTIONS = ("auto", "full", "half", "quarter")   # resolution modes of the 3D
 MAX_CHANNELS = 8                # channels rendered at once (one 3D texture each)
 DEFAULT_BUDGET = 64 * 2 ** 20    # voxels per channel in the GPU texture
 DEFAULT_MAX_DIM = 2048           # texture side cap until the GL limit is known
+BRICK_CUTS = 8                   # brick counts per axis that brick_layout tries beyond the fewest (packing)
+ATLAS_SLAB_BYTES = 64 * 2 ** 20  # bytes per block of a bricked upload (atlas_blocks)
 FIT_MARGIN = 0.9                 # fraction of min(w, h) the box diagonal fills at zoom 1
 ROT_SPEED = 0.7                  # degrees per dragged pixel (3Dscript)
 WHEEL_STEP = 1.2                 # zoom factor per wheel notch
@@ -605,13 +608,15 @@ class Volume:
 
 
 def choose_factors(shape_zyx: tuple[int, int, int], voxel_xyz: tuple[float, float, float],
-                   max_dim: int = DEFAULT_MAX_DIM, budget: int = DEFAULT_BUDGET) -> tuple[int, int, int]:
+                   max_dim: int = DEFAULT_MAX_DIM, budget: int = DEFAULT_BUDGET,
+                   bricks: bool = False) -> tuple[int, int, int]:
     """Integer downsampling (fx, fy, fz) so the volume fits *budget* voxels and *max_dim* per side.
 
     x and y are reduced together first.  At each x/y factor z is first kept (binned only
     as far as the side cap requires), then binned as far as its voxels stay no coarser
     than the x/y voxels (stacks whose z step is finer than the pixels); only then are x
-    and y reduced further.
+    and y reduced further.  *bricks*: a channel larger than *max_dim* per side is split into
+    bricks (brick_layout), so the side cap becomes "fits one texture as bricks".
     """
     nz, ny, nx = (max(1, int(n)) for n in shape_zyx)
     vx, vy, vz = (float(v) if v and math.isfinite(v) and v > 0 else 1.0 for v in voxel_xyz)
@@ -620,26 +625,33 @@ def choose_factors(shape_zyx: tuple[int, int, int], voxel_xyz: tuple[float, floa
     fz_cap = min(-(-nz // max_dim), nz)
     for f in range(1, max(nx, ny) + 1):
         cx, cy = -(-nx // f), -(-ny // f)
-        if max(cx, cy) > max_dim:
+        if bricks:
+            fz_cap = _brick_fz(nz, cy, cx, max_dim)
+            if fz_cap is None:
+                continue
+        elif max(cx, cy) > max_dim:
             continue
         # z voxels never become coarser than the x/y voxels: largest fz with fz * vz <= f * vxy
         fz_iso = min(max(fz_cap, int(f * vxy / vz + 1e-9), 1), nz)
         for fz in (fz_cap, fz_iso):
-            if cx * cy * -(-nz // fz) <= budget:
+            if cx * cy * -(-nz // fz) <= budget and (not bricks or textures_fit((-(-nz // fz), cy, cx), max_dim)):
                 return f, f, fz
     f = max(nx, ny)   # one voxel in x/y and still too large: only z is left
+    if bricks:
+        fz_cap = _brick_fz(nz, 1, 1, max_dim) or nz
     return f, f, min(max(fz_cap, -(-nz // budget)), nz)
 
 
 def stack_factors(stack, mode: str = "auto", max_dim: int = DEFAULT_MAX_DIM,
-                  budget: int = DEFAULT_BUDGET) -> tuple[int, int, int]:
+                  budget: int = DEFAULT_BUDGET, bricks: bool = False) -> tuple[int, int, int]:
     """Downsampling (fx, fy, fz) of a stack's volume for a resolution *mode* (RESOLUTIONS).
 
     auto: choose_factors with *budget*; full: only what the texture side cap *max_dim*
     requires (in x/y and in z separately); half / quarter: the full factors times 2 / 4
     in x and y, and in z as far as the z voxels stay no coarser than the x/y voxels (the
     rule of choose_factors).  load_volume caps the result at the memory limit (volume_caps,
-    cap_factors).
+    cap_factors).  *bricks*: a channel larger than *max_dim* per side is split into bricks in
+    one texture (brick_layout), so full keeps every voxel of any channel whose bricks fit.
     """
     zi = stack.axes[:-2].find("Z")
     if zi < 0:
@@ -647,14 +659,17 @@ def stack_factors(stack, mode: str = "auto", max_dim: int = DEFAULT_MAX_DIM,
     shape = (int(stack.shape[zi]), int(stack.shape[-2]), int(stack.shape[-1]))
     voxel = _voxel_size(stack)[0]
     if mode == "auto":
-        return choose_factors(shape, voxel, max_dim, budget)
+        return choose_factors(shape, voxel, max_dim, budget, bricks)
     k = {"full": 1, "half": 2, "quarter": 4}.get(mode)
     if k is None:
         raise ValueError(f"unknown resolution {mode!r}")
     nz, ny, nx = (max(1, n) for n in shape)
     max_dim = max(1, int(max_dim))
-    fx = fy = min(-(-max(nx, ny) // max_dim), max(nx, ny))   # the side cap only (a fine z step stays)
-    fz = min(-(-nz // max_dim), nz)
+    if bricks:
+        fx, fy, fz = _full_brick_factors(shape, voxel, max_dim)
+    else:
+        fx = fy = min(-(-max(nx, ny) // max_dim), max(nx, ny))   # the side cap only (a fine z step stays)
+        fz = min(-(-nz // max_dim), nz)
     if k > 1:
         fx, fy = min(fx * k, nx), min(fy * k, ny)
         coarsest = int(min(fx * voxel[0], fy * voxel[1]) / voxel[2] + 1e-9)   # z voxel <= x/y voxel
@@ -663,17 +678,25 @@ def stack_factors(stack, mode: str = "auto", max_dim: int = DEFAULT_MAX_DIM,
 
 
 def cap_factors(shape_zyx: tuple[int, int, int], factor: tuple[int, int, int], n_channels: int = 1,
-                per_channel: int = MAX_VOXELS_CHANNEL,
-                total: int = MAX_VOXELS_TOTAL) -> tuple[tuple[int, int, int], bool]:
+                per_channel: int = MAX_VOXELS_CHANNEL, total: int = MAX_VOXELS_TOTAL,
+                max_dim: int | None = None) -> tuple[tuple[int, int, int], bool]:
     """((fx, fy, fz), capped): *factor* binned further in x/y (z only if x/y cannot) so a
-    channel has at most *per_channel* voxels and *n_channels* channels at most *total*."""
+    channel has at most *per_channel* voxels and *n_channels* channels at most *total*.
+
+    *max_dim*: channels larger than that per side are split into bricks (brick_layout), and a channel's
+    voxels are those of its texture, the bricks' shared voxels and the atlas padding included
+    (texture_voxels); one whose bricks do not fit is binned further too."""
     nz, ny, nx = (max(1, int(n)) for n in shape_zyx)
     fx, fy, fz = (max(1, int(f)) for f in factor)
     fx, fy, fz = min(fx, nx), min(fy, ny), min(fz, nz)
     limit = max(1, min(int(per_channel), int(total) // max(1, int(n_channels))))
 
-    def voxels(fx: int, fy: int, fz: int) -> int:
-        return -(-nz // fz) * -(-ny // fy) * -(-nx // fx)
+    def voxels(fx: int, fy: int, fz: int) -> float:
+        shape = (-(-nz // fz), -(-ny // fy), -(-nx // fx))
+        if max_dim is None:
+            return shape[0] * shape[1] * shape[2]
+        n = texture_voxels(shape, max_dim)
+        return math.inf if n is None else n
 
     if voxels(fx, fy, fz) <= limit:
         return (fx, fy, fz), False
@@ -683,6 +706,197 @@ def cap_factors(shape_zyx: tuple[int, int, int], factor: tuple[int, int, int], n
             return (gx, gy, fz), True
     fx, fy = nx, ny   # one voxel in x/y and still too large: z too
     return (fx, fy, min(max(fz, -(-nz // limit)), nz)), True
+
+
+# -----------------------------------------------------------------------------
+# bricks: a channel larger than the 3D texture size, in one texture
+# -----------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class BrickLayout:
+    """A (Z, Y, X) channel in one 3D texture of at most max_dim voxels per side (brick_layout).
+
+    A channel that fits is one brick, and the texture is the channel (single).  A larger one is cut into
+    bricks along each axis of n voxels: brick b holds the voxels [b * stride, b * stride + stride], one voxel
+    shared with the next brick so linear filtering has no seams, and the last brick ends at n - 1 (an axis
+    that is not cut has stride = slot = n).  The bricks are numbered x fastest (k = bx + cx * (by + cy * bz)),
+    and brick k sits in slot k of the texture (the atlas): a grid of slots of *slot* voxels each, again
+    numbered x fastest.  atlas_coords (the shader's vbrick) maps texture coordinates of the channel to the
+    atlas, where linear filtering reads the same voxels with the same weights as in the channel.
+    The per-axis tuples are (x, y, z); shape and atlas_shape are (Z, Y, X), like the arrays.
+    """
+    shape: tuple[int, int, int]    # (Z, Y, X) of the channel
+    count: tuple[int, int, int]    # bricks per axis
+    stride: tuple[int, int, int]   # voxels from the start of one brick to the next
+    slot: tuple[int, int, int]     # voxels of a slot: stride + 1 (the axis' voxels when it is not cut)
+    grid: tuple[int, int, int]     # slots per axis of the atlas
+
+    @property
+    def single(self) -> bool:
+        """The channel fits one texture of its own: no bricks."""
+        return self.count == (1, 1, 1)
+
+    @property
+    def bricks(self) -> int:
+        return self.count[0] * self.count[1] * self.count[2]
+
+    @property
+    def atlas_shape(self) -> tuple[int, int, int]:
+        """(Z, Y, X) voxels of the texture."""
+        return (self.grid[2] * self.slot[2], self.grid[1] * self.slot[1], self.grid[0] * self.slot[0])
+
+    @property
+    def atlas_voxels(self) -> int:
+        d, h, w = self.atlas_shape
+        return d * h * w
+
+    def slot_offset(self, k: int) -> tuple[int, int, int]:
+        """(x, y, z) voxel of the atlas where slot k starts."""
+        gx, gy, _ = self.grid
+        return ((k % gx) * self.slot[0], (k // gx) % gy * self.slot[1], k // (gx * gy) * self.slot[2])
+
+    def brick(self, k: int) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+        """((x, y, z) first voxel, (x, y, z) voxels) of brick k in the channel."""
+        cx, cy, _ = self.count
+        b = (k % cx, (k // cx) % cy, k // (cx * cy))
+        n = (self.shape[2], self.shape[1], self.shape[0])
+        first = tuple(b[a] * self.stride[a] for a in range(3))
+        return first, tuple(min(self.slot[a], n[a] - first[a]) for a in range(3))
+
+
+def _axis_cuts(n: int, max_dim: int) -> list[tuple[int, int, int]]:
+    """(bricks, stride, slot) of the ways to cut an axis of *n* voxels into bricks of at most *max_dim*: not at
+    all if it fits, the fewest bricks, and up to BRICK_CUTS more (smaller bricks pack more freely)."""
+    cuts = [(1, n, n)] if n <= max_dim else []
+    if n < 3 or max_dim < 2:
+        return cuts
+    first = max(2, -(-(n - 1) // (max_dim - 1)))
+    for k in range(first, first + BRICK_CUTS + 1):
+        s = -(-(n - 1) // k)
+        if (k - 1) * s < n - 1:   # else the last brick holds only the voxel it shares (k - 1 bricks do)
+            cuts.append((k, s, s + 1))
+    return cuts
+
+
+@functools.lru_cache(maxsize=4096)
+def _brick_layout(shape: tuple[int, int, int], max_dim: int) -> BrickLayout | None:
+    d, h, w = shape
+    if max(d, h, w) <= max_dim:
+        return BrickLayout(shape, (1, 1, 1), (w, h, d), (w, h, d), (1, 1, 1))
+    if max_dim < 2 or d * h * w > max_dim ** 3:
+        return None
+    combos = sorted((cx[0] * cy[0] * cz[0] * cx[2] * cy[2] * cz[2], cx[0] * cy[0] * cz[0], cx, cy, cz)
+                    for cx in _axis_cuts(w, max_dim) for cy in _axis_cuts(h, max_dim)
+                    for cz in _axis_cuts(d, max_dim))
+    best, best_key = None, None
+    for lower, nb, cx, cy, cz in combos:   # lower: the slots' voxels, a bound of the atlas' voxels
+        if best_key is not None and (lower, nb) >= best_key:
+            break
+        sx, sy, sz = cx[2], cy[2], cz[2]
+        gxm, gym, gzm = max_dim // sx, max_dim // sy, max_dim // sz
+        if gxm * gym * gzm < nb:
+            continue
+        for gx in range(1, min(gxm, nb) + 1):
+            for gy in range(1, min(gym, -(-nb // gx)) + 1):
+                gz = -(-nb // (gx * gy))
+                key = (gx * gy * gz * sx * sy * sz, nb)
+                if gz <= gzm and (best_key is None or key < best_key):
+                    best_key, best = key, (cx, cy, cz, (gx, gy, gz))
+    if best is None:
+        return None
+    cx, cy, cz, grid = best
+    return BrickLayout(shape, (cx[0], cy[0], cz[0]), (cx[1], cy[1], cz[1]), (cx[2], cy[2], cz[2]), grid)
+
+
+def brick_layout(shape_zyx: tuple[int, int, int], max_dim: int) -> BrickLayout | None:
+    """How a (Z, Y, X) channel goes into one 3D texture of at most *max_dim* voxels per side (BrickLayout), or
+    None if it cannot.  A channel that fits is a single brick.  Otherwise each axis is cut into bricks of equal
+    stride, and the bricks fill a grid of slots: the layout with the fewest texture voxels, then the fewest
+    bricks (usually the fewest bricks per axis, stacked along z)."""
+    return _brick_layout(tuple(max(1, int(n)) for n in shape_zyx), max(1, int(max_dim)))
+
+
+def textures_fit(shape_zyx: tuple[int, int, int], max_dim: int) -> bool:
+    """A (Z, Y, X) channel fits one 3D texture of at most *max_dim* voxels per side, as bricks if need be."""
+    return brick_layout(shape_zyx, max_dim) is not None
+
+
+def texture_voxels(shape_zyx: tuple[int, int, int], max_dim: int) -> int | None:
+    """Voxels of the 3D texture of a (Z, Y, X) channel: its own, or with bricks those of their atlas (the shared
+    voxels and the padding of the slots included); None if it does not fit (brick_layout)."""
+    lay = brick_layout(shape_zyx, max_dim)
+    return None if lay is None else lay.atlas_voxels
+
+
+def _brick_fz(nz: int, cy: int, cx: int, max_dim: int) -> int | None:
+    """The least z binning with which a (nz, cy, cx) channel fits one texture as bricks; None if none does."""
+    fz = max(1, -(-nz * cy * cx // max_dim ** 3))   # the texture holds at most max_dim ** 3 voxels
+    while fz <= nz:
+        cz = -(-nz // fz)
+        if textures_fit((cz, cy, cx), max_dim):
+            return fz
+        fz = max(fz + 1, -(-nz // (cz - 1))) if cz > 1 else nz + 1   # the next fz with fewer planes
+    return None
+
+
+def _full_brick_factors(shape_zyx: tuple[int, int, int], voxel_xyz: tuple[float, float, float],
+                        max_dim: int) -> tuple[int, int, int]:
+    """Resolution full with bricks: every voxel if the channel fits one texture as bricks.  Else (more than
+    max_dim ** 3 voxels) as choose_factors: z is binned while its voxels stay no coarser than the x/y voxels
+    (or as far as the side cap would have), then x and y."""
+    nz, ny, nx = (max(1, int(n)) for n in shape_zyx)
+    vx, vy, vz = (float(v) if v and math.isfinite(v) and v > 0 else 1.0 for v in voxel_xyz)
+    vxy = min(vx, vy)
+    for f in range(1, max(nx, ny) + 1):
+        cx, cy = -(-nx // f), -(-ny // f)
+        fz = _brick_fz(nz, cy, cx, max_dim)
+        if fz is not None and fz <= max(1, -(-nz // max_dim), int(f * vxy / vz + 1e-9)):
+            return f, f, fz
+    f = max(nx, ny)
+    return f, f, _brick_fz(nz, 1, 1, max_dim) or nz
+
+
+def atlas_blocks(data: np.ndarray, layout: BrickLayout, max_bytes: int = ATLAS_SLAB_BYTES):
+    """The atlas of *data* ((Z, Y, X) or (Z, Y, X, C), the channel of *layout*) in C-contiguous blocks of whole
+    planes of a slot: ((x, y, z) voxel of the atlas, (planes, slot y, slot x[, C]) block), each at most about
+    *max_bytes*.  Every voxel of the atlas is written: a brick smaller than its slot (the last along an axis)
+    is padded with copies of its last voxels (as clamp to edge) and an unused slot with zeros, so the texture
+    holds no undefined value (no NaN in a float texture: a weight of 0 still multiplies what it reads)."""
+    sx, sy, sz = layout.slot
+    tail = tuple(data.shape[3:])
+    plane = sx * sy * int(np.prod(tail, dtype=np.int64)) * data.itemsize
+    step = max(1, int(max_bytes) // max(1, plane))
+    gx, gy, gz = layout.grid
+    for k in range(gx * gy * gz):
+        ox, oy, oz = layout.slot_offset(k)
+        if k >= layout.bricks:
+            for z0 in range(0, sz, step):
+                yield (ox, oy, oz + z0), np.zeros((min(step, sz - z0), sy, sx) + tail, data.dtype)
+            continue
+        (x0, y0, zb), (w, h, d) = layout.brick(k)
+        for z0 in range(0, sz, step):
+            n = min(step, sz - z0)
+            za = min(z0, d - 1)              # planes past the brick's last one repeat it
+            block = data[zb + za:zb + min(z0 + n, d), y0:y0 + h, x0:x0 + w]
+            pad = ((0, n - block.shape[0]), (0, sy - h), (0, sx - w)) + ((0, 0),) * len(tail)
+            if any(p[1] for p in pad):
+                block = np.pad(block, pad, mode="edge")
+            yield (ox, oy, oz + z0), np.ascontiguousarray(block)
+
+
+def atlas_coords(layout: BrickLayout, p: np.ndarray) -> np.ndarray:
+    """Texture coordinates p (n, 3) of a channel -> those of its atlas (BrickLayout): the shader's vbrick() in
+    numpy (tests).  _trilinear reads the same there as in the channel at p: x is clamped to the voxel centres
+    (clamp to edge), and a brick holds the voxel it shares with the next, so it serves every x below it."""
+    n = np.array([layout.shape[2], layout.shape[1], layout.shape[0]], dtype=np.float64)
+    stride = np.array(layout.stride, dtype=np.int64)
+    x = np.clip(np.asarray(p, dtype=np.float64).reshape(-1, 3) * n - 0.5, 0.0, n - 1.0)
+    b = np.minimum(np.floor(x / stride).astype(np.int64), np.array(layout.count, dtype=np.int64) - 1)
+    k = b[:, 0] + layout.count[0] * (b[:, 1] + layout.count[1] * b[:, 2])
+    gx, gy = layout.grid[0], layout.grid[1]
+    slot = np.stack([k % gx, (k // gx) % gy, k // (gx * gy)], axis=1)
+    d, h, w = layout.atlas_shape
+    return (slot * np.array(layout.slot) - b * stride + x + 0.5) / np.array([w, h, d], dtype=np.float64)
 
 
 # -----------------------------------------------------------------------------
@@ -697,7 +911,8 @@ def voxel_bytes(dtype) -> int:
 
 def limit_voxels(limit_bytes: float, dtypes) -> tuple[int, int]:
     """(per channel, total) voxels for cap_factors so the channels of *dtypes* (one per channel) take at most
-    *limit_bytes*, a gradient texture each included (lighting can be switched on later)."""
+    *limit_bytes*, a gradient texture each included (lighting can be switched on later).  Texture voxels:
+    cap_factors with max_dim counts a bricked channel with its shared voxels and padding (texture_voxels)."""
     dtypes = list(dtypes) or [np.uint16]
     per_voxel = max(voxel_bytes(d) for d in dtypes) + LIGHT_BYTES_PER_VOXEL
     total = max(1, int(float(limit_bytes) // per_voxel))
@@ -721,7 +936,8 @@ def stack_dtype(stack) -> np.dtype:
 
 def volume_caps(stacks, limit_bytes: int | None = None, limit_why: str = "") -> tuple[int, int, str]:
     """(voxels per channel, voxels in all, text for the note) for cap_factors: from *limit_bytes* (memory_limit)
-    and the stacks' data types, or the fixed caps of earlier versions when there is no limit."""
+    and the stacks' data types, or the fixed caps of earlier versions when there is no limit.  Texture voxels,
+    the overlap of bricks included (limit_voxels)."""
     if limit_bytes is None:
         return (MAX_VOXELS_CHANNEL, MAX_VOXELS_TOTAL,
                 f"at most {MAX_VOXELS_CHANNEL / 2 ** 20:g} M voxels per channel and {MAX_VOXELS_TOTAL / 2 ** 30:g} G "
@@ -986,7 +1202,7 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
                 factor: tuple[int, int, int] | None = None,
                 progress: Callable[[int, int], None] | None = None,
                 cancelled: Callable[[], bool] | None = None, reverse_z: bool = False,
-                limit_bytes: int | None = None, limit_why: str = "") -> Volume:
+                limit_bytes: int | None = None, limit_why: str = "", bricks: bool = False) -> Volume:
     """Read the (Z, Y, X) volume of each source at *index*.
 
     *sources*: (name, stack, key) per channel; stack is an msr_reader.DataStack (mosaics
@@ -1004,7 +1220,9 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
     data stay integer (rounded means), everything else becomes float32 (NaN and inf are
     replaced by the smallest finite value).  *reverse_z* reads the planes last to first (Flip upward
     scans: a stack scanned upward shown like one scanned downward); Volume.upward and reversed_z say
-    so.  Raises ValueError if the stacks have no Z axis or differ in axes or shape.
+    so.  *bricks*: channels larger than *max_dim* per side are drawn as bricks (brick_layout): choose_factors
+    and the cap allow them, and the cap counts their textures' voxels.  Raises ValueError if the stacks have
+    no Z axis or differ in axes or shape.
     """
     if not sources:
         raise ValueError("no channels to load")
@@ -1022,9 +1240,10 @@ def load_volume(sources: list[tuple[str, Any, Any]], index: tuple, *,
     idx = [0 if k == zi or k >= len(index) else int(index[k]) for k in range(len(lead))]
     voxel, unit, calibrated, note = _voxel_size(first)
     if factor is None:
-        factor = choose_factors((nz, ny, nx), voxel, max_dim, budget)
+        factor = choose_factors((nz, ny, nx), voxel, max_dim, budget, bricks)
     per_channel, total_voxels, cap_text = volume_caps([s for _n, s, _k in sources], limit_bytes, limit_why)
-    (fx, fy, fz), capped = cap_factors((nz, ny, nx), factor, len(sources), per_channel, total_voxels)
+    (fx, fy, fz), capped = cap_factors((nz, ny, nx), factor, len(sources), per_channel, total_voxels,
+                                       max_dim=max_dim if bricks else None)
     if capped:
         note = "; ".join(t for t in (note, f"binned further (capped): {cap_text}") if t)
     cz, cy, cx = -(-nz // fz), -(-ny // fy), -(-nx // fx)

@@ -412,16 +412,26 @@ The volume is read in the background (progress and Cancel in the 3D tab). After 
 be loaded, the view stays empty (it does not show the previous stack instead) and *Reload* in the 3D tab tries
 again; only a change of the resolution keeps the volume shown, at its resolution. With resolution *Auto*, a
 channel larger than 64 M voxels is averaged down in x and y (in z where its step is finer than the x/y voxels,
-or where the texture size requires it). *Full* keeps every voxel, up to the texture size limit of the graphics
-card (16384 voxels per side on the NVIDIA card tested, 2048 on a Mac) and the memory limit: a stack wider or
-deeper than the texture size is averaged along that side (the orange line names the texture size), and one
-larger than the memory limit is averaged further in x and y (the 3D tab says "capped" and names the limit).
+or where the texture size requires it). *Full* keeps every voxel, up to the memory limit: one larger than the
+limit is averaged further in x and y (the 3D tab says "capped" and names the limit). A channel wider or deeper
+than the largest 3D texture of the graphics card (16384 voxels per side on the NVIDIA card tested, 2048 on every
+Mac, Intel ones too, and with software OpenGL) is split into bricks of at most that size, which neighbour
+bricks overlap by one voxel so the view shows no seams, all in one texture per channel (like a texture atlas):
+a 2900 × 2900 × 100 stack, which v0.8.1 averaged down to 1450 × 1450 on a Mac, is shown with every voxel as
+4 bricks. Bricks cost no time of their own (an M1 Pro draws a 2047 × 2047 × 128 volume as 4 bricks as fast as
+in one texture, 72 ms against 75 ms per 1024 × 1024 frame) and no texture units (each channel still takes one,
+so lighting and shadows work as before); the 2900 × 2900 × 100 stack takes 70 ms per frame, about 3.5 times
+as long as at 1450 × 1450, for 4 times the voxels. Only a channel of about as many voxels as a single texture
+can hold (2048³ on a Mac, 17 GB of 16-bit data) or more is still averaged down for its size (the orange line names the 3D texture
+size).
 ½ and ¼ are faster on large stacks. A change between modes that give the same binning does not load the volume
 again. When 3D is switched off, a volume of up to 1 GiB stays loaded, so it is back at once; a larger one is
 released.
 
 The memory limit counts the volume's textures on the graphics card, 1 or 2 bytes per voxel for unsigned 8- or
-16-bit data and 4 bytes (32-bit float) for anything else, plus half a byte per voxel for the lighting textures. *Auto* takes 85 % of the
+16-bit data and 4 bytes (32-bit float) for anything else, plus half a byte per voxel for the lighting textures;
+for bricks, the voxels they share with their neighbours too (0.1–0.3 % more for stacks of a few thousand voxels
+per side). *Auto* takes 85 % of the
 free graphics memory that the driver reports (NVIDIA and AMD), but at most 70 % of the free RAM, since the
 volume keeps a copy there (on Windows also at most 70 % of half the free commit charge: the graphics driver
 reserves as much memory again for each texture). Where the graphics use the RAM (Apple Silicon, integrated

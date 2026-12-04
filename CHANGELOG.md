@@ -2,6 +2,34 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased
+
+- **3D: volumes wider or deeper than the largest 3D texture are shown at full resolution, as bricks.** OpenGL
+  allows 3D textures of at most 2048 voxels per side on every Mac (Apple Silicon and Intel, also through Metal,
+  Vulkan or wgpu) and in software OpenGL, so a 2900 × 2900 × 100 stack was averaged down to 1450 × 1450 there.
+  Such a channel is now cut into bricks of at most 2048 per side, which overlap their neighbours by one voxel so
+  the linear interpolation has no seams, and the bricks are packed into one 3D texture per channel (an atlas).
+  Each channel still takes one texture unit (Apple's OpenGL has 16), so lighting and shadows work for as many
+  channels as before, and the texture takes the volume's own size plus the shared voxels (0.1–0.3 % for stacks
+  of a few thousand voxels per side), no copy. The shader finds the brick of a sample with a few multiplications,
+  once per sample for all channels: on an M1 Pro a 2047 × 2047 × 128 volume draws as 4 bricks as fast as in one
+  texture (72 against 75 ms per 1024 × 1024 frame, maximum intensity 62 against 64 ms, lit 97 against 99 ms);
+  uploading it takes 0.86 s instead of 0.68 s. A 2900 × 2900 × 100 stack at Full: 70 ms per frame (20 ms
+  binned to 1450 × 1450 as before), 1.68 GB of texture (1.81 GB of graphics memory with Apple's padding, see
+  below). A volume that fits one texture (any volume on the
+  NVIDIA card tested, which allows 16384 per side) is uploaded and drawn exactly as before. Only a channel of
+  about 2048³ voxels or more (17 GB of 16-bit data) is still averaged down for the texture size. The memory
+  limit counts the shared voxels of the bricks. Not taken: 2D texture arrays (16384 per side, but Apple's OpenGL
+  stores each at twice its size and keeps part of it after deletion) and a texture per brick (each takes a
+  texture unit, so a 2900 × 2900 stack of 3 channels would leave none for lighting).
+- Apple's OpenGL pads a 3D texture to whole tiles (16-bit data: multiples of 128 voxels in x and 64 in y), so a
+  1025 × 1025 texture takes 19 % more memory than its voxels, bricks or not; the memory limit does not count this
+  padding (a few % for most stack sizes).
+- Tests: `tests/test_bricks.py` checks the brick layouts and their atlas against the channel in numpy, and the
+  renderer with a small texture size forced against one texture and `render_cpu` (every algorithm, lighting,
+  shadows, crop box, channel boxes, bricks cut in z, 8-bit, 16-bit and float data); `MSR_TEST_PERF=1` runs
+  `tests/test_bricks_perf.py`, the frame times of 1 against 4 bricks (about 2.5 GB of RAM).
+
 ## v0.8.1 (2026-12-04): a 3D memory limit that follows the free memory, an unknown axis as z, checked on a Mac
 
 - **3D: the memory limit follows the free memory instead of a fixed cap** (512 M voxels per channel, 1 G in all:

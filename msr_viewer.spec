@@ -5,7 +5,7 @@ import re
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 
 project_root = Path(SPECPATH).resolve()
@@ -30,6 +30,16 @@ excludes = [
     # Pillow's AVIF codec (libavif, libaom, dav1d): nothing in the viewer reads or writes AVIF, and
     # PIL.AvifImagePlugin works without it
     "PIL._avif",
+    # nd2 depends on these for its dask / xarray / OME exports, which msr_formats does not use (it reads
+    # frames with read_frame); importing nd2 itself does not import them
+    "dask",
+    "distributed",
+    "resource_backed_dask_array",
+    "ome_types",
+    "pydantic",
+    "pydantic_core",
+    "pydantic_extra_types",
+    "xsdata",
 ]
 
 a = Analysis(
@@ -48,6 +58,10 @@ a = Analysis(
         # the animation window (View > 3D animation)
         "msr_animation",
         "msr_animation_ui",
+        # the format adapters (msr_formats/), imported when a file of their format is first opened
+        *collect_submodules("msr_formats"),
+        # imagecodecs loads each codec's extension module on first use (LZW / JPEG TIFF, CZI JPEG XR and zstd)
+        *collect_submodules("imagecodecs"),
         # GL function tables that QOpenGLContext.versionFunctions() imports at run time
         "PyQt5._QOpenGLFunctions_2_0",
         "PyQt5._QOpenGLFunctions_2_1",

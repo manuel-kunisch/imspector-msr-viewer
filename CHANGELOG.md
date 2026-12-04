@@ -2,6 +2,27 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased: other microscopy formats with native Python readers
+
+- **Zeiss CZI and LSM, Leica LIF / LOF / XLEF, Nikon ND2, Olympus OIB / OIF / OIR, Abberior OBF, Imaris IMS,
+  DeltaVision, ICS and Becker & Hickl SDT files open** like `.msr` and TIFF files, with every analysis (2D, 3D,
+  projections, crop, video, line scan, PSF, save as TIFF). They are read by native Python packages (czifile,
+  liffile, nd2, oiffile, oirfile, obffile, h5py, mrc, sdtfile; ICS by its own reader), not by Bio-Formats: no
+  Java. Every channel of every image series becomes a stack with its pixel size, z step, frame interval or
+  frame times, channel names and wavelengths, objective and acquisition settings (Info tab), the series'
+  metadata in the Settings tab. Planes are read when needed: memory-mapped where possible, otherwise decoded
+  once into a temporary file, so large files open at once. `msr_formats/`, one adapter per format; `msr_reader.py`
+  is unchanged.
+- An `.msr` file that starts with the signature of Abberior's OBF format (Abberior Imspector, a different software)
+  opens with the OBF reader; every other `.msr` goes to the ImSpector reader as before.
+- Becker & Hickl SDT: per detector an intensity image (the sum over the TCSPC bins) and the TCSPC histogram
+  (H axis).
+- Zeiss LSM files take their calibration, frame times and channel names from the LSM metadata; `.lsm`, `.stk`
+  and BigTIFF `.btf` / `.tf8` / `.tf2` files open as TIFFs. LZW and JPEG compressed TIFFs open in the apps
+  (imagecodecs is bundled).
+- Stacks of files with several image series are named after their series (e.g. a LIF's images); the file dialog
+  has a filter per format, and folders opened or dropped include the new formats.
+
 ## v0.8.1 (2026-12-04): a 3D memory limit that follows the free memory, an unknown axis as z, checked on a Mac
 
 - **3D: the memory limit follows the free memory instead of a fixed cap** (512 M voxels per channel, 1 G in all:

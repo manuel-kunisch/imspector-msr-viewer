@@ -6,3 +6,15 @@ pyqtgraph        # only for the PSF analysis and the line scan
 scipy            # optional: Gaussian fit, spline sampling, image shifts
 scikit-image     # optional: sub-pixel alignment in the line scan (numpy fallback otherwise)
 matplotlib       # optional: line scan plot as PNG / PDF / SVG
+# other microscopy formats (msr_formats/), each only needed for its format; tested with these versions.
+# Most need Python 3.12+: on an older Python those formats are not available (the viewer says which package)
+imagecodecs>=2026.11.11; python_version >= "3.12" # compressed TIFF (LZW, JPEG, ...) and CZI (JPEG XR, zstd)
+czifile>=2026.11.26; python_version >= "3.12" # Zeiss CZI
+liffile>=2026.11.12; python_version >= "3.12" # Leica LIF / LOF / XLEF
+nd2>=0.12.1               # Nikon ND2
+oiffile>=2026.10.15; python_version >= "3.12" # Olympus OIB / OIF
+oirfile>=2026.10.22; python_version >= "3.12" # Olympus OIR
+obffile>=2026.10.20; python_version >= "3.12" # Abberior OBF
+h5py>=3.16.0              # Imaris IMS
+mrc>=0.4.0                # DeltaVision
+sdtfile>=2026.11.6; python_version >= "3.12" # Becker & Hickl SDT

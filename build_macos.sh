@@ -9,7 +9,7 @@
 #   PYTHON=/opt/homebrew/bin/python3 ./build_macos.sh   # pick the Python
 #
 # Requirements:
-#   - A native arm64 Python 3.10+ (NOT x86_64 under Rosetta).
+#   - A native arm64 Python 3.12+ (3.10 / 3.11 build without most readers of other formats; NOT x86_64 under Rosetta).
 #   - Xcode command line tools (iconutil, hdiutil, codesign): xcode-select --install
 #   - Optional: `brew install create-dmg` for a drag-to-Applications window layout.
 #
@@ -49,6 +49,10 @@ if platform.machine() != "arm64":
     )
 if sys.version_info < (3, 10):
     sys.exit("ERROR: Python 3.10 or newer is needed, this is " + platform.python_version())
+if sys.version_info < (3, 12):
+    print("WARNING: Python " + platform.python_version() + ": the readers of Zeiss CZI, Leica LIF, Olympus OIB / OIR,")
+    print("Abberior OBF and B&H SDT files and imagecodecs need Python 3.12+; this app will not open those formats.")
+    print("Use Python 3.12 or newer (PYTHON=...) for a complete app.")
 print(">> OK: native arm64 Python", platform.python_version())
 PY
 
@@ -59,6 +63,14 @@ if [[ ! -x "$VENV/bin/python" ]]; then
 fi
 # shellcheck disable=SC1091
 source "$VENV/bin/activate"
+# an existing venv keeps the Python it was made with, whatever $PYTHON is
+python - <<'PY'
+import platform, sys
+if sys.version_info < (3, 12):
+    print("WARNING: .venv-build-macos has Python " + platform.python_version() + ": the app will not open Zeiss CZI,")
+    print("Leica LIF, Olympus OIB / OIR, Abberior OBF and B&H SDT files. Remove .venv-build-macos and build with")
+    print("Python 3.12 or newer (PYTHON=...) for a complete app.")
+PY
 if [[ "$SKIP_INSTALL" == 0 ]]; then
     python -m pip install --upgrade pip setuptools wheel
     python -m pip install -r requirements.txt pyinstaller pillow

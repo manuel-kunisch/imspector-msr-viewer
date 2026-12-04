@@ -3,11 +3,13 @@
 msr_viewer.py -- drag & drop viewer for Miltenyi Biotec (formerly LaVision BioTec)
 ImSpector (.msr) files.
 
-    python msr_viewer.py [FILE.msr | FILE.tif | FOLDER ...]
+    python msr_viewer.py [FILE.msr | FILE.tif | FILE.czi | ... | FOLDER ...]
 
-Drop .msr or TIFF files or folders onto the window (or onto MSR_Viewer.bat in Explorer).
+Drop .msr, TIFF or other microscopy files or folders onto the window (or onto MSR_Viewer.bat in Explorer).
 Parsing and TIFF export are done by msr_reader.py, which must sit next to this file;
-TIFF / OME-TIFF / ImageJ files are read by msr_tiff.py into the same kind of stacks.
+TIFF / OME-TIFF / ImageJ / LSM files are read by msr_tiff.py into the same kind of stacks, and
+Zeiss CZI, Leica LIF, Nikon ND2, Olympus OIB/OIR, Abberior OBF, Imaris IMS, DeltaVision, ICS and
+Becker & Hickl SDT files by msr_formats.py (with native Python packages).
 
 Playback runs in real time (recorded frame intervals x speed) or at a fixed frame
 rate; File > Export video writes the same as MP4 (msr_video.py).  Tools: PSF analysis
@@ -38,6 +40,7 @@ from PyQt5 import QtCore, QtGui, QtWidgets
 from PyQt5.QtCore import Qt
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import msr_formats as mf  # noqa: E402
 import msr_mosaic as mm  # noqa: E402
 import msr_reader as mr  # noqa: E402
 import msr_stitch as ms  # noqa: E402
@@ -142,6 +145,9 @@ def _thumbnail(stack: mr.DataStack, size: int = 200) -> QtGui.QPixmap:
 def _stack_label(pos: int, s: mr.DataStack) -> str:
     if isinstance(s, mm.MosaicStack):
         return s.mosaic.title
+    series = getattr(s, "series_label", "")   # files of other formats with several image series
+    if series:
+        return f"S{pos + 1}  {series}" + (f" · {s.channel_id}" if s.channel_id else "")
     return f"S{pos + 1}  {s.channel_id.split(':')[0] or s.source}"
 
 
@@ -220,7 +226,7 @@ def unknown_axis_choices(s) -> str:
     """'ZT', 'Z', 'T' or '': what Tools ▸ Calibration can declare the stack's unknown axis (Q) — only an .msr
     stack's own (not a TIFF's, not a mosaic's), only its first unknown axis while that one is still Q, and only
     a letter the stack does not have already."""
-    if "Q" not in s.axes[:-2] or isinstance(s, mt.TIFFStack) or getattr(s, "virtual", False) \
+    if "Q" not in s.axes[:-2] or isinstance(s, mt.ImportedStack) or getattr(s, "virtual", False) \
             or not hasattr(s, "unknown_axes"):
         return ""
     unknown = s.unknown_axes()
@@ -270,20 +276,39 @@ def _stack_tooltip(s: mr.DataStack) -> str:
             + (f"\ncalibration set by hand (recorded: {rec})" if rec else ""))
 
 
+def _acquisition(s):
+    """What makes stacks channels of one acquisition (composite, calibration 'apply to all'): the group of a stack
+    of another format (its image series, or series the format groups), the series of a TIFF; .msr stacks: 0."""
+    group = getattr(s, "group", None)
+    return group if group is not None else getattr(s, "series", 0)
+
+
 def _openable(path: str) -> bool:
-    return path.lower().endswith((".msr",) + mt.TIFF_EXTENSIONS)
+    return path.lower().endswith((".msr",) + mt.TIFF_EXTENSIONS + mf.EXTENSIONS)
 
 
 def _open_file(path: str):
-    """MSRFile for .msr, TIFFFile for .tif / .tiff; any other file as whichever reads it."""
+    """MSRFile for ImSpector .msr, TIFFFile for TIFF, FormatFile for the formats of msr_formats; any other file
+    as whichever reads it.  An .msr goes to msr_formats only when it starts with the Abberior OBF signature."""
+    if path.lower().endswith(".msr"):
+        return mf.FormatFile(path) if mf.is_obf(path) else mr.MSRFile(path)
     if mt.is_tiff(path):
         return mt.TIFFFile(path)
+    if mf.is_supported(path):
+        return mf.FormatFile(path)
     try:
         return mr.MSRFile(path)
     except mr.MSRFormatError:
-        if path.lower().endswith(".msr"):
-            raise
+        pass
     return mt.TIFFFile(path)
+
+
+_OTHER_FORMATS = " ".join(f"*{e}" for e in mf.EXTENSIONS)
+_TIFF_FORMATS = " ".join(f"*{e}" for e in mt.TIFF_EXTENSIONS)
+FILE_FILTER = (f"All supported files (*.msr {_TIFF_FORMATS} {_OTHER_FORMATS});;ImSpector files (*.msr);;"
+               f"TIFF files ({_TIFF_FORMATS});;"
+               + ";;".join(f"{f.kind} ({' '.join('*' + e for e in f.extensions)})" for f in mf.FORMATS)
+               + ";;All files (*)")
 
 
 def _shape_text(s: mr.DataStack) -> str:
@@ -1123,7 +1148,7 @@ class OverviewPage(QtWidgets.QWidget):
         ws = ", ".join(ps.get("propset_label", "") for ps in msr.property_sets if ps.get("propset_label"))
         self.title.setText(os.path.basename(msr.path))
         self.title.setToolTip(msr.path)
-        kind = f"{msr.kind} · " if isinstance(msr, mt.TIFFFile) else ""
+        kind = f"{msr.kind} · " if isinstance(msr, mt.ImportedFile) else ""
         self.subtitle.setText(f"{kind}{len(msr.stacks)} stacks{' · workspace ' + ws if ws else ''} · "
                               "click a stack to open it")
         self.list.clear()
@@ -1150,7 +1175,7 @@ class WelcomePage(QtWidgets.QWidget):
         font.setBold(True)
         p.setFont(font)
         p.setPen(QtGui.QColor(210, 210, 215))
-        p.drawText(r.adjusted(0, -40, 0, -40), Qt.AlignCenter, "Drop .msr or TIFF files here")
+        p.drawText(r.adjusted(0, -40, 0, -40), Qt.AlignCenter, "Drop .msr, TIFF or microscopy files here")
         font.setPointSize(10)
         font.setBold(False)
         p.setFont(font)
@@ -1158,7 +1183,8 @@ class WelcomePage(QtWidgets.QWidget):
         p.drawText(r.adjusted(0, 50, 0, 50), Qt.AlignCenter,
                    "or File ▸ Open… (Ctrl+O)  ·  files or whole folders\n"
                    "ImSpector workspaces (Miltenyi Biotec, formerly LaVision BioTec): every stack, source and setting\n"
-                   "TIFF, OME-TIFF and ImageJ stacks for the same analyses")
+                   "TIFF, OME-TIFF and ImageJ stacks, Zeiss CZI and LSM, Leica LIF, Nikon ND2, Olympus OIB / OIR,\n"
+                   "Abberior OBF, Imaris IMS, DeltaVision, ICS and B&H SDT files for the same analyses")
 
 
 class DropOverlay(QtWidgets.QWidget):
@@ -1188,7 +1214,7 @@ class DropOverlay(QtWidgets.QWidget):
         font.setBold(False)
         p.setFont(font)
         p.setPen(QtGui.QColor(170, 195, 230))
-        p.drawText(self.rect().adjusted(0, 70, 0, 70), Qt.AlignCenter, ".msr / TIFF files or folders")
+        p.drawText(self.rect().adjusted(0, 70, 0, 70), Qt.AlignCenter, ".msr, TIFF and microscopy files or folders")
 
 
 def _recorded_text(s: mr.DataStack) -> str:
@@ -1297,17 +1323,17 @@ def _calibration_applies(s: mr.DataStack, values: dict) -> bool:
 class CalibrationDialog(QtWidgets.QDialog):
     """Pixel size, z step, frame interval (Tools ▸ Calibration).
 
-    TIFF stacks: the values the file lacks, and what the pages of a plain TIFF are.  .msr stacks:
+    TIFF and other imported stacks: the values the file lacks, and what the pages of a plain TIFF are.  .msr stacks:
     an override of what ImSpector recorded, for files whose calibration is known to be wrong; only
     the values changed here are overridden, and *Restore recorded* undoes it.
     """
 
     def __init__(self, stack: mr.DataStack, n_stacks: int, parent=None, mosaic: str = "", n_channels: int = 1,
-                 n_tiles: int = 0):
+                 n_tiles: int = 0, scope: str = "of this file"):
         super().__init__(parent)
         self.setWindowTitle("Calibration")
         self.stack = stack
-        self.msr = not isinstance(stack, mt.TIFFStack)
+        self.msr = not isinstance(stack, mt.ImportedStack)
         self.assumed = getattr(stack, "assumed", "")
         self.restore = False   # True: Restore recorded was clicked
         lay = QtWidgets.QVBoxLayout(self)
@@ -1380,7 +1406,7 @@ class CalibrationDialog(QtWidgets.QDialog):
             rec = QtWidgets.QLabel(f"Set by hand. Recorded: {recorded}.")
             rec.setWordWrap(True)
             lay.addWidget(rec)
-        self.all = QtWidgets.QCheckBox(f"Apply to all {n_stacks} stacks of this file")
+        self.all = QtWidgets.QCheckBox(f"Apply to all {n_stacks} stacks {scope}")
         self.all.setChecked(True)
         self.all.setVisible(n_stacks > 1 and not self.msr)
         lay.addWidget(self.all)
@@ -1455,9 +1481,9 @@ class CalibrationDialog(QtWidgets.QDialog):
             w.setVisible(letter in letters)
 
     def _value(self, sb: QtWidgets.QDoubleSpinBox) -> float | None:
-        """The spin box's value; for .msr stacks None when it was not changed (the value stays as it is),
-        and the exact recorded value for the recorded one as the spin box rounds it."""
-        if self.msr and sb.value() == sb.property("initial"):
+        """The spin box's value; None when it was not changed (the value stays as it is, also in the other stacks
+        it applies to), and for .msr stacks the exact recorded value for the recorded one as the spin box rounds it."""
+        if sb.value() == sb.property("initial"):
             return None
         rec = sb.property("recorded") if self.msr else None
         if rec is not None and sb.value() > 0 and abs(sb.value() - rec) <= 0.5 * 10 ** -sb.decimals() * (1 + 1e-9):
@@ -1703,7 +1729,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         S = QtWidgets.QStyle
         self.a_open = act("&Open…", self.open_dialog, QtGui.QKeySequence.Open, S.SP_DialogOpenButton,
-                          "Open .msr or TIFF files (or drop them onto the window)")
+                          "Open .msr, TIFF or other microscopy files (or drop them onto the window)")
         self.a_close = act("&Close file", self.close_current_file, "Ctrl+W", S.SP_DialogCloseButton)
         self.a_export = act("Export all stacks as &OME-TIFF…", lambda: self.export_file(False), "Ctrl+E",
                             S.SP_DialogSaveButton, "Export every stack of the file (OME-TIFF + metadata.json)")
@@ -1767,8 +1793,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_linescan = act("&Line scan / correlation…", self.open_linescan, "Ctrl+Shift+L",
                               tip="Profiles of several stacks along a line, alignment and correlation (own window)")
         self.a_calibrate = act("&Calibration…", self.edit_calibration,
-                               tip="Pixel size, z step and frame interval: what a TIFF lacks, or an override "
-                                   "of wrong values recorded in an .msr")
+                               tip="Pixel size, z step and frame interval: what a TIFF or another file lacks, "
+                                   "or an override of wrong values recorded in an .msr")
         self.a_mosaic_tiff = act("Save TIFF…", self.save_stack,
                                  tip="The fused mosaic as shown (layout and blending) as OME-TIFF or ImageJ TIFF")
         self.a_mosaic_video = act("Video…", self.export_video,
@@ -1813,9 +1839,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def open_dialog(self) -> None:
         start = self.qsettings.value("last_dir", os.path.expanduser("~"))
         paths, _ = QtWidgets.QFileDialog.getOpenFileNames(
-            self, "Open ImSpector or TIFF files", start,
-            "ImSpector and TIFF files (*.msr *.tif *.tiff);;ImSpector files (*.msr);;TIFF files (*.tif *.tiff);;"
-            "All files (*)")
+            self, "Open ImSpector, TIFF or other microscopy files", start, FILE_FILTER)
         if paths:
             self.open_paths(paths)
 
@@ -1825,7 +1849,7 @@ class MainWindow(QtWidgets.QMainWindow):
             if os.path.isdir(mr._fs_path(p)):
                 found = sorted(os.path.join(p, f) for f in os.listdir(mr._fs_path(p)) if _openable(f))
                 if len(found) > 40 and QtWidgets.QMessageBox.question(
-                        self, APP_NAME, f"{len(found)} .msr / TIFF files in\n{p}\n\nOpen all of them?") \
+                        self, APP_NAME, f"{len(found)} image files in\n{p}\n\nOpen all of them?") \
                         != QtWidgets.QMessageBox.Yes:
                     continue
                 files += found
@@ -1943,6 +1967,15 @@ class MainWindow(QtWidgets.QMainWindow):
         for d in (self.states, self._comp_arrays, self._comp_mappers):
             for k in [k for k in d if k[0] == key]:
                 del d[k]
+        # line scans of stacks of other formats read their planes through the file, which closes now (.msr and TIFF
+        # stacks are memory-mapped or loaded and stay usable, as before)
+        stacks = [t for t in self.files[key].stacks if isinstance(t, mf.FormatStack)]
+        for w in list(self.linescan_windows):
+            try:
+                if any(ch["stack"] is t for ch in w.channels for t in stacks):
+                    w.close()
+            except RuntimeError:   # a window being closed
+                pass
         self.files.pop(key).close()
         if not self.files:
             self.center.setCurrentWidget(self.welcome)
@@ -2331,13 +2364,15 @@ class MainWindow(QtWidgets.QMainWindow):
     # -- composite --------------------------------------------------------------------
 
     def _composite_candidates(self) -> list[tuple]:
-        """(file, stack) keys that can be merged with the current stack: same file, axes and shape."""
+        """(file, stack) keys that can be merged with the current stack: same file, axes and shape (TIFF and other
+        formats: also the same image series, as the series of a file are separate acquisitions)."""
         if self.cur_key is None or self.cur_key[0] not in self.files:
             return []
         key, pos = self.cur_key
         stacks = self.files[key].stacks
         s = stacks[pos]
-        return [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape]
+        return [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
+                and _acquisition(t) == _acquisition(s)]
 
     def _composite_members(self) -> list[tuple]:
         """The merged stacks while Composite is on and there is more than one, else []."""
@@ -3569,16 +3604,18 @@ class MainWindow(QtWidgets.QMainWindow):
         stacks = ("Stacks", [(_stack_label(i, s), " · ".join(x for x in (s.channel_id, _shape_text(s), s.time) if x))
                              for i, s in enumerate(msr.stacks)])
         warnings = ("Warnings", [(str(i + 1), w) for i, w in enumerate(msr.warnings)])
-        if isinstance(msr, mt.TIFFFile):
+        if isinstance(msr, mt.ImportedFile):
+            tiff = isinstance(msr, mt.TIFFFile)
             rows = [("Path", msr.path),
                     ("Size", f"{os.path.getsize(mr._fs_path(msr.path)) / 1e6:.1f} MB"),
                     ("Format", msr.version),
                     ("Software", msr.software),
-                    ("Image series", msr.series_count),
-                    ("Pages", msr.page_count),
-                    ("Stacks", len(msr.stacks)),
-                    ("Metadata", ", ".join(msr.metadata) or "TIFF tags only"),
-                    ("TIFF / ImageJ / OME entries", len(msr.properties))]
+                    ("Image series", msr.series_count)]
+            if msr.page_count is not None:
+                rows.append(("Pages", msr.page_count))
+            rows += [("Stacks", len(msr.stacks)),
+                     ("Metadata", ", ".join(msr.metadata) or ("TIFF tags only" if tiff else "")),
+                     (msr.properties_label, len(msr.properties))]
             return [("File", rows), stacks, warnings]
         comp = msr.compression
         mosaics = [s for s in msr.stacks if isinstance(s, mm.MosaicStack)]
@@ -3605,7 +3642,7 @@ class MainWindow(QtWidgets.QMainWindow):
         px, py = s.pixel_size
         fov = [s.axis_info(a) for a in "XY"]
         dt = s.time_increment if "T" in s.axes else None
-        tiff = isinstance(s, mt.TIFFStack)
+        tiff = isinstance(s, mt.ImportedStack)
         acq = [("Source", s.source), ("Channel ID", s.channel_id), ("Acquired", m.get("Creation Date", s.time)),
                ("Instrument mode", m.get("Instrument Mode")), ("Measurement mode", m.get("Measurement Mode"))]
         if tiff:
@@ -3670,24 +3707,29 @@ class MainWindow(QtWidgets.QMainWindow):
             f = [("Path", msr.path), ("Format", msr.version),
                  ("Pixel data", s.access + (f" (offset {s.data_offset:,} bytes)" if s.access == "memory-mapped" else "")),
                  ("Pixel data size", f"{s.nbytes / 1e6:.2f} MB"),
-                 ("ImSpector settings", len(s.properties) if s.properties else "")]
+                 (s.settings_label, len(s.properties) if s.properties else "")]
         else:
             f = [("Path", msr.path), ("Pixel data offset", f"{s.data_offset:,} bytes"),
                  ("Pixel data size", f"{s.nbytes / 1e6:.2f} MB"), ("Settings in snapshot", len(s.properties)),
                  ("Header parse", s.parse_mode)]
-        return [("Acquisition", acq), ("Geometry", geo), ("Objective", obj), ("ImSpector display", disp),
-                ("PCO camera", cam), ("User", user), ("File", f)]
+        shown = {"ObjectiveID", "ObjectiveNA", "ObjectiveImmersion", "Creation Date", "Instrument Mode",
+                 "Measurement Mode", "Objective", "NA", "Immersion"}
+        details = ([(k, v) for k, v in m.items() if k not in shown and v not in ("", None)]
+                   if isinstance(s, mf.FormatStack) else [])
+        return [("Acquisition", acq), ("Geometry", geo), ("Objective", obj), ("Acquisition settings", details),
+                ("ImSpector display", disp), ("PCO camera", cam), ("User", user), ("File", f)]
 
     @staticmethod
     def _setting_sources(msr: mr.MSRFile, s: mr.DataStack | None):
         sources = []
         stacks = [(f"{_stack_label(i, t)}  ({', '.join(x for x in (t.channel_id, t.time) if x) or t.source})",
                    t.properties) for i, t in enumerate(msr.stacks)]
-        if isinstance(msr, mt.TIFFFile):
-            # TIFF stacks have ImSpector settings only when the file is an msr_reader export
+        if isinstance(msr, mt.ImportedFile):
+            # TIFF stacks have ImSpector settings only when the file is an msr_reader export; stacks of other
+            # formats have the metadata of their image series
             first = [x for t, x in zip(msr.stacks, stacks) if t is s and t.properties]
             others = [x for t, x in zip(msr.stacks, stacks) if t is not s and t.properties]
-            return first + [("File metadata  (TIFF tags, ImageJ, OME)", msr.properties)] + others
+            return first + [(msr.properties_title, msr.properties)] + others
         if s is not None:
             pos = msr.stacks.index(s)
             sources.append(stacks[pos])
@@ -3725,7 +3767,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if key is None:
             return
         msr = self.files[key]
-        if isinstance(msr, mt.TIFFFile):  # whole-file export is for .msr files
+        if isinstance(msr, mt.ImportedFile):  # whole-file export is for .msr files
             return
         start = self.qsettings.value("export_dir", os.path.dirname(msr.path))
         folder = QtWidgets.QFileDialog.getExistingDirectory(
@@ -3987,8 +4029,14 @@ class MainWindow(QtWidgets.QMainWindow):
         mosaic = next((t.mosaic for t in f.stacks if isinstance(t, mm.MosaicStack)
                        and any(tile.stack is s for tile in t.mosaic.tiles)), None)
         tiles = [tile.stack for tile in mosaic.tiles] if mosaic is not None else []
-        dlg = CalibrationDialog(s, len(stacks), self, mosaic=mosaic.title if mosaic is not None else "",
-                                n_channels=len(channels), n_tiles=len(tiles))
+        # TIFF and other formats: the stacks of this image series (the series of a file are separate acquisitions:
+        # a LIF project's images, a CZI's scenes, an OIR's reference image)
+        imported = isinstance(s, mt.ImportedStack)
+        peers = [t for t in stacks if _acquisition(t) == _acquisition(s)] if imported else stacks
+        several = imported and len({_acquisition(t) for t in stacks}) > 1
+        dlg = CalibrationDialog(s, len(peers), self, mosaic=mosaic.title if mosaic is not None else "",
+                                n_channels=len(channels), n_tiles=len(tiles),
+                                scope="of this image series" if several else "of this file")
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return
         axes = s.axes
@@ -3996,7 +4044,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if dlg.msr:
             targets = {"one": [s], "channels": channels, "tiles": tiles, "all": stacks}[dlg.scope.currentData()]
         else:
-            targets = stacks if dlg.all.isChecked() else [s]
+            targets = peers if dlg.all.isChecked() else [s]
         values = dlg.values()
         if dlg.msr and dlg.restore:
             targets = [t for t in targets if t.calibration_overridden]
@@ -4077,7 +4125,7 @@ class MainWindow(QtWidgets.QMainWindow):
         has_file = self._current_file_key() is not None
         showing_stack = self.cur_key is not None and self.center.currentWidget() is self.viewer_page
         busy = self._exporting()  # a running registration blocks nothing; exports use a fixed copy
-        is_msr = has_file and not isinstance(self.files[self._current_file_key()], mt.TIFFFile)
+        is_msr = has_file and not isinstance(self.files[self._current_file_key()], mt.ImportedFile)
         for a in (self.a_export, self.a_export_ij):
             a.setEnabled(is_msr and not busy)
         self.a_close.setEnabled(has_file and not busy)
@@ -4146,7 +4194,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self, APP_NAME,
             f"<b>{APP_NAME} {__version__}</b><br>Viewer for ImSpector .msr files of Miltenyi Biotec "
             "(formerly LaVision BioTec)<br>"
-            "and TIFF / OME-TIFF / ImageJ stacks, compressed files and mosaics (stitching).<br><br>"
+            "and TIFF / OME-TIFF / ImageJ stacks, compressed files and mosaics (stitching);<br>"
+            "Zeiss CZI and LSM, Leica LIF, Nikon ND2, Olympus OIB / OIR, Abberior OBF, Imaris IMS, DeltaVision, "
+            "ICS and B&amp;H SDT files through native Python readers (msr_formats.py).<br><br>"
             f"Reader: msr_reader.py {mr.__version__} (format notes: MSR_FORMAT.md)<br>"
             "Wheel: zoom · drag: pan · double-click: fit<br>"
             "Left/Right: frame · Space: play · F: fit · 1: 100 % · B: scale bar · 3: 3D view<br><br>"

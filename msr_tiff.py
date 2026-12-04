@@ -31,13 +31,14 @@ import os
 import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
+from typing import ClassVar
 
 import numpy as np
 import tifffile
 
 import msr_reader as mr
 
-TIFF_EXTENSIONS = (".tif", ".tiff")
+TIFF_EXTENSIONS = (".tif", ".tiff", ".lsm", ".stk", ".btf", ".tf8", ".tf2")  # .lsm Zeiss, .stk MetaMorph, BigTIFF
 MAX_READ_BYTES = 8 << 30  # series that cannot be memory-mapped are read only up to this size
 
 _UM = {"µm": 1.0, "um": 1.0, "micron": 1.0, "microns": 1.0, "micrometer": 1.0, "nm": 1e-3, "nanometer": 1e-3,
@@ -353,28 +354,30 @@ _ACCESS = {"map": "memory-mapped", "pages": "memory-mapped (page by page)", "rea
 # -----------------------------------------------------------------------------
 
 @dataclass
-class TIFFStack(mr.DataStack):
-    """One channel of a TIFF image series, with the interface of :class:`msr_reader.DataStack`."""
+class ImportedStack(mr.DataStack):
+    """A stack read by another reader than msr_reader (TIFF here, other microscopy formats in msr_formats),
+    with the interface of :class:`msr_reader.DataStack`.  Its calibration is what the file says; what the
+    file lacks can be set (:meth:`set_calibration`), there is no recorded value to override."""
 
     series: int = 0
     channel: int = 0
     assumed: str = ""  # axis letter given without metadata ('Z' for the pages of a plain TIFF)
     assumed_dim: int = -1  # index of that axis in sizes / labels
-    access: str = ""   # 'memory-mapped' or 'read into memory'
-    _file: "TIFFFile | None" = field(default=None, repr=False, compare=False)
-    _select: tuple = field(default=(), repr=False, compare=False)
-
-    def asarray(self) -> np.ndarray:
-        """Pixel data with axes :attr:`axes` (a view of the memory-mapped or loaded series)."""
-        return self._file._series_data(self.series)[self._select]
+    access: str = ""   # how the pixels are read, e.g. 'memory-mapped', 'read into memory'
+    settings_label: ClassVar[str] = "ImSpector settings"   # what :attr:`properties` hold, for the Info panel
 
     def set_calibration(self, pixel_size: float | None = None, z_step: float | None = None,
-                        frame_interval: float | None = None, frames: str | None = None) -> None:
+                        frame_interval: float | None = None, frames: str | None = None,
+                        q_as: str | None = None) -> None:
         """Set what the file does not say: pixel size and z step in µm, frame interval in s.
 
         0 makes a value unknown, None leaves it.  *frames* ('Z' or 'T') says what the pages
         of a TIFF without axis information are; it only applies to that assumed axis.
+        *q_as* exists for the signature of :meth:`msr_reader.DataStack.set_calibration` (declaring an
+        .msr stack's unknown axis); these stacks say what their pages are with *frames* instead.
         """
+        if q_as not in (None, "Q", "q"):
+            raise ValueError("an unknown axis can only be declared for an .msr stack")
         if frames in ("Z", "T") and self.assumed and frames != self.assumed:
             if frames in self.axes:
                 raise ValueError(f"the stack already has a {frames} axis")
@@ -392,32 +395,89 @@ class TIFFStack(mr.DataStack):
                 self.units[k] = unit if value > 0 else ""
 
 
-class TIFFFile:
-    """A TIFF file as stacks, with the attributes of :class:`msr_reader.MSRFile`.
+@dataclass
+class TIFFStack(ImportedStack):
+    """One channel of a TIFF image series, with the interface of :class:`msr_reader.DataStack`."""
+
+    _file: "TIFFFile | None" = field(default=None, repr=False, compare=False)
+    _select: tuple = field(default=(), repr=False, compare=False)
+
+    def asarray(self) -> np.ndarray:
+        """Pixel data with axes :attr:`axes` (a view of the memory-mapped or loaded series)."""
+        return self._file._series_data(self.series)[self._select]
+
+
+class ImportedFile:
+    """A file read by another reader than msr_reader, with the attributes of :class:`msr_reader.MSRFile`
+    the viewer uses.
 
     Attributes:
-        kind: 'OME-TIFF', 'ImageJ TIFF' or 'TIFF'.
-        properties: file metadata {name: value} (TIFF tags, ImageJ and OME entries).
-        stacks: list of :class:`TIFFStack`, one per channel of each image series.
+        kind: format name, e.g. 'OME-TIFF', 'Zeiss CZI'.
+        version: format (and version) as shown in the Info panel.
+        software: software that wrote the file, if recorded.
+        series_count: image series in the file; page_count: TIFF pages (None for other formats).
+        properties: file metadata {name: short text}; labels: {name: where it comes from}.
+        stacks: list of :class:`ImportedStack`, one per channel of each image series.
         metadata: what was found, e.g. ['OME-XML', 'ImSpector metadata (msr_reader export)'].
         warnings: problems encountered while reading.
     """
 
+    properties_title = "File metadata"     # heading of :attr:`properties` in the settings panel
+    properties_label = "Metadata entries"  # their count in the Info panel
+
     def __init__(self, path):
         self.path = os.fspath(path)
-        self.kind = "TIFF"
+        self.kind = ""
         self.version = ""
         self.software = ""
         self.series_count = 0
-        self.page_count = 0
+        self.page_count: int | None = None
         self.metadata: list[str] = []
         self.properties: dict = {}
         self.labels: dict[str, str] = {}
         self.views: list = []
         self.property_sets: list = []
         self.document: dict = {}
-        self.stacks: list[TIFFStack] = []
+        self.stacks: list[ImportedStack] = []
         self.warnings: list[str] = []
+
+    def close(self) -> None:
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def _warn(self, msg: str) -> None:
+        self.warnings.append(msg)
+
+    def summary(self) -> str:
+        lines = [f"{os.path.basename(self.path)}: {self.version}, {self.series_count} series, "
+                 f"{len(self.stacks)} stacks" + (f" ({', '.join(self.metadata)})" if self.metadata else "")]
+        for s in self.stacks:
+            px = s.pixel_size[0]
+            dt = s.time_increment if "T" in s.axes else None
+            lines.append(f"  S{s.index + 1:<2} {s.channel_id or s.source:<20} series {s.series} {s.axes:<5} "
+                         f"{'x'.join(map(str, s.shape)):<16} {s.dtype:<8}" + (f" {px:.4g} um/px" if px else "")
+                         + (f"  dt={dt:.4g}s" if dt else "") + (f"  [{s.assumed} assumed]" if s.assumed else ""))
+        for w in self.warnings:
+            lines.append(f"  warning: {w}")
+        return "\n".join(lines)
+
+
+class TIFFFile(ImportedFile):
+    """A TIFF file as stacks (:class:`TIFFStack`), with the attributes of :class:`ImportedFile`;
+    kind is 'OME-TIFF', 'ImageJ TIFF', 'Zeiss LSM' or 'TIFF'."""
+
+    properties_title = "File metadata  (TIFF tags, ImageJ, OME)"
+    properties_label = "TIFF / ImageJ / OME entries"
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.kind = "TIFF"
+        self.page_count = 0
         self._data: dict[int, np.ndarray] = {}
         self._layouts: dict[int, tuple] = {}
         self._tif = tifffile.TiffFile(mr._fs_path(self.path))
@@ -433,21 +493,13 @@ class TIFFFile:
             self._tif.close()
             self._tif = None
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-
-    def _warn(self, msg: str) -> None:
-        self.warnings.append(msg)
-
     # -- reading ----------------------------------------------------------------
 
     def _parse(self) -> None:
         tif = self._tif
         page = tif.pages[0]
-        self.kind = "OME-TIFF" if tif.is_ome else "ImageJ TIFF" if tif.is_imagej else "TIFF"
+        self.kind = ("OME-TIFF" if tif.is_ome else "ImageJ TIFF" if tif.is_imagej
+                     else "Zeiss LSM" if tif.is_lsm else "TIFF")
         self.version = self.kind + (" (BigTIFF)" if tif.is_bigtiff else "")
         self.software = str(_tag(page, "Software") or "").strip()
         self.page_count = len(tif.pages)
@@ -463,6 +515,14 @@ class TIFFFile:
         ij = (tif.imagej_metadata or {}) if tif.is_imagej else {}
         if ij:
             self.metadata.append("ImageJ")
+        self._lsm: dict = {}
+        if tif.is_lsm and not tif.is_ome and not ij:
+            try:
+                self._lsm = dict(tif.lsm_metadata or {})
+            except Exception as exc:  # a damaged CZ_LSMINFO must not keep the pixels from opening
+                self._warn(f"LSM metadata could not be read: {type(exc).__name__}: {exc}")
+            if self._lsm:
+                self.metadata.append("LSM metadata (CZ_LSMINFO)")
         self._file_properties(page, ij, root)
         series = [(si, s) for si, s in enumerate(tif.series) if not getattr(s.keyframe, "is_reduced", False)]
         self.series_count = len(series)
@@ -497,6 +557,10 @@ class TIFFFile:
             for k, v in _ome_flat(root).items():
                 self.properties[k] = _short(v)
                 self.labels[k] = "OME-XML"
+        for k, v in self._lsm.items():
+            if not isinstance(v, (dict, list, tuple, np.ndarray)):
+                self.properties[f"LSM {k}"] = _short(v)
+                self.labels[f"LSM {k}"] = "LSM metadata"
 
     def _add_series(self, si: int, series, ome: dict | None, ij: dict, stamp: str) -> None:
         tif = self._tif
@@ -545,6 +609,14 @@ class TIFFFile:
             dz = _um(spacing, unit) if unit else None
             dt = _seconds(ij.get("finterval"), ij.get("tunit", "s"))
             ann = _annotation(pairs)
+        elif self._lsm:
+            # Zeiss LSM (CZ_LSMINFO): voxel sizes in metres (VoxelSizeZ is the distance between planes),
+            # TimeIntervall in seconds, channel names in ChannelColors
+            lsm = self._lsm
+            px, py = _um(lsm.get("VoxelSizeX"), "m"), _um(lsm.get("VoxelSizeY"), "m")
+            dz, dt = _um(lsm.get("VoxelSizeZ"), "m"), _seconds(lsm.get("TimeIntervall"), "s")
+            colors = lsm.get("ChannelColors")
+            names = [str(n) for n in (colors.get("ColorNames") or [])] if isinstance(colors, dict) else []
         if px is None:
             px, py = _tag_pixel_size(series.keyframe)
         dt = dt if dt else None
@@ -614,7 +686,7 @@ class TIFFFile:
                            source=info.get("source") or self.kind, title=series.name or "", meta=meta,
                            channel_id=name, sizes=list(sizes), lengths=list(lengths), labels=list(labels),
                            units=list(units),
-                           timestamps=self._times(ome, c if "C" in pick else 0, n_t),
+                           timestamps=self._times(ome, c if "C" in pick else 0, n_t) or self._lsm_times(n_t),
                            dtype="uint8" if dtype.kind == "b" else dtype.name,
                            data_offset=int(series.dataoffset or 0),
                            properties=settings, header={"series": si, "axes": axes, "shape": list(shape),
@@ -638,6 +710,17 @@ class TIFFFile:
             if sorted(t) == list(range(n_t)):
                 return [t[i] for i in range(n_t)]
         return []
+
+    def _lsm_times(self, n_t: int) -> list[float]:
+        """Per-frame times (s from the first frame) of an LSM time series, if it has one per frame."""
+        stamps = self._lsm.get("TimeStamps") if n_t >= 2 else None
+        try:
+            t = np.asarray(stamps, dtype=np.float64).ravel()
+        except (TypeError, ValueError):
+            return []
+        if t.size != n_t or not np.all(np.isfinite(t)):
+            return []
+        return [float(v) for v in t - t[0]]
 
     def _series_data(self, si: int) -> np.ndarray:
         arr = self._data.get(si)
@@ -674,18 +757,3 @@ class TIFFFile:
         if not arr.dtype.isnative:
             arr = arr.astype(arr.dtype.newbyteorder("="))
         return arr
-
-    # -- description -------------------------------------------------------------
-
-    def summary(self) -> str:
-        lines = [f"{os.path.basename(self.path)}: {self.version}, {self.series_count} series, "
-                 f"{len(self.stacks)} stacks" + (f" ({', '.join(self.metadata)})" if self.metadata else "")]
-        for s in self.stacks:
-            px = s.pixel_size[0]
-            dt = s.time_increment if "T" in s.axes else None
-            lines.append(f"  S{s.index + 1:<2} {s.channel_id or s.source:<20} series {s.series} {s.axes:<5} "
-                         f"{'x'.join(map(str, s.shape)):<16} {s.dtype:<8}" + (f" {px:.4g} um/px" if px else "")
-                         + (f"  dt={dt:.4g}s" if dt else "") + (f"  [{s.assumed} assumed]" if s.assumed else ""))
-        for w in self.warnings:
-            lines.append(f"  warning: {w}")
-        return "\n".join(lines)

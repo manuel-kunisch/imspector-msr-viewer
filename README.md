@@ -2,12 +2,14 @@
 
 Viewer and TIFF exporter for **ImSpector** `.msr` files of Miltenyi Biotec (formerly LaVision BioTec):
 ImSpector Pro 7.x, TriM Scope. Bio-Formats rejects these files ("Unknown file format"), so this reads them
-directly. No ImSpector needed.
+directly. No ImSpector needed. The same viewer also opens Zeiss CZI and LSM, Leica LIF, Nikon ND2, Olympus
+OIB / OIR, Abberior OBF, Imaris IMS, DeltaVision, ICS and Becker & Hickl SDT files, with native Python readers
+(no Java).
 
 > [!NOTE]
 > Independent project, not affiliated with or endorsed by Miltenyi Biotec. *Imspector* of Abberior Instruments
-> is a different software: its `.msr` files use another format (OBF), which Bio-Formats reads and this viewer
-> does not.
+> is a different software: its `.msr` files use another format (OBF). The viewer tells them apart by their
+> first bytes: Abberior files go to the OBF reader, every other `.msr` to the viewer's own ImSpector reader.
 
 > [!TIP]
 > **Ready-to-run apps, no Python needed:** download them from the
@@ -72,6 +74,12 @@ directly. No ImSpector needed.
 - TIFF, OME-TIFF and ImageJ TIFF files open next to `.msr` files for the same viewing and analyses (PSF,
   line scan across both, video, frame times); calibration and frame times are used where the file has them,
   missing ones can be set (Tools ▸ Calibration)
+- Other microscopy formats open the same way, read by native Python packages (not Bio-Formats, no Java): Zeiss
+  CZI and LSM, Leica LIF / LOF / XLEF, Nikon ND2, Olympus OIB / OIF / OIR, Abberior OBF (also Abberior `.msr`),
+  Imaris IMS, DeltaVision DV / R3D, ICS / IDS and Becker & Hickl SDT. Every channel of every image series is a
+  stack with its pixel size, z step, frame interval or frame times, channel names and wavelengths, objective
+  and acquisition settings; planes are read when needed, so large files open at once
+  ([Other formats](#other-formats))
 - Wrong calibration recorded in an `.msr` (pixel size, z step, frame interval) can be overridden in
   Tools ▸ Calibration, for one stack or all channels of the scan, with a warning; the file is not changed,
   and *Restore recorded* undoes it. An axis ImSpector recorded without saying what it is (shown as Q, e.g. a
@@ -94,6 +102,9 @@ scan need pyqtgraph (it brings colorama along); video export needs ffmpeg, which
 on PATH). scipy, scikit-image and matplotlib are optional (Gaussian fit, spline sampling, sub-pixel alignment,
 plot export; scipy also speeds up the stitching filter). An existing environment gets them with
 `conda install -n msr -c conda-forge pyqtgraph imageio-ffmpeg scipy scikit-image matplotlib`.
+Other formats need their reader package, each only for its format (most need Python 3.12 or newer):
+`pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py mrc sdtfile` (imagecodecs also
+opens LZW / JPEG compressed TIFFs). Without one, files of that format say which package they need.
 Packages installed with `pip install --user` are seen by every environment of the same Python version and can
 hide what an environment itself lacks.
 
@@ -105,21 +116,21 @@ Windows:
 
 builds `dist\MSR_Viewer_v<version>\MSR_Viewer.exe` and a zip of that folder (PyInstaller, one-folder build, no
 Python needed on the target PC). The script creates its own `.venv-build` from Python 3.12 (py launcher) with the
-packages from requirements.txt, so the exe only contains what the viewer imports: about 320 MB unpacked, mostly
-ffmpeg, Qt and scipy. `-SkipInstall` reuses the venv as it is, `-NoZip` skips the zip. Drop .msr or TIFF files
-onto the exe or use "Open with".
+packages from requirements.txt, so the exe only contains what the viewer imports: about 390 MB unpacked, mostly
+ffmpeg, Qt, scipy and the image codecs of the format readers. `-SkipInstall` reuses the venv as it is, `-NoZip`
+skips the zip. Drop .msr, TIFF or other microscopy files onto the exe or use "Open with".
 
 macOS (Apple Silicon), in Terminal on the Mac:
 
     ./build_macos.sh
 
 builds `dist/MSR Viewer.app` and `dist/MSR_Viewer_AppleSilicon_v<version>.dmg`, in its own `.venv-build-macos`
-from a native arm64 Python 3.10+ (`PYTHON=...` picks one; Xcode command line tools needed, `brew install
+from a native arm64 Python 3.12+ (3.10 and 3.11 build an app without most readers of other formats; `PYTHON=...` picks one; Xcode command line tools needed, `brew install
 create-dmg` optional for a nicer DMG window). `--skip-install` reuses the venv. The app icon comes from
 `msr_viewer.png` if present (logo at 1024 px for sharp Retina icons), else from `msr_viewer.ico`. The app is
 signed ad hoc only, so macOS asks once: System Settings ▸ Privacy & Security ▸ Open Anyway, or
 `xattr -dr com.apple.quarantine "/Applications/MSR Viewer.app"`. Open With and dropping files onto the Dock
-icon work for .msr and TIFF files.
+icon work for .msr, TIFF and the other microscopy formats.
 
 Both build scripts add the license texts of the app, of Python and of every bundled Python package
 (`LICENSE.txt` and `LICENSES/` with `BUNDLED.txt`, the list of what the app contains with versions and
@@ -263,7 +274,34 @@ calibration its tiles recorded. A stack with an unnamed axis says so the first t
 its Q slider has an orange link *set Z or T…* to Tools ▸ Calibration with the explanation in its tooltip, and
 the tooltip of the disabled 3D view button gives the reason. Uncompressed data are
 memory-mapped, also when written page by page as cameras do; LZW / JPEG compressed TIFFs need
-`pip install imagecodecs`. Export all stacks stays an `.msr` function, single TIFF stacks can be saved again.
+`pip install imagecodecs` (the apps have it). Export all stacks stays an `.msr` function, single TIFF stacks can
+be saved again. Zeiss LSM files (`.lsm`) take their voxel sizes, frame interval, frame times and channel names
+from the LSM metadata; MetaMorph `.stk` and BigTIFF `.btf` / `.tf8` / `.tf2` open as TIFFs.
+
+### Other formats
+
+`msr_formats/` reads other microscopy formats with their own Python packages, one adapter per format:
+
+| Format | Files | Package | Notes |
+|---|---|---|---|
+| Zeiss CZI | `.czi` | czifile | scenes as image series; mosaics stitched at their stored positions, pyramids at full resolution; JPEG XR and zstd through imagecodecs; a channel ZEN took only at the centre plane of a z-stack is marked |
+| Leica | `.lif`, `.lof`, `.xlef`, `.xlif` | liffile | every image of a project a series, memory-mapped; tile scans as a tile axis (not stitched) |
+| Nikon ND2 | `.nd2` | nd2 | XY positions as series; frame times from the recorded events; colour cameras as R, G, B |
+| Olympus FluoView | `.oib`, `.oif`, `.oir` | oiffile, oirfile | calibration from the instrument settings; the OIR reference image is its own series |
+| Abberior OBF | `.obf`, Abberior `.msr` | obffile | every stack a series; tile scans as a tile axis; tested with a STEDYCON file |
+| Imaris | `.ims` | h5py | full resolution level; channel names, colours and wavelengths |
+| DeltaVision | `.dv`, `.r3d` | mrc | wavelengths as channels; OMX raw SI files split into angle, z and phase axes (not reconstructed) |
+| ICS | `.ics` (+ `.ids`) | own reader | ICS 1 and 2, gzip; Huygens files with y up as in Fiji |
+| Becker & Hickl | `.sdt` | sdtfile | per detector an intensity image (sum over the TCSPC bins) and the TCSPC histogram (H axis); the first plane of a block decodes the whole block (seconds for large files) |
+
+Every channel (and RGB sample) of every image series becomes a stack, as for TIFFs. Pixel size, z step (the
+distance between planes), frame interval or per-frame times, channel names and wavelengths come from each
+format's own metadata, converted to µm and s; the Info tab lists the objective and acquisition settings
+(*Acquisition settings*) and how each value was found (*Metadata*), the Settings tab the series' metadata.
+Values a file lacks can be set in Tools ▸ Calibration, as for TIFFs. Planes are read when shown, projected,
+loaded into 3D or saved: memory-mapped where the file allows it, otherwise decoded once and kept in a temporary
+file while the file is open. Single stacks can be saved as OME-TIFF or ImageJ TIFF; Export all stays an `.msr`
+function. These readers are not ports of Bio-Formats: each package reads its format itself.
 
 Export without GUI:
 
@@ -926,6 +964,10 @@ The full byte layout, open questions and why Bio-Formats fails are in [MSR_FORMA
 - The minimum and mean projections of a 3D mosaic whose tiles were shifted in z count the empty planes above
   or below a tile as 0: the minimum is then 0 there, and the mean is darker (the maximum is not affected).
 - Only uint16 data seen so far. 8/32-bit data is handled but untested.
+- Other formats are tested with one or two public sample files each (OME's sample images), plus Imaris and
+  DeltaVision OMX files: CZI time series and mosaics from ZEN, multi-position ND2, LIF tile scans, OIB time
+  series, Abberior Imspector (not STEDYCON) OBF files and Zeiss LSM files are untested. Mosaics of formats other
+  than `.msr` and CZI are not stitched (their tiles are an axis).
 - Some header fields are still unknown (mostly zero; see MSR_FORMAT.md). The reader reports them as
   `unknown_nonzero` when they are not zero.
 

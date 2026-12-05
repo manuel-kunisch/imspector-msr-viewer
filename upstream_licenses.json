@@ -1,0 +1,3652 @@
+{
+ "_about": "Where the upstream license texts of the third-party code inside the bundled Qt, Python, SciPy and ffmpeg are (raw URLs pinned to tags or commits); read by upstream_licenses.py. Made from a checked research of the qt_attribution.json files, SciPy's LICENSES_bundled.txt, CPython's license.rst and the ffmpeg configure line (2026-11-30 to 2026-12-05). {tag} / {version} are filled in by the build.",
+ "qt": {
+  "tags": {
+   "5.15.2": "v5.15.2"
+  },
+  "tag_pattern": "v{version}-lts-lgpl",
+  "no_third_party": [
+   "QtNetwork",
+   "QtQmlModels",
+   "QtQuick",
+   "QtWebSockets",
+   "QtWidgets",
+   "qgif",
+   "qicns",
+   "qico",
+   "qmacstyle",
+   "qsvg",
+   "qsvgicon",
+   "qtga",
+   "qtuiotouchplugin",
+   "qwbmp",
+   "qwebgl",
+   "qwindowsvistastyle",
+   "qxdgdesktopportal"
+  ],
+  "no_text": {
+   "d3dcompiler_47": "Microsoft Distributable Code (THIRD_PARTY_NOTICES.md)"
+  },
+  "parts": [
+   {
+    "key": "qt:qtbase:own-licenses",
+    "name": "Qt Base (qtbase) own license texts",
+    "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+    "binaries": [
+     "QtCore",
+     "QtGui",
+     "QtWidgets",
+     "QtNetwork",
+     "QtDBus",
+     "QtTest",
+     "qwindows",
+     "qcocoa",
+     "qminimal",
+     "qoffscreen",
+     "qtuiotouchplugin",
+     "qgif",
+     "qico",
+     "qjpeg",
+     "qxdgdesktopportal",
+     "qwindowsvistastyle",
+     "qmacstyle",
+     "QtPrintSupport"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/LICENSE.LGPL3",
+      "dest": "qtbase/LICENSE.LGPL3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/LICENSE.LGPLv3",
+      "dest": "qtbase/LICENSE.LGPLv3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/LICENSE.GPL2",
+      "dest": "qtbase/LICENSE.GPL2"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/LICENSE.GPL3",
+      "dest": "qtbase/LICENSE.GPL3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/LICENSE.GPL3-EXCEPT",
+      "dest": "qtbase/LICENSE.GPL3-EXCEPT"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:angle",
+    "name": "ANGLE (chromium/3280)",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "libEGL",
+     "libGLESv2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/angle/LICENSE",
+      "dest": "angle/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/angle/AUTHORS",
+      "dest": "angle/AUTHORS"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:angle-chromium-base",
+    "name": "ANGLE: Chromium base:: helpers (anglebase: SHA1, numerics, MRUCache)",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "libGLESv2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://chromium.googlesource.com/chromium/src/+/28b5bbb227d331c01e6ff9b2f8729732135aadc7/LICENSE?format=TEXT",
+      "dest": "angle/third_party/base/LICENSE",
+      "decode": "base64"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:angle-arrayboundsclamper",
+    "name": "ANGLE: Array Bounds Clamper for WebKit",
+    "license": "BSD-2-Clause",
+    "binaries": [
+     "libGLESv2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/angle/src/third_party/compiler/LICENSE",
+      "dest": "angle/third_party/compiler/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:angle-murmurhash",
+    "name": "ANGLE: MurmurHash3 (smhasher PMurHash)",
+    "license": "LicenseRef-PublicDomain",
+    "binaries": [
+     "libGLESv2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/angle/src/common/third_party/smhasher/LICENSE",
+      "dest": "angle/third_party/smhasher/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:angle-systeminfo",
+    "name": "ANGLE: Systeminfo",
+    "license": "BSD-2-Clause",
+    "binaries": [
+     "libGLESv2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/angle/SYSTEMINFO_LICENSE",
+      "dest": "angle/SYSTEMINFO_LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:angle-trace_event",
+    "name": "ANGLE: trace_event",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "libGLESv2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/angle/TRACEEVENT_LICENSE",
+      "dest": "angle/TRACEEVENT_LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:angle-khronos",
+    "name": "ANGLE: Khronos headers",
+    "license": "MIT",
+    "binaries": [
+     "libEGL",
+     "libGLESv2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/angle/KHRONOS_LICENSE",
+      "dest": "angle/KHRONOS_LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:doubleconversion",
+    "name": "double-conversion 3.1.5",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/double-conversion/LICENSE",
+      "dest": "double-conversion/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:easing",
+    "name": "Easing Equations by Robert Penner",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/easing/LICENSE",
+      "dest": "easing/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:forkfd",
+    "name": "forkfd",
+    "license": "MIT",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/forkfd/LICENSE",
+      "dest": "forkfd/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:freebsd",
+    "name": "FreeBSD strtoll and strtoull",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freebsd/LICENSE",
+      "dest": "freebsd/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:freetype",
+    "name": "FreeType 2 (2.10.1 in 5.15.2; 2.13.3 in 5.15.19) incl. BDF and PCF drivers",
+    "license": "(FTL OR GPL-2.0-or-later) AND MIT",
+    "binaries": [
+     "qwindows",
+     "qminimal",
+     "qoffscreen",
+     "qcocoa"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/LICENSE.txt",
+      "dest": "freetype/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/BDF-LICENSE.txt",
+      "dest": "freetype/BDF-LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/PCF-LICENSE.txt",
+      "dest": "freetype/PCF-LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:harfbuzz-old",
+    "name": "HarfBuzz (old, Qt 4 era)",
+    "license": "MIT-Modern-Variant",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/harfbuzz/COPYING",
+      "dest": "harfbuzz/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/harfbuzz/qt_attribution.json",
+      "dest": "harfbuzz/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:harfbuzz-ng",
+    "name": "HarfBuzz-NG (1.7.4 in 5.15.2; 11.1.0 in 5.15.19)",
+    "license": "MIT-Modern-Variant",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/harfbuzz-ng/COPYING",
+      "dest": "harfbuzz-ng/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:icc",
+    "name": "sRGB color profile (sRGB2014.icc)",
+    "license": "LicenseRef-ICC",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/icc/LICENSE.txt",
+      "dest": "icc/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:libjpeg",
+    "name": "libjpeg-turbo (2.0.5 in 5.15.2; 3.1.0 in 5.15.19)",
+    "license": "IJG AND BSD-3-Clause",
+    "binaries": [
+     "qjpeg"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/libjpeg/LICENSE",
+      "dest": "libjpeg/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/libjpeg/src/README.ijg",
+      "dest": "libjpeg/README.ijg"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:libjpeg-macos",
+    "name": "libjpeg-turbo (2.0.5 in 5.15.2; 3.1.0 in 5.15.19)",
+    "license": "IJG AND BSD-3-Clause",
+    "binaries": [
+     "qjpeg"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/libjpeg/LICENSE",
+      "dest": "libjpeg/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/libjpeg/README.ijg",
+      "dest": "libjpeg/README.ijg"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:libpng",
+    "name": "libpng (1.6.37 in 5.15.2; 1.6.47 in 5.15.19)",
+    "license": "Libpng AND libpng-2.0",
+    "binaries": [
+     "QtGui",
+     "qwindows",
+     "qminimal",
+     "qoffscreen",
+     "qcocoa"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/libpng/LICENSE",
+      "dest": "libpng/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:md4",
+    "name": "MD4 (Solar Designer)",
+    "license": "LicenseRef-PublicDomain",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/md4/md4.cpp",
+      "dest": "md4/md4.cpp"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:md5",
+    "name": "MD5 (Colin Plumb)",
+    "license": "LicenseRef-PublicDomain",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/md5/md5.cpp",
+      "dest": "md5/md5.cpp"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:sha1",
+    "name": "SHA-1 (based on Dominik Reichl's public domain code)",
+    "license": "LicenseRef-PublicDomain",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/sha1/sha1.cpp",
+      "dest": "sha1/sha1.cpp"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:md4c",
+    "name": "MD4C (0.4.3 in 5.15.2; 0.5.2 in 5.15.19)",
+    "license": "MIT",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/md4c/LICENSE.md",
+      "dest": "md4c/LICENSE.md"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:pcre2",
+    "name": "PCRE2 (10.35 in 5.15.2; 10.45 in 5.15.19)",
+    "license": "BSD-3-Clause WITH PCRE2-exception",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/pcre2/LICENCE",
+      "dest": "pcre2/LICENCE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:pcre2-macos",
+    "name": "PCRE2 (10.35 in 5.15.2; 10.45 in 5.15.19)",
+    "license": "BSD-3-Clause WITH PCRE2-exception",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/pcre2/LICENCE.md",
+      "dest": "pcre2/LICENCE.md"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:pcre2-sljit",
+    "name": "PCRE2 SLJIT (JIT compiler)",
+    "license": "BSD-2-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/pcre2/LICENCE-SLJIT",
+      "dest": "pcre2/LICENCE-SLJIT"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:rfc6234",
+    "name": "RFC 6234 SHA-224/256/384/512",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/rfc6234/LICENSE",
+      "dest": "rfc6234/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:sha3",
+    "name": "SHA-3 Keccak 3.2 and brg_endian",
+    "license": "CC0-1.0 AND Brian-Gladman-2-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/sha3/CC0_LICENSE",
+      "dest": "sha3/CC0_LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/sha3/BRG_ENDIAN_LICENSE",
+      "dest": "sha3/BRG_ENDIAN_LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:tinycbor",
+    "name": "TinyCBOR (0.6+patches / 0.6.1)",
+    "license": "MIT",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/tinycbor/LICENSE",
+      "dest": "tinycbor/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:wintab",
+    "name": "Wintab API headers",
+    "license": "LicenseRef-LCS-Telegraphics",
+    "binaries": [
+     "qwindows"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/wintab/LICENSE.txt",
+      "dest": "wintab/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/wintab/qt_attribution.json",
+      "dest": "wintab/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:zlib",
+    "name": "zlib (1.2.11 in 5.15.2; 1.3.1 in 5.15.19)",
+    "license": "Zlib",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/zlib/LICENSE",
+      "dest": "zlib/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:codecs",
+    "name": "Text codecs Big5/Big5-HKSCS, EUC-JP, EUC-KR, JIS, Shift-JIS, TSCII, GBK",
+    "license": "BSD-2-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/codecs/QBIG5CODEC_LICENSE.txt",
+      "dest": "codecs/QBIG5CODEC_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/codecs/QEUCJPCODEC_LICENSE.txt",
+      "dest": "codecs/QEUCJPCODEC_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/codecs/QEUCKRCODEC_LICENSE.txt",
+      "dest": "codecs/QEUCKRCODEC_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/codecs/QJISCODEC_LICENSE.txt",
+      "dest": "codecs/QJISCODEC_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/codecs/QSJISCODEC_LICENSE.txt",
+      "dest": "codecs/QSJISCODEC_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/codecs/QTSCIICODEC_LICENSE.txt",
+      "dest": "codecs/QTSCIICODEC_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/codecs/QBKCODEC_LICENSE.txt",
+      "dest": "codecs/QBKCODEC_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:psl",
+    "name": "Public Suffix List",
+    "license": "MPL-2.0",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/io/PSL-LICENSE.txt",
+      "dest": "psl/PSL-LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:qeventdispatcher_cf",
+    "name": "QEventDispatcher on macOS",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/kernel/QEVENTDISPATCHER_CF_LICENSE.txt",
+      "dest": "qeventdispatcher_cf/QEVENTDISPATCHER_CF_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:unicode",
+    "name": "Unicode Character Database and CLDR data",
+    "license": "Unicode-DFS-2016",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/corelib/text/UNICODE_LICENSE.txt",
+      "dest": "unicode/UNICODE_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:libdbus-1-headers",
+    "name": "libdbus-1 headers (dbus_minimal_p.h)",
+    "license": "AFL-2.1 OR GPL-2.0-or-later",
+    "binaries": [
+     "QtDBus"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/dbus/LIBDBUS-1-LICENSE.txt",
+      "dest": "dbus/LIBDBUS-1-LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:opengl-headers",
+    "name": "OpenGL and OpenGL ES 2 extension headers (Khronos)",
+    "license": "MIT",
+    "binaries": [
+     "QtGui",
+     "qwindows"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/gui/opengl/KHRONOS_LICENSE.txt",
+      "dest": "opengl/KHRONOS_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:grayraster",
+    "name": "Anti-aliasing rasterizer from FreeType 2 (qgrayraster.c)",
+    "license": "FTL OR GPL-2.0-or-later",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/docs/LICENSE.TXT",
+      "dest": "grayraster/LICENSE.TXT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/docs/FTL.TXT",
+      "dest": "grayraster/FTL.TXT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/docs/GPLv2.TXT",
+      "dest": "grayraster/GPLv2.TXT"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:grayraster-macos",
+    "name": "Anti-aliasing rasterizer from FreeType 2 (qgrayraster.c)",
+    "license": "FTL OR GPL-2.0-or-later",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/LICENSE.txt",
+      "dest": "grayraster/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/docs/FTL.TXT",
+      "dest": "grayraster/FTL.TXT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/freetype/docs/GPLv2.TXT",
+      "dest": "grayraster/GPLv2.TXT"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:smooth-scaling-algorithm",
+    "name": "Smooth Scaling Algorithm (qimagescale.cpp, Imlib2)",
+    "license": "BSD-2-Clause AND Imlib2",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/gui/painting/QIMAGETRANSFORM_LICENSE.txt",
+      "dest": "qimagescale/QIMAGETRANSFORM_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:webgradients",
+    "name": "WebGradients",
+    "license": "MIT",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/gui/painting/WEBGRADIENTS_LICENSE.txt",
+      "dest": "webgradients/WEBGRADIENTS_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:xserverhelper",
+    "name": "X Server helper (qregion.cpp)",
+    "license": "X11 AND HPND",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/gui/painting/XCONSORTIUM_LICENSE.txt",
+      "dest": "xserverhelper/XCONSORTIUM_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:aglfn",
+    "name": "Adobe Glyph List For New Fonts 1.7",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/gui/text/AGLFN_LICENSE.txt",
+      "dest": "aglfn/AGLFN_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/gui/text/qt_attribution.json",
+      "dest": "aglfn/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:vulkan-xml-spec",
+    "name": "Vulkan API Registry (vk.xml 1.0.39, generated QVulkanFunctions)",
+    "license": "MIT",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/gui/vulkan/KHRONOS_LICENSE.txt",
+      "dest": "vulkan/KHRONOS_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:VulkanMemoryAllocator",
+    "name": "Vulkan Memory Allocator 2.2.0",
+    "license": "MIT",
+    "binaries": [
+     "QtGui"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/3rdparty/VulkanMemoryAllocator/LICENSE.txt",
+      "dest": "VulkanMemoryAllocator/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:cocoa-platform-plugin",
+    "name": "Cocoa platform plugin (Apple-derived code)",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "qcocoa"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/plugins/platforms/cocoa/COCOA_LICENSE.txt",
+      "dest": "cocoa/COCOA_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:valgrind",
+    "name": "Valgrind headers (valgrind_p.h, callgrind_p.h) 3.14.0",
+    "license": "bzip2-1.0.6",
+    "binaries": [
+     "QtTest"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/testlib/3rdparty/VALGRIND_LICENSE.txt",
+      "dest": "testlib/VALGRIND_LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:cycle",
+    "name": "Cycle (cycle_p.h tick counter, FFTW)",
+    "license": "MIT",
+    "binaries": [
+     "QtTest"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/testlib/3rdparty/CYCLE_LICENSE.txt",
+      "dest": "testlib/CYCLE_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtbase/{tag}/src/testlib/3rdparty/qt_attribution.json",
+      "dest": "testlib/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:mime-database-freedesktop",
+    "name": "freedesktop.org shared-mime-info 1.10 MIME database (freedesktop.org.xml)",
+    "license": "GPL-2.0-or-later",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/xdg/shared-mime-info/-/raw/Release-1-10/COPYING",
+      "dest": "shared-mime-info/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtbase:tika-mimetypes",
+    "name": "Apache Tika MimeType Definitions (commit 019041117149667bc4d18fabf222a0670d407959)",
+    "license": "Apache-2.0 AND OGL-UK-3.0",
+    "binaries": [
+     "QtCore"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/apache/tika/019041117149667bc4d18fabf222a0670d407959/LICENSE.txt",
+      "dest": "tika-mimetypes/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/apache/tika/019041117149667bc4d18fabf222a0670d407959/NOTICE.txt",
+      "dest": "tika-mimetypes/NOTICE.txt"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtdeclarative:masm",
+    "name": "JavaScriptCore Macro Assembler (masm, with YARR and WTF parts)",
+    "license": "BSD-2-Clause",
+    "binaries": [
+     "QtQml"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/LICENSE",
+      "dest": "masm/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/qt_attribution.json",
+      "dest": "masm/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtdeclarative:masm-bsd3-headers",
+    "name": "masm WTF headers under 3-clause BSD (Apple, Google)",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "QtQml"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/wtf/ASCIICType.h",
+      "dest": "masm/wtf/ASCIICType.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/wtf/Atomics.h",
+      "dest": "masm/wtf/Atomics.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/wtf/Locker.h",
+      "dest": "masm/wtf/Locker.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/wtf/SegmentedVector.h",
+      "dest": "masm/wtf/SegmentedVector.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/wtf/DynamicAnnotations.h",
+      "dest": "masm/wtf/DynamicAnnotations.h"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtdeclarative:masm-extra-holders",
+    "name": "masm BSD-2 headers whose holders Qt's attribution omits (Yusuke Suzuki; Renata Hodovan)",
+    "license": "BSD-2-Clause",
+    "binaries": [
+     "QtQml"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/yarr/YarrErrorCode.h",
+      "dest": "masm/yarr/YarrErrorCode.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/src/3rdparty/masm/stubs/runtime/RegExpKey.h",
+      "dest": "masm/stubs/runtime/RegExpKey.h"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtsvg:xsvg",
+    "name": "XSVG (arc-handling code in qsvghandler.cpp)",
+    "license": "HPND-sell-variant",
+    "binaries": [
+     "QtSvg"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtsvg/{tag}/src/svg/XSVG_LICENSE.txt",
+      "dest": "xsvg/XSVG_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtsvg/{tag}/src/svg/qt_attribution.json",
+      "dest": "xsvg/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:libtiff",
+    "name": "TIFF Software Distribution (libtiff 4.1.0), bundled",
+    "license": "libtiff",
+    "binaries": [
+     "qtiff"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/COPYRIGHT",
+      "dest": "libtiff/COPYRIGHT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/qt_attribution.json",
+      "dest": "libtiff/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:libtiff-file-notices",
+    "name": "libtiff 4.1.0 per-file notices (Larson/SGI, Pixar, UC Berkeley LZW)",
+    "license": "libtiff AND BSD-4.3TAHOE",
+    "binaries": [
+     "qtiff"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/libtiff/tif_luv.c",
+      "dest": "libtiff/tif_luv.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/libtiff/tif_pixarlog.c",
+      "dest": "libtiff/tif_pixarlog.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/libtiff/tif_lzw.c",
+      "dest": "libtiff/tif_lzw.c",
+      "keep": "all"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:libtiff-macos",
+    "name": "TIFF Software Distribution (libtiff 4.7.0), bundled in Qt 5.15.19",
+    "license": "libtiff",
+    "binaries": [
+     "qtiff"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/COPYRIGHT",
+      "dest": "libtiff/COPYRIGHT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/qt_attribution.json",
+      "dest": "libtiff/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:libtiff-file-notices-macos",
+    "name": "libtiff 4.7.0 per-file notices (Larson/SGI, Pixar, Leffler/SGI/Even Rouault + UC Berkeley LZW)",
+    "license": "libtiff AND BSD-4.3TAHOE",
+    "binaries": [
+     "qtiff"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/libtiff/tif_luv.c",
+      "dest": "libtiff/tif_luv.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/libtiff/tif_pixarlog.c",
+      "dest": "libtiff/tif_pixarlog.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/libtiff/tif_lzw.c",
+      "dest": "libtiff/tif_lzw.c",
+      "keep": "all"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:libtiff-hash-set",
+    "name": "libtiff tif_hash_set.c (Even Rouault), libtiff 4.7.0 only",
+    "license": "MIT",
+    "binaries": [
+     "qtiff"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libtiff/libtiff/tif_hash_set.c",
+      "dest": "libtiff/tif_hash_set.c"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:libwebp",
+    "name": "WebP (libwebp 1.1.0), bundled",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "qwebp"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/COPYING",
+      "dest": "libwebp/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/PATENTS",
+      "dest": "libwebp/PATENTS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/AUTHORS",
+      "dest": "libwebp/AUTHORS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/qt_attribution.json",
+      "dest": "libwebp/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:libwebp-macos",
+    "name": "WebP (libwebp 1.5.0, incl. sharpyuv), bundled in Qt 5.15.19",
+    "license": "BSD-3-Clause",
+    "binaries": [
+     "qwebp"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/COPYING",
+      "dest": "libwebp/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/PATENTS",
+      "dest": "libwebp/PATENTS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/AUTHORS",
+      "dest": "libwebp/AUTHORS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/src/3rdparty/libwebp/qt_attribution.json",
+      "dest": "libwebp/qt_attribution.json"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtdeclarative:own-licenses",
+    "name": "Qt Declarative module licenses",
+    "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+    "binaries": [
+     "QtQml",
+     "QtQmlModels",
+     "QtQuick"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/LICENSE.LGPL3",
+      "dest": "qtdeclarative/LICENSE.LGPL3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/LICENSE.GPL2",
+      "dest": "qtdeclarative/LICENSE.GPL2"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtdeclarative/{tag}/LICENSE.GPL3",
+      "dest": "qtdeclarative/LICENSE.GPL3"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtsvg:own-licenses",
+    "name": "Qt SVG module licenses",
+    "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+    "binaries": [
+     "QtSvg",
+     "qsvg",
+     "qsvgicon"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtsvg/{tag}/LICENSE.LGPL3",
+      "dest": "qtsvg/LICENSE.LGPL3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtsvg/{tag}/LICENSE.GPL2",
+      "dest": "qtsvg/LICENSE.GPL2"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtsvg/{tag}/LICENSE.GPL3",
+      "dest": "qtsvg/LICENSE.GPL3"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtimageformats:own-licenses",
+    "name": "Qt Image Formats module licenses",
+    "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+    "binaries": [
+     "qicns",
+     "qtga",
+     "qtiff",
+     "qwbmp",
+     "qwebp",
+     "qmacheif",
+     "qmacjp2"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/LICENSE.LGPL3",
+      "dest": "qtimageformats/LICENSE.LGPL3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/LICENSE.GPL2",
+      "dest": "qtimageformats/LICENSE.GPL2"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtimageformats/{tag}/LICENSE.GPL3",
+      "dest": "qtimageformats/LICENSE.GPL3"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtwebsockets:own-licenses",
+    "name": "Qt WebSockets module licenses",
+    "license": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only",
+    "binaries": [
+     "QtWebSockets"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtwebsockets/{tag}/LICENSE.LGPL3",
+      "dest": "qtwebsockets/LICENSE.LGPL3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtwebsockets/{tag}/LICENSE.GPL2",
+      "dest": "qtwebsockets/LICENSE.GPL2"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtwebsockets/{tag}/LICENSE.GPL3",
+      "dest": "qtwebsockets/LICENSE.GPL3"
+     }
+    ]
+   },
+   {
+    "key": "qt:qtwebglplugin:own-licenses",
+    "name": "Qt WebGL streaming plugin license (GPL only)",
+    "license": "GPL-3.0-only",
+    "binaries": [
+     "qwebgl"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/qt/qtwebglplugin/{tag}/LICENSE.GPL3",
+      "dest": "qtwebglplugin/LICENSE.GPL3"
+     }
+    ]
+   },
+   {
+    "key": "qt:opengl32sw:mesa",
+    "name": "Mesa 3D (llvmpipe/softpipe, WGL state tracker) 12.0.0-rc2",
+    "license": "MIT",
+    "binaries": [
+     "opengl32sw"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-12.0.0-rc2/docs/license.html",
+      "dest": "mesa/license.html"
+     }
+    ]
+   },
+   {
+    "key": "qt:opengl32sw:khronos-headers",
+    "name": "Khronos OpenGL extension headers used by Mesa (wglext.h; glext.h has the same text)",
+    "license": "LicenseRef-Khronos-MIT-Materials",
+    "binaries": [
+     "opengl32sw"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-12.0.0-rc2/include/GL/wglext.h",
+      "dest": "mesa/GL/wglext.h"
+     }
+    ]
+   },
+   {
+    "key": "qt:opengl32sw:c11-threads",
+    "name": "C11 threads.h emulation (yohhoy) in Mesa",
+    "license": "BSL-1.0",
+    "binaries": [
+     "opengl32sw"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-12.0.0-rc2/include/c11/threads.h",
+      "dest": "mesa/c11/threads.h"
+     }
+    ]
+   },
+   {
+    "key": "qt:opengl32sw:llvm",
+    "name": "LLVM 3.6.2 (statically linked in opengl32sw.dll)",
+    "license": "NCSA AND Spencer-94 AND BSD-3-Clause AND ISC",
+    "binaries": [
+     "opengl32sw"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/LICENSE.TXT",
+      "dest": "llvm/LICENSE.TXT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/lib/Support/COPYRIGHT.regex",
+      "dest": "llvm/COPYRIGHT.regex"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/lib/Support/regstrlcpy.c",
+      "dest": "llvm/regstrlcpy.c"
+     }
+    ]
+   }
+  ]
+ },
+ "python": {
+  "parts": [
+   {
+    "key": "python:license.rst",
+    "name": "CPython Doc/license.rst (history, PSF license, incorporated software)",
+    "license": "PSF-2.0",
+    "versions": [
+     "*"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/python/cpython/v{version}/Doc/license.rst",
+      "dest": "license.rst"
+     }
+    ]
+   },
+   {
+    "key": "python:expat",
+    "name": "Expat (pyexpat, bundled copy)",
+    "license": "MIT",
+    "versions": [
+     "*"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/python/cpython/v{version}/Modules/expat/COPYING",
+      "dest": "expat/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "python:hacl-star",
+    "name": "HACL* (Modules/_hacl: MD5/SHA1/SHA2/SHA3 builtins of hashlib)",
+    "license": "MIT",
+    "versions": [
+     ">=3.12"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/hacl-star/hacl-star/bb3d0dc8d9d15a5cd51094d5b69e70aa09005ff0/dist/LICENSE.txt",
+      "dest": "hacl-star/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "python:karamel",
+    "name": "KaRaMeL krmllib headers (Modules/_hacl/include/krml, compiled into the HACL* hash modules)",
+    "license": "Apache-2.0",
+    "versions": [
+     ">=3.12"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/FStarLang/karamel/6bd5918c7c518adbb973f75f23cdd0900acb7526/LICENSE-APACHE",
+      "dest": "karamel/LICENSE-APACHE"
+     }
+    ]
+   }
+  ]
+ },
+ "scipy": {
+  "versions": [
+   "1.18.1"
+  ],
+  "bundled_list": "https://raw.githubusercontent.com/scipy/scipy/v{version}/LICENSES_bundled.txt",
+  "parts": [
+   {
+    "key": "scipy:fast_matrix_market",
+    "name": "fast_matrix_market",
+    "license": "BSD-2-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/LICENSE.txt",
+      "dest": "fast_matrix_market/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:pystreambuf",
+    "name": "pystreambuf (cctbx python_streambuf)",
+    "license": "BSD-3-Clause-LBNL",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/src/pystreambuf.h",
+      "dest": "pystreambuf/pystreambuf.h"
+     }
+    ]
+   },
+   {
+    "key": "scipy:fast_float",
+    "name": "fast_float",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/fast_matrix_market/dependencies/fast_float/LICENSE-MIT",
+      "dest": "fast_float/LICENSE-MIT"
+     }
+    ]
+   },
+   {
+    "key": "scipy:ryu",
+    "name": "Ryu",
+    "license": "BSL-1.0",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/fast_matrix_market/dependencies/ryu/LICENSE-Boost",
+      "dest": "ryu/LICENSE-Boost"
+     }
+    ]
+   },
+   {
+    "key": "scipy:lbfgsb",
+    "name": "L-BFGS-B (C translation)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.17.1/scipy/optimize/__lbfgsb.c",
+      "dest": "lbfgsb/__lbfgsb.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.14.1/scipy/optimize/lbfgsb_src/README",
+      "dest": "lbfgsb/README"
+     }
+    ]
+   },
+   {
+    "key": "scipy:superlu",
+    "name": "SuperLU",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_dsolve/SuperLU/License.txt",
+      "dest": "superlu/License.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:arpack",
+    "name": "ARPACK (C translation 'arnaud')",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_eigen/arpack/arnaud/ARPACK_LICENSE.txt",
+      "dest": "arpack/ARPACK_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_eigen/arpack/arnaud/LICENSE",
+      "dest": "arpack/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:qhull",
+    "name": "Qhull",
+    "license": "Qhull",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/subprojects/qhull_r/libqhull_r/COPYING.txt",
+      "dest": "qhull/COPYING.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:xsf",
+    "name": "xsf (special functions; includes Cephes, Faddeeva, qd, mdspan)",
+    "license": "BSD-3-Clause AND MIT AND BSD-3-Clause-LBNL AND Apache-2.0 WITH LLVM-exception",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/xsf/f7b85f505a94fd398024478d2e747b01dd2d7a6d/LICENSE",
+      "dest": "xsf/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/scipy/xsf/f7b85f505a94fd398024478d2e747b01dd2d7a6d/LICENSES_bundled.txt",
+      "dest": "xsf/LICENSES_bundled.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:xsf-mdspan",
+    "name": "Kokkos mdspan (in xsf)",
+    "license": "Apache-2.0 WITH LLVM-exception",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/kokkos/mdspan/mdspan-0.6.0/LICENSE",
+      "dest": "mdspan/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:pyduccfft",
+    "name": "pyduccfft",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/fft/_duccfft/LICENSE.md",
+      "dest": "pyduccfft/LICENSE.md"
+     }
+    ]
+   },
+   {
+    "key": "scipy:ducc0",
+    "name": "ducc0 (FFT subset)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/subprojects/duccfft/LICENSE.md",
+      "dest": "ducc0/LICENSE.md"
+     }
+    ]
+   },
+   {
+    "key": "scipy:uarray",
+    "name": "uarray",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/_lib/_uarray/LICENSE",
+      "dest": "uarray/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:pybind11",
+    "name": "pybind11 (headers compiled into C++ extensions)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/pybind/pybind11/v3.0.4/LICENSE",
+      "dest": "pybind11/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:highs",
+    "name": "HiGHS 1.12.0 (incl. IPX, BASICLU, cuPDLP-C CPU code)",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/HiGHs/4f96ee8f40b2d3a46e00d6137d5eb31044680776/LICENSE.txt",
+      "dest": "highs/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:highs-pdqsort",
+    "name": "pdqsort (vendored in HiGHS)",
+    "license": "Zlib",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/HiGHs/4f96ee8f40b2d3a46e00d6137d5eb31044680776/extern/pdqsort/license.txt",
+      "dest": "pdqsort/license.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:highs-filereaderlp",
+    "name": "filereaderlp (vendored in HiGHS)",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/HiGHs/4f96ee8f40b2d3a46e00d6137d5eb31044680776/extern/filereaderlp/LICENSE",
+      "dest": "filereaderlp/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:boost_math",
+    "name": "Boost.Math",
+    "license": "BSL-1.0",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/boostorg/math/c114cf4a6ae958ce87ed6db4d55c1db4ec0a9c74/LICENSE",
+      "dest": "boost_math/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:biasedurn",
+    "name": "BiasedUrn (Agner Fog)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/stats/biasedurn/license.txt",
+      "dest": "biasedurn/license.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:unuran",
+    "name": "UNU.RAN",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/unuran/7e2344e93eb688acc430393c12228419fa130b9b/license.txt",
+      "dest": "unuran/license.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:numpy-logfactorial",
+    "name": "NumPy random code (logfactorial, distributions)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/stats/libnpyrandom/logfactorial.h",
+      "dest": "numpy_logfactorial/logfactorial.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/stats/libnpyrandom/logfactorial.c",
+      "dest": "numpy_logfactorial/logfactorial.c"
+     }
+    ]
+   },
+   {
+    "key": "scipy:array_api_compat",
+    "name": "array-api-compat",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/data-apis/array-api-compat/145bd7d3f41d0cf98f0a7f35ba7e255874dec948/LICENSE",
+      "dest": "array_api_compat/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:array_api_extra",
+    "name": "array-api-extra",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/data-apis/array-api-extra/02afc63f8133caad1bf8991eefffb1f8d13ca700/LICENSE",
+      "dest": "array_api_extra/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:chebfun",
+    "name": "Chebfun (AAA barycentric rational)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/interpolate/_bary_rational.py",
+      "dest": "chebfun/_bary_rational.py"
+     }
+    ]
+   },
+   {
+    "key": "scipy:lebedev",
+    "name": "getLebedevSphere",
+    "license": "BSD-2-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/integrate/_lebedev.py",
+      "dest": "getLebedevSphere/_lebedev.py"
+     }
+    ]
+   },
+   {
+    "key": "scipy:prima",
+    "name": "PRIMA (pyprima)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/subprojects/pyprima/pyprima/LICENCE.txt",
+      "dest": "prima/LICENCE.txt"
+     }
+    ]
+   },
+   {
+    "key": "scipy:packaging_version",
+    "name": "packaging.version",
+    "license": "BSD-2-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/_external/packaging_version/src/LICENSE.BSD",
+      "dest": "packaging_version/LICENSE.BSD"
+     }
+    ]
+   },
+   {
+    "key": "scipy:cobyqa",
+    "name": "COBYQA (not listed in LICENSES_bundled)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/cobyqa/cobyqa/69b7177b9febb9178a5f7a9d61200407f1f77d25/LICENSE",
+      "dest": "cobyqa/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:dop",
+    "name": "DOP853/DOPRI5 C translation (Hairer & Wanner; not listed)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/integrate/src/LICENSE_DOP",
+      "dest": "dop/LICENSE_DOP"
+     }
+    ]
+   },
+   {
+    "key": "scipy:tnc",
+    "name": "TNC (Jean-Sebastien Roy; not listed)",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/optimize/tnc/LICENSE",
+      "dest": "tnc/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:direct",
+    "name": "DIRECT (NCSU / S. G. Johnson; not listed)",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/optimize/_direct/COPYING",
+      "dest": "direct/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "scipy:trlib",
+    "name": "trlib (Felix Lenders; not listed)",
+    "license": "MIT",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/optimize/_trlib/trlib.h",
+      "dest": "trlib/trlib.h"
+     }
+    ]
+   },
+   {
+    "key": "scipy:propack",
+    "name": "PROPACK (C translation; not listed)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_propack/PROPACK/PROPACK_LICENSE.txt",
+      "dest": "propack/PROPACK_LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_propack/PROPACK/LICENSE",
+      "dest": "propack/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:pythran",
+    "name": "Pythran runtime headers (pythonic; not listed)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/serge-sans-paille/pythran/0.19.0/LICENSE",
+      "dest": "pythran/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "scipy:minpack",
+    "name": "MINPACK (C translation in scipy/optimize/src/minpack.c; not listed)",
+    "license": "Minpack",
+    "files": [
+     {
+      "url": "https://netlib.org/minpack/disclaimer",
+      "dest": "minpack/disclaimer"
+     }
+    ]
+   },
+   {
+    "key": "scipy:sobol-joe-kuo",
+    "name": "Joe-Kuo Sobol direction numbers (new-joe-kuo-6.21201; not listed)",
+    "license": "BSD-3-Clause",
+    "files": [
+     {
+      "url": "https://web.maths.unsw.edu.au/~fkuo/sobol/licence",
+      "dest": "sobol_joe_kuo/licence"
+     }
+    ]
+   }
+  ]
+ },
+ "ffmpeg": {
+  "no_text_options": [
+   "--arch=arm64",
+   "--cc=/usr/bin/clang",
+   "--disable-autodetect",
+   "--disable-indev=qtkit",
+   "--disable-indev=x11grab_xcb",
+   "--disable-w32threads",
+   "--enable-d3d11va",
+   "--enable-d3d12va",
+   "--enable-dxva2",
+   "--enable-ffplay",
+   "--enable-gpl",
+   "--enable-mediafoundation",
+   "--enable-neon",
+   "--enable-postproc",
+   "--enable-runtime-cpudetect",
+   "--enable-sdl2",
+   "--enable-static",
+   "--enable-version3",
+   "--enable-videotoolbox",
+   "--extra-cflags=-fno-stack-check",
+   "--pkg-config-flags=--static",
+   "--prefix=${SOURCE}"
+  ],
+  "macos_options_known": [
+   "--arch=arm64",
+   "--cc=/usr/bin/clang",
+   "--disable-indev=qtkit",
+   "--disable-indev=x11grab_xcb",
+   "--enable-ffplay",
+   "--enable-fontconfig",
+   "--enable-gpl",
+   "--enable-libaom",
+   "--enable-libass",
+   "--enable-libbluray",
+   "--enable-libfreetype",
+   "--enable-libharfbuzz",
+   "--enable-libkvazaar",
+   "--enable-libmp3lame",
+   "--enable-libopenjpeg",
+   "--enable-libopus",
+   "--enable-libsnappy",
+   "--enable-libsvtav1",
+   "--enable-libtheora",
+   "--enable-libvidstab",
+   "--enable-libvorbis",
+   "--enable-libvpx",
+   "--enable-libwebp",
+   "--enable-libx264",
+   "--enable-libx265",
+   "--enable-libzimg",
+   "--enable-neon",
+   "--enable-postproc",
+   "--enable-runtime-cpudetect",
+   "--extra-cflags=-fno-stack-check",
+   "--pkg-config-flags=--static",
+   "--prefix=${SOURCE}"
+  ],
+  "parts": [
+   {
+    "key": "ffmpeg:libx264",
+    "name": "x264",
+    "license": "GPL-2.0-or-later",
+    "options": [
+     "--enable-libx264"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://code.videolan.org/videolan/x264/-/raw/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/COPYING",
+      "dest": "libraries/x264/COPYING"
+     },
+     {
+      "url": "https://code.videolan.org/videolan/x264/-/raw/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/AUTHORS",
+      "dest": "libraries/x264/AUTHORS"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libx265",
+    "name": "x265 (incl. dynamicHDR10 with json11)",
+    "license": "GPL-2.0-or-later AND MIT",
+    "options": [
+     "--enable-libx265"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/Multicorewareinc/x265/116b87573ed0cec20b75ccacd5641bf06f6e57bd/COPYING",
+      "dest": "libraries/x265/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/Multicorewareinc/x265/116b87573ed0cec20b75ccacd5641bf06f6e57bd/source/dynamicHDR10/json11/LICENSE.txt",
+      "dest": "libraries/x265/source/dynamicHDR10/json11/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libxvid",
+    "name": "Xvid (xvidcore)",
+    "license": "GPL-2.0-or-later",
+    "options": [
+     "--enable-libxvid"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/m-ab-s/xvid/bcc05936282760d832ffe9cdd9ef68c7b1be4560/xvidcore/LICENSE",
+      "dest": "libraries/xvid/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/m-ab-s/xvid/bcc05936282760d832ffe9cdd9ef68c7b1be4560/xvidcore/AUTHORS",
+      "dest": "libraries/xvid/AUTHORS"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libaom",
+    "name": "libaom (AV1)",
+    "license": "BSD-2-Clause AND BSD-3-Clause AND MIT AND ISC",
+    "options": [
+     "--enable-libaom"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/LICENSE?format=TEXT",
+      "dest": "libraries/aom/LICENSE",
+      "decode": "base64"
+     },
+     {
+      "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/PATENTS?format=TEXT",
+      "dest": "libraries/aom/PATENTS",
+      "decode": "base64"
+     },
+     {
+      "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/AUTHORS?format=TEXT",
+      "dest": "libraries/aom/AUTHORS",
+      "decode": "base64"
+     },
+     {
+      "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/third_party/fastfeat/LICENSE?format=TEXT",
+      "dest": "libraries/aom/third_party/fastfeat/LICENSE",
+      "decode": "base64"
+     },
+     {
+      "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/third_party/vector/LICENSE?format=TEXT",
+      "dest": "libraries/aom/third_party/vector/LICENSE",
+      "decode": "base64"
+     },
+     {
+      "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/third_party/x86inc/LICENSE?format=TEXT",
+      "dest": "libraries/aom/third_party/x86inc/LICENSE",
+      "decode": "base64"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libopenjpeg",
+    "name": "OpenJPEG",
+    "license": "BSD-2-Clause",
+    "options": [
+     "--enable-libopenjpeg"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/uclouvain/openjpeg/v2.5.4/LICENSE",
+      "dest": "libraries/openjpeg/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvpx",
+    "name": "libvpx (VP8/VP9)",
+    "license": "BSD-3-Clause AND ISC",
+    "options": [
+     "--enable-libvpx"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/LICENSE",
+      "dest": "libraries/libvpx/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/PATENTS",
+      "dest": "libraries/libvpx/PATENTS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/AUTHORS",
+      "dest": "libraries/libvpx/AUTHORS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/third_party/x86inc/LICENSE",
+      "dest": "libraries/libvpx/third_party/x86inc/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libwebp",
+    "name": "libwebp (incl. sharpyuv)",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libwebp"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/COPYING",
+      "dest": "libraries/libwebp/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/PATENTS",
+      "dest": "libraries/libwebp/PATENTS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/AUTHORS",
+      "dest": "libraries/libwebp/AUTHORS"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvidstab",
+    "name": "vid.stab (Windows build, master after relicensing)",
+    "license": "LGPL-2.1-or-later",
+    "options": [
+     "--enable-libvidstab"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/georgmartius/vid.stab/e2445c4081658318223762a696eb1c645c2d7168/LICENSE",
+      "dest": "libraries/vid.stab/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/georgmartius/vid.stab/e2445c4081658318223762a696eb1c645c2d7168/COPYING.LESSER",
+      "dest": "libraries/vid.stab/COPYING.LESSER"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/georgmartius/vid.stab/e2445c4081658318223762a696eb1c645c2d7168/RELICENSE.md",
+      "dest": "libraries/vid.stab/RELICENSE.md"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvidstab-macos",
+    "name": "vid.stab (macOS build, pre-relicensing master assumed; incl. sse2neon)",
+    "license": "GPL-2.0-or-later AND MIT",
+    "options": [
+     "--enable-libvidstab"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/georgmartius/vid.stab/v1.1.2/LICENSE",
+      "dest": "libraries/vid.stab-1.1.2/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/DLTcollab/sse2neon/v1.6.0/LICENSE",
+      "dest": "libraries/vid.stab-1.1.2/sse2neon/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvmaf",
+    "name": "libvmaf (Netflix VMAF, incl. IQA, Xiph psnr_hvs, libsvm 3.24, x86inc, mkdirp, pdjson)",
+    "license": "BSD-2-Clause-Patent AND BSD-3-Clause AND BSD-2-Clause AND ISC AND MIT AND Unlicense",
+    "options": [
+     "--enable-libvmaf"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/LICENSE",
+      "dest": "libraries/vmaf/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/feature/iqa/iqa.h",
+      "dest": "libraries/vmaf/libvmaf/src/feature/iqa/iqa.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/feature/third_party/xiph/psnr_hvs.c",
+      "dest": "libraries/vmaf/libvmaf/src/feature/third_party/xiph/psnr_hvs.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/cjlin1/libsvm/v324/COPYRIGHT",
+      "dest": "libraries/vmaf/libsvm/COPYRIGHT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/ext/x86/x86inc.asm",
+      "dest": "libraries/vmaf/libvmaf/src/ext/x86/x86inc.asm"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/stephenmathieson/mkdirp.c/4587acadbc304080b247aa4b2fc0b3d6ba1fe979/Readme.md",
+      "dest": "libraries/vmaf/mkdirp/Readme.md"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/skeeto/pdjson/57eb2c440bed243665e35caf418100de0a2c1b3d/UNLICENSE",
+      "dest": "libraries/vmaf/pdjson/UNLICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libzimg",
+    "name": "zimg (+ graphengine submodule)",
+    "license": "WTFPL",
+    "options": [
+     "--enable-libzimg"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/sekrit-twc/zimg/67e0603271c080e22c8429856dd4a8a56587e61e/COPYING",
+      "dest": "libraries/zimg/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/sekrit-twc/graphengine/cb5b2ce13384ec2491f0c37256ea210034799f69/COPYING",
+      "dest": "libraries/zimg/graphengine/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libgme",
+    "name": "Game Music Emu (libgme)",
+    "license": "LGPL-2.1-or-later AND MIT",
+    "options": [
+     "--enable-libgme"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/libgme/game-music-emu/0.6.5/license.txt",
+      "dest": "libraries/gme/license.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/libgme/game-music-emu/0.6.5/gme/ext/LICENSE",
+      "dest": "libraries/gme/ext/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libopenmpt",
+    "name": "libopenmpt 0.6 branch (+ bundled miniz, minimp3, stb_vorbis)",
+    "license": "BSD-3-Clause AND MIT AND CC0-1.0 AND (MIT OR Unlicense)",
+    "options": [
+     "--enable-libopenmpt"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/OpenMPT/openmpt/6c0a06bc2a3b9588503fc627aad3a47ecdc6d0d0/LICENSE",
+      "dest": "libraries/libopenmpt/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/OpenMPT/openmpt/6c0a06bc2a3b9588503fc627aad3a47ecdc6d0d0/include/miniz/LICENSE",
+      "dest": "libraries/libopenmpt/include/miniz/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/OpenMPT/openmpt/6c0a06bc2a3b9588503fc627aad3a47ecdc6d0d0/include/minimp3/LICENSE",
+      "dest": "libraries/libopenmpt/include/minimp3/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/nothings/stb/5a0bb8b1c1b1ca3f4e2485f4114c1c8ea021b781/LICENSE",
+      "dest": "libraries/libopenmpt/include/stb_vorbis/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libopencore-amr",
+    "name": "opencore-amr (AMR-NB/AMR-WB)",
+    "license": "Apache-2.0",
+    "options": [
+     "--enable-libopencore-amrnb",
+     "--enable-libopencore-amrwb"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://sourceforge.net/p/opencore-amr/code/ci/7dba8c32238418ce0b316a852b2224df586ca896/tree/LICENSE?format=raw",
+      "dest": "libraries/opencore-amr/LICENSE"
+     },
+     {
+      "url": "https://sourceforge.net/p/opencore-amr/code/ci/7dba8c32238418ce0b316a852b2224df586ca896/tree/opencore/NOTICE?format=raw",
+      "dest": "libraries/opencore-amr/opencore/NOTICE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvo-amrwbenc",
+    "name": "VisualOn AMR-WB encoder (vo-amrwbenc)",
+    "license": "Apache-2.0",
+    "options": [
+     "--enable-libvo-amrwbenc"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://sourceforge.net/p/opencore-amr/vo-amrwbenc/ci/884dd247dbeb6b2bd2cd3291c4872de95700291f/tree/COPYING?format=raw",
+      "dest": "libraries/vo-amrwbenc/COPYING"
+     },
+     {
+      "url": "https://sourceforge.net/p/opencore-amr/vo-amrwbenc/ci/884dd247dbeb6b2bd2cd3291c4872de95700291f/tree/NOTICE?format=raw",
+      "dest": "libraries/vo-amrwbenc/NOTICE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libmp3lame",
+    "name": "LAME (libmp3lame, incl. mpglib decoder)",
+    "license": "LGPL-2.0-or-later",
+    "options": [
+     "--enable-libmp3lame"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://svn.code.sf.net/p/lame/svn/tags/RELEASE__3_100/lame/COPYING",
+      "dest": "libraries/lame/COPYING"
+     },
+     {
+      "url": "https://svn.code.sf.net/p/lame/svn/tags/RELEASE__3_100/lame/LICENSE",
+      "dest": "libraries/lame/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libtheora",
+    "name": "libtheora",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libtheora"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.xiph.org/xiph/theora/-/raw/v1.2.0/COPYING",
+      "dest": "libraries/theora/COPYING"
+     },
+     {
+      "url": "https://gitlab.xiph.org/xiph/theora/-/raw/v1.2.0/LICENSE",
+      "dest": "libraries/theora/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libgsm",
+    "name": "libgsm (GSM 06.10)",
+    "license": "TU-Berlin-2.0",
+    "options": [
+     "--enable-libgsm"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://android.googlesource.com/platform/external/libgsm/+/8ec969cea971fe25ff2d3933a5a9f8504f8e86c9/COPYRIGHT?format=TEXT",
+      "dest": "libraries/gsm/COPYRIGHT",
+      "decode": "base64"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libopus",
+    "name": "Opus",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libopus"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/xiph/opus/503d81b138d76621aae4b12786e90de48aa8db3a/COPYING",
+      "dest": "libraries/opus/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/xiph/opus/503d81b138d76621aae4b12786e90de48aa8db3a/AUTHORS",
+      "dest": "libraries/opus/AUTHORS"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/xiph/opus/503d81b138d76621aae4b12786e90de48aa8db3a/LICENSE_PLEASE_READ.txt",
+      "dest": "libraries/opus/LICENSE_PLEASE_READ.txt"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libspeex",
+    "name": "Speex",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libspeex"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/xiph/speex/a1b872e6704cc5825750098ce0e0c0b4aacaef4d/COPYING",
+      "dest": "libraries/speex/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/xiph/speex/a1b872e6704cc5825750098ce0e0c0b4aacaef4d/AUTHORS",
+      "dest": "libraries/speex/AUTHORS"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvorbis",
+    "name": "libvorbis",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libvorbis"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/xiph/vorbis/1b75110b5a2754ba1931d82dd83cb822b266a21d/COPYING",
+      "dest": "libraries/vorbis/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/xiph/vorbis/1b75110b5a2754ba1931d82dd83cb822b266a21d/AUTHORS",
+      "dest": "libraries/vorbis/AUTHORS"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libogg",
+    "name": "libogg",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libvorbis",
+     "--enable-libtheora"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/xiph/ogg/06a5e0262cdc28aa4ae6797627a783b5010440f0/COPYING",
+      "dest": "libraries/ogg/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/xiph/ogg/06a5e0262cdc28aa4ae6797627a783b5010440f0/AUTHORS",
+      "dest": "libraries/ogg/AUTHORS"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:librubberband",
+    "name": "Rubber Band Library",
+    "license": "GPL-2.0-or-later",
+    "options": [
+     "--enable-librubberband"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/breakfastquay/rubberband/e4296ac80b1170018a110bc326fd0d45a0eb27d6/COPYING",
+      "dest": "libraries/rubberband/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libgomp",
+    "name": "GCC OpenMP runtime (libgomp), pulled in by vid.stab",
+    "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+    "options": [
+     "--enable-libvidstab"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0/COPYING.RUNTIME",
+      "dest": "libraries/gcc-libgomp/COPYING.RUNTIME"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libsvtav1",
+    "name": "SVT-AV1",
+    "license": "BSD-3-Clause-Clear AND BSD-2-Clause AND BSD-3-Clause AND MIT",
+    "options": [
+     "--enable-libsvtav1"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/v4.2.0/LICENSE.md",
+      "dest": "libraries/svt-av1/LICENSE.md"
+     },
+     {
+      "url": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/v4.2.0/LICENSE-BSD2.md",
+      "dest": "libraries/svt-av1/LICENSE-BSD2.md"
+     },
+     {
+      "url": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/v4.2.0/PATENTS.md",
+      "dest": "libraries/svt-av1/PATENTS.md"
+     },
+     {
+      "url": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/v4.2.0/third_party/fastfeat/LICENSE",
+      "dest": "libraries/svt-av1/third_party/fastfeat/LICENSE"
+     },
+     {
+      "url": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/raw/v4.2.0/third_party/safestringlib/LICENSE",
+      "dest": "libraries/svt-av1/third_party/safestringlib/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libkvazaar",
+    "name": "Kvazaar (HEVC encoder)",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libkvazaar"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/ultravideo/kvazaar/v2.2.0/LICENSE",
+      "dest": "libraries/kvazaar/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libbluray",
+    "name": "libbluray",
+    "license": "LGPL-2.1-or-later",
+    "options": [
+     "--enable-libbluray"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://code.videolan.org/videolan/libbluray/-/raw/1.5.0/COPYING",
+      "dest": "libraries/libbluray/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libudfread",
+    "name": "libudfread (dependency of libbluray)",
+    "license": "LGPL-2.1-or-later",
+    "options": [
+     "--enable-libbluray"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://code.videolan.org/videolan/libudfread/-/raw/1.2.0/COPYING",
+      "dest": "libraries/libudfread/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libsnappy",
+    "name": "Snappy",
+    "license": "BSD-3-Clause",
+    "options": [
+     "--enable-libsnappy"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/google/snappy/1.2.2/COPYING",
+      "dest": "libraries/snappy/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:ffmpeg",
+    "name": "FFmpeg",
+    "license": "GPL or LGPL by its configure line (read from the executable)",
+    "options": [
+     "(ffmpeg)"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/LICENSE.md",
+      "dest": "LICENSE.md"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/COPYING.GPLv2",
+      "dest": "COPYING.GPLv2"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/COPYING.GPLv3",
+      "dest": "COPYING.GPLv3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/COPYING.LGPLv2.1",
+      "dest": "COPYING.LGPLv2.1"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/COPYING.LGPLv3",
+      "dest": "COPYING.LGPLv3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/CREDITS",
+      "dest": "CREDITS"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:ffmpeg:ijg",
+    "name": "FFmpeg: IJG libjpeg-derived DCT files",
+    "license": "IJG",
+    "options": [
+     "(ffmpeg)"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/libavcodec/jfdctint_template.c",
+      "dest": "libavcodec/jfdctint_template.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/libavcodec/jfdctfst.c",
+      "dest": "libavcodec/jfdctfst.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/libavcodec/jrevdct.c",
+      "dest": "libavcodec/jrevdct.c"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:ffmpeg:x86inc",
+    "name": "FFmpeg: libavutil/x86/x86inc.asm (x264 project)",
+    "license": "ISC",
+    "options": [
+     "(ffmpeg)"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n{version}/libavutil/x86/x86inc.asm",
+      "dest": "libavutil/x86/x86inc.asm"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:cairo",
+    "name": "cairo",
+    "license": "LGPL-2.1-only OR MPL-1.1",
+    "options": [
+     "--enable-cairo"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.4/COPYING",
+      "dest": "libraries/cairo/COPYING"
+     },
+     {
+      "url": "https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.4/COPYING-LGPL-2.1",
+      "dest": "libraries/cairo/COPYING-LGPL-2.1"
+     },
+     {
+      "url": "https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.4/COPYING-MPL-1.1",
+      "dest": "libraries/cairo/COPYING-MPL-1.1"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:pixman",
+    "name": "pixman",
+    "license": "MIT",
+    "options": [
+     "--enable-cairo"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/pixman/pixman/-/raw/pixman-0.46.4/COPYING",
+      "dest": "libraries/pixman/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libpng",
+    "name": "libpng",
+    "license": "libpng-2.0",
+    "options": [
+     "--enable-cairo",
+     "--enable-libfreetype"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/pnggroup/libpng/v1.6.58/LICENSE",
+      "dest": "libraries/libpng/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:freetype",
+    "name": "FreeType",
+    "license": "(FTL OR GPL-2.0-or-later) AND MIT",
+    "options": [
+     "--enable-libfreetype",
+     "--enable-libass",
+     "--enable-cairo",
+     "--enable-fontconfig",
+     "--enable-libharfbuzz"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/LICENSE.TXT",
+      "dest": "libraries/freetype/LICENSE.TXT"
+     },
+     {
+      "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/docs/FTL.TXT",
+      "dest": "libraries/freetype/FTL.TXT"
+     },
+     {
+      "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/docs/GPLv2.TXT",
+      "dest": "libraries/freetype/GPLv2.TXT"
+     },
+     {
+      "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/src/bdf/README",
+      "dest": "libraries/freetype/bdf/README"
+     },
+     {
+      "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/src/pcf/README",
+      "dest": "libraries/freetype/pcf/README"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:fontconfig",
+    "name": "Fontconfig",
+    "license": "HPND-sell-variant AND MIT AND MIT-Modern-Variant",
+    "options": [
+     "--enable-fontconfig",
+     "--enable-libass",
+     "--enable-cairo"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/raw/2.18.3/COPYING",
+      "dest": "libraries/fontconfig/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:expat",
+    "name": "Expat",
+    "license": "MIT",
+    "options": [
+     "--enable-fontconfig",
+     "--enable-libass",
+     "--enable-cairo"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/libexpat/libexpat/R_2_8_4/expat/COPYING",
+      "dest": "libraries/expat/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:harfbuzz",
+    "name": "HarfBuzz",
+    "license": "MIT-Modern-Variant AND MIT",
+    "options": [
+     "--enable-libharfbuzz",
+     "--enable-libass"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/harfbuzz/harfbuzz/14.4.0/COPYING",
+      "dest": "libraries/harfbuzz/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/harfbuzz/harfbuzz/14.4.0/src/ms-use/COPYING",
+      "dest": "libraries/harfbuzz/ms-use/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:fribidi",
+    "name": "GNU FriBidi",
+    "license": "LGPL-2.1-or-later",
+    "options": [
+     "--enable-libfribidi",
+     "--enable-libass"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/fribidi/fribidi/v1.0.16/COPYING",
+      "dest": "libraries/fribidi/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libass",
+    "name": "libass",
+    "license": "ISC",
+    "options": [
+     "--enable-libass"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/libass/libass/0.17.5/COPYING",
+      "dest": "libraries/libass/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libunibreak",
+    "name": "libunibreak",
+    "license": "Zlib",
+    "options": [
+     "--enable-libass"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/adah1972/libunibreak/libunibreak_5_1/LICENCE",
+      "dest": "libraries/libunibreak/LICENCE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libiconv",
+    "name": "GNU libiconv",
+    "license": "LGPL-2.1-or-later",
+    "options": [
+     "--enable-iconv",
+     "--enable-gnutls",
+     "--enable-libxml2",
+     "--enable-fontconfig"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt",
+      "dest": "libraries/libiconv/COPYING.LIB"
+     }
+    ],
+    "note": "libiconv's COPYING.LIB is the GNU LGPL 2.1; this is that text from gnu.org, because git.savannah.gnu.org did not serve libiconv's files (502) on 2026-12-05"
+   },
+   {
+    "key": "ffmpeg:libintl",
+    "name": "GNU gettext runtime (libintl)",
+    "license": "LGPL-2.1-or-later",
+    "options": [
+     "--enable-gnutls",
+     "--enable-fontconfig"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://sources.debian.org/data/main/g/gettext/1.0-5/gettext-runtime/intl/COPYING.LIB",
+      "dest": "libraries/gettext-libintl/COPYING.LIB"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libxml2",
+    "name": "libxml2",
+    "license": "MIT",
+    "options": [
+     "--enable-libxml2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/GNOME/libxml2/v2.15.4/Copyright",
+      "dest": "libraries/libxml2/Copyright"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:gmp",
+    "name": "GNU MP",
+    "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+    "options": [
+     "--enable-gmp",
+     "--enable-gnutls"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://sources.debian.org/data/main/g/gmp/2:6.3.0+dfsg-3/COPYING.LESSERv3",
+      "dest": "libraries/gmp/COPYING.LESSERv3"
+     },
+     {
+      "url": "https://sources.debian.org/data/main/g/gmp/2:6.3.0+dfsg-3/COPYINGv2",
+      "dest": "libraries/gmp/COPYINGv2"
+     },
+     {
+      "url": "https://sources.debian.org/data/main/g/gmp/2:6.3.0+dfsg-3/COPYINGv3",
+      "dest": "libraries/gmp/COPYINGv3"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:gnutls",
+    "name": "GnuTLS (incl. bundled inih and CRYPTOGAMS x86 asm)",
+    "license": "LGPL-2.1-or-later AND BSD-3-Clause AND (BSD-3-Clause OR GPL-1.0-or-later)",
+    "options": [
+     "--enable-gnutls"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.com/gnutls/gnutls/-/raw/3.8.13/COPYING.LESSERv2",
+      "dest": "libraries/gnutls/COPYING.LESSERv2"
+     },
+     {
+      "url": "https://gitlab.com/gnutls/gnutls/-/raw/3.8.13/lib/inih/LICENSE.txt",
+      "dest": "libraries/gnutls/inih/LICENSE.txt"
+     },
+     {
+      "url": "https://gitlab.com/gnutls/gnutls/-/raw/3.8.13/lib/accelerated/x86/license.txt",
+      "dest": "libraries/gnutls/accelerated-x86/license.txt"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:nettle",
+    "name": "GNU Nettle (incl. hogweed)",
+    "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+    "options": [
+     "--enable-gnutls"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://git.lysator.liu.se/nettle/nettle/-/raw/nettle_4.0_release_20260205/COPYING.LESSERv3",
+      "dest": "libraries/nettle/COPYING.LESSERv3"
+     },
+     {
+      "url": "https://git.lysator.liu.se/nettle/nettle/-/raw/nettle_4.0_release_20260205/COPYINGv2",
+      "dest": "libraries/nettle/COPYINGv2"
+     },
+     {
+      "url": "https://git.lysator.liu.se/nettle/nettle/-/raw/nettle_4.0_release_20260205/COPYINGv3",
+      "dest": "libraries/nettle/COPYINGv3"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libtasn1",
+    "name": "GNU Libtasn1",
+    "license": "LGPL-2.1-or-later",
+    "options": [
+     "--enable-gnutls"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.com/gnutls/libtasn1/-/raw/v4.21.0/COPYING.LESSERv2",
+      "dest": "libraries/libtasn1/COPYING.LESSERv2"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libidn2",
+    "name": "GNU Libidn2",
+    "license": "(LGPL-3.0-or-later OR GPL-2.0-or-later) AND Unicode-DFS-2016",
+    "options": [
+     "--enable-gnutls"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYING.LESSERv3",
+      "dest": "libraries/libidn2/COPYING.LESSERv3"
+     },
+     {
+      "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYINGv2",
+      "dest": "libraries/libidn2/COPYINGv2"
+     },
+     {
+      "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYING",
+      "dest": "libraries/libidn2/COPYING"
+     },
+     {
+      "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYING.unicode",
+      "dest": "libraries/libidn2/COPYING.unicode"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libunistring",
+    "name": "GNU libunistring",
+    "license": "LGPL-3.0-or-later OR GPL-2.0-or-later",
+    "options": [
+     "--enable-gnutls"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://sources.debian.org/data/main/libu/libunistring/1.4.2-1/COPYING.LIB",
+      "dest": "libraries/libunistring/COPYING.LIB"
+     },
+     {
+      "url": "https://sources.debian.org/data/main/libu/libunistring/1.4.2-1/COPYING",
+      "dest": "libraries/libunistring/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:brotli",
+    "name": "Brotli",
+    "license": "MIT",
+    "options": [
+     "--enable-gnutls",
+     "--enable-libfreetype"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/google/brotli/v1.2.0/LICENSE",
+      "dest": "libraries/brotli/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:zstd",
+    "name": "Zstandard",
+    "license": "BSD-3-Clause OR GPL-2.0-only",
+    "options": [
+     "--enable-gnutls"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE",
+      "dest": "libraries/zstd/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/COPYING",
+      "dest": "libraries/zstd/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:zlib-ng",
+    "name": "zlib-ng (zlib-compat)",
+    "license": "Zlib",
+    "options": [
+     "--enable-zlib",
+     "--enable-gnutls",
+     "--enable-libssh",
+     "--enable-libxml2",
+     "--enable-libfreetype",
+     "--enable-cairo"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/2.3.3/LICENSE.md",
+      "dest": "libraries/zlib-ng/LICENSE.md"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:zlib",
+    "name": "zlib (Mark Adler)",
+    "license": "Zlib",
+    "options": [
+     "--enable-zlib"
+    ],
+    "platforms": [
+     "macos",
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE",
+      "dest": "libraries/zlib/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:bzip2",
+    "name": "bzip2 / libbzip2",
+    "license": "bzip2-1.0.6",
+    "options": [
+     "--enable-bzlib"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.com/bzip2/bzip2/-/raw/bzip2-1.0.8/LICENSE",
+      "dest": "libraries/bzip2/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:xz",
+    "name": "XZ Utils liblzma",
+    "license": "0BSD",
+    "options": [
+     "--enable-lzma"
+    ],
+    "platforms": [
+     "windows",
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/tukaani-project/xz/v5.8.3/COPYING",
+      "dest": "libraries/xz/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/tukaani-project/xz/v5.8.3/COPYING.0BSD",
+      "dest": "libraries/xz/COPYING.0BSD"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:openssl",
+    "name": "OpenSSL (libcrypto)",
+    "license": "Apache-2.0",
+    "options": [
+     "--enable-libssh",
+     "--enable-libsrt"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.6.4/LICENSE.txt",
+      "dest": "libraries/openssl/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libssh",
+    "name": "libssh (incl. bcrypt_pbkdf and blowfish)",
+    "license": "LGPL-2.1-or-later AND BSD-2-Clause AND BSD-3-Clause AND ISC",
+    "options": [
+     "--enable-libssh"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/COPYING",
+      "dest": "libraries/libssh/COPYING"
+     },
+     {
+      "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/BSD",
+      "dest": "libraries/libssh/BSD"
+     },
+     {
+      "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/src/external/blowfish.c",
+      "dest": "libraries/libssh/external/blowfish.c"
+     },
+     {
+      "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/src/external/bcrypt_pbkdf.c",
+      "dest": "libraries/libssh/external/bcrypt_pbkdf.c"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:srt",
+    "name": "SRT (Haivision libsrt)",
+    "license": "MPL-2.0 AND BSD-3-Clause",
+    "options": [
+     "--enable-libsrt"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/Haivision/srt/v1.5.7/LICENSE",
+      "dest": "libraries/srt/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/Haivision/srt/v1.5.7/srtcore/udt.h",
+      "dest": "libraries/srt/srtcore/udt.h"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libzmq",
+    "name": "ZeroMQ libzmq (incl. built-in SHA-1)",
+    "license": "MPL-2.0 AND BSD-3-Clause",
+    "options": [
+     "--enable-libzmq"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/zeromq/libzmq/v4.3.5/LICENSE",
+      "dest": "libraries/libzmq/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/zeromq/libzmq/v4.3.5/external/sha1/license.txt",
+      "dest": "libraries/libzmq/external/sha1/license.txt"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libsodium",
+    "name": "libsodium",
+    "license": "ISC",
+    "options": [
+     "--enable-libzmq"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/jedisct1/libsodium/1.0.22-RELEASE/LICENSE",
+      "dest": "libraries/libsodium/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:avisynthplus",
+    "name": "AviSynth+ C interface headers",
+    "license": "GPL-2.0-or-later WITH LicenseRef-AviSynth-C-interface-exception",
+    "options": [
+     "--enable-avisynth"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/AviSynth/AviSynthPlus/v3.7.6/distrib/gpl.txt",
+      "dest": "libraries/avisynthplus/gpl.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/AviSynth/AviSynthPlus/v3.7.6/avs_core/include/avisynth_c.h",
+      "dest": "libraries/avisynthplus/avisynth_c.h"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:amf",
+    "name": "AMD AMF headers",
+    "license": "MIT",
+    "options": [
+     "--enable-amf"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/AMF/v1.5.2/LICENSE.txt",
+      "dest": "libraries/amf/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:nv-codec-headers",
+    "name": "nv-codec-headers (ffnvcodec)",
+    "license": "MIT",
+    "options": [
+     "--enable-ffnvcodec",
+     "--enable-cuvid",
+     "--enable-nvdec",
+     "--enable-nvenc",
+     "--enable-cuda-llvm"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/n13.1.15.0/include/ffnvcodec/nvEncodeAPI.h",
+      "dest": "libraries/nv-codec-headers/nvEncodeAPI.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/n13.1.15.0/include/ffnvcodec/dynlink_loader.h",
+      "dest": "libraries/nv-codec-headers/dynlink_loader.h"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvpl",
+    "name": "Intel oneVPL dispatcher (libvpl)",
+    "license": "MIT",
+    "options": [
+     "--enable-libvpl"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/intel/libvpl/v2.17.0/LICENSE",
+      "dest": "libraries/libvpl/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libva",
+    "name": "libva (VA-API, win32 backend)",
+    "license": "MIT",
+    "options": [
+     "--enable-vaapi"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/intel/libva/2.24.0/COPYING",
+      "dest": "libraries/libva/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:openal-soft",
+    "name": "OpenAL Soft",
+    "license": "LGPL-2.0-or-later AND BSD-3-Clause AND MIT",
+    "options": [
+     "--enable-openal"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/COPYING",
+      "dest": "libraries/openal-soft/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/BSD-3Clause",
+      "dest": "libraries/openal-soft/BSD-3Clause"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/LICENSE-pffft",
+      "dest": "libraries/openal-soft/LICENSE-pffft"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/fmt-11.2.0/LICENSE",
+      "dest": "libraries/openal-soft/fmt-11.2.0/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/gsl/LICENSE",
+      "dest": "libraries/openal-soft/gsl/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:toolchain:mingw-w64-crt",
+    "name": "MinGW-w64 runtime (CRT, headers)",
+    "license": "ZPL-2.1 AND ISC AND BSD-2-Clause AND MIT AND SunPro",
+    "options": [
+     "(toolchain)"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/COPYING",
+      "dest": "libraries/mingw-w64/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt",
+      "dest": "libraries/mingw-w64/COPYING.MinGW-w64-runtime.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/DISCLAIMER",
+      "dest": "libraries/mingw-w64/DISCLAIMER"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/DISCLAIMER.PD",
+      "dest": "libraries/mingw-w64/DISCLAIMER.PD"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:toolchain:winpthreads",
+    "name": "MinGW-w64 winpthreads",
+    "license": "MIT AND BSD-3-Clause",
+    "options": [
+     "(toolchain)"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/mingw-w64-libraries/winpthreads/COPYING",
+      "dest": "libraries/winpthreads/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:toolchain:gcc-runtime",
+    "name": "GCC runtime libraries (libgcc, libstdc++, libgomp)",
+    "license": "GPL-3.0-or-later WITH GCC-exception-3.1",
+    "options": [
+     "(toolchain)"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0/COPYING3",
+      "dest": "libraries/gcc/COPYING3"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0/COPYING.RUNTIME",
+      "dest": "libraries/gcc/COPYING.RUNTIME"
+     }
+    ]
+   }
+  ]
+ }
+}

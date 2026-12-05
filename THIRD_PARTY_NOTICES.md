@@ -18,6 +18,16 @@ Python package, what the bundled ffmpeg says about its build, and `BUNDLED.txt`,
 contains, with versions and licenses. The build makes this folder (build_licenses.py), so it matches the app.
 For the apps up to v0.7.0, the GNU texts are in the `LICENSES` folder of this repository.
 
+The apps released after v0.8.3 also carry the license texts of the third-party code compiled into Qt, Python,
+SciPy and ffmpeg (`LICENSES/Qt-<version>/`, `Python-<version>/`, `scipy-<version>/bundled/`,
+`ffmpeg-<version>/`), each part listed in `BUNDLED.txt` with its license and the libraries or configure options
+it belongs to. They come from the upstream sources, pinned to tags or commits where the projects have them:
+`upstream_licenses.json` in this repository says where each text is and what it belongs to, and
+`LICENSES/upstream/` keeps the downloaded texts with `SOURCES.json` (URL and SHA-256 of each download). Of a
+source file whose license is in its header comment, only the comments at its top are kept (unless the table says
+to keep the whole file). What a build could not include is listed under *Not included* in its `BUNDLED.txt`
+(for example the SciPy texts, when the build has a SciPy version the table has no list for).
+
 ## Source code of the ready-to-run apps
 
 - **MSR Viewer**: the tag of the same version in <https://github.com/manuel-kunisch/imspector-msr-viewer>
@@ -59,7 +69,8 @@ Windows; BSD 3-Clause, with parts under BSD 2-Clause, MIT and in the public doma
 PCRE2, zlib, libpng, libjpeg-turbo, HarfBuzz, FreeType, double-conversion, MD4C, libtiff and libwebp (BSD,
 MIT, zlib, libpng, IJG and FreeType licenses), the JavaScriptCore macro assembler in Qt QML (BSD 2-Clause),
 libdbus headers in Qt D-Bus (AFL 2.1 or GPL v2 or later) and, in Qt 5.15.2, the freedesktop.org MIME
-database (GPL v2 or later). The list with the license texts for Qt 5.15:
+database (GPL v2 or later). The apps carry the texts of the parts compiled into the Qt libraries and plugins
+they ship in `LICENSES/Qt-<version>/`, with Qt's own license files; Qt's list for Qt 5.15:
 <https://doc.qt.io/archives/qt-5.15/licenses-used-in-qt.html>.
 
 `d3dcompiler_47.dll` and the Microsoft Visual C++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`, also as
@@ -81,8 +92,10 @@ is built; these builds contain GPL libraries (x264, x265 and others), so they ar
   `--enable-gpl`: GNU GPL v2 or later, conveyed here under v3.
 
 `LICENSES/ffmpeg-<version>/BUILD.txt` in each app is what the executable says about itself: version, builder,
-the configure line with every library compiled into it, and its license. The sources of these libraries are
-on their projects' sites; the builders do not publish them together with the builds.
+the configure line with every library compiled into it, and its license. The license texts of these
+libraries (and of the libraries they need), of the toolchain runtime linked into the Windows build and FFmpeg's
+own license files are next to it in `LICENSES/ffmpeg-<version>/`. The sources of these libraries are on their
+projects' sites; the builders do not publish them together with the builds.
 
 ## Notices for several parts
 
@@ -97,13 +110,15 @@ JPEG Group.
 **Python** (the interpreter in the apps), Copyright (c) Python Software Foundation: PSF License Version 2. Its
 license file is `LICENSES/Python-<version>/LICENSE.txt`; in the Windows app it also has the licenses of
 libraries the Windows build of Python includes, such as bzip2, libffi and OpenSSL (Apache License 2.0). The
-licenses of all software built into Python (also expat, libmpdec, zlib and xz) are listed at
-<https://docs.python.org/3.12/license.html>.
+licenses of the software built into Python (also expat, libmpdec and zlib) are in
+`LICENSES/Python-<version>/license.rst` (CPython's `Doc/license.rst`, also at
+<https://docs.python.org/3.12/license.html>), with expat's current `COPYING` and the license files of HACL\*
+and karamel (the hash functions), which license.rst lacks.
 
 | Package | License |
 |---|---|
 | numpy | BSD 3-Clause, parts under 0BSD, MIT, Zlib and CC0 1.0; its OpenBLAS, LAPACK (BSD) and GCC runtime library (GPL v3 with the GCC Runtime Library Exception) in its `LICENSE.txt` |
-| SciPy | BSD 3-Clause; Qhull, DOP, ducc and uarray under their own licenses (in its license files); OpenBLAS, LAPACK and GCC runtime as for numpy; further compiled-in code (SuperLU, ARPACK, HiGHS, L-BFGS-B, Boost.Math and others, BSD / MIT / Boost licenses) listed in `LICENSES_bundled.txt` of SciPy's source, <https://github.com/scipy/scipy> |
+| SciPy | BSD 3-Clause; Qhull, DOP, ducc and uarray under their own licenses (in its license files); OpenBLAS, LAPACK and GCC runtime as for numpy; further compiled-in code (SuperLU, ARPACK, HiGHS, L-BFGS-B, Boost.Math and others, BSD / MIT / Boost licenses), as SciPy's `LICENSES_bundled.txt` lists it, in `LICENSES/scipy-<version>/bundled/` (the license files for the SciPy versions `upstream_licenses.json` lists, now 1.18.1; for others `LICENSES_bundled.txt` itself) |
 | scikit-image, contourpy, cycler, kiwisolver, lazy-loader, tifffile, colorama | BSD 3-Clause |
 | python-dateutil | Apache 2.0 (contributions since 2017) and BSD 3-Clause |
 | imageio-ffmpeg, PyQt5-sip | BSD 2-Clause |
@@ -115,6 +130,11 @@ licenses of all software built into Python (also expat, libmpdec, zlib and xz) a
 | tzdata | Apache 2.0 |
 | PyInstaller (the start program of the apps) | bootloader GPL v2 or later with an exception that allows any license for the app; run-time parts Apache 2.0 |
 | pyinstaller-hooks-contrib (a run-time hook of the apps) | Apache 2.0 |
+
+A build also bundles optional packages that are installed in its environment and that a bundled package can
+import (for example imagecodecs for tifffile, h5py, dask with cloudpickle, fsspec, partd, toolz and locket,
+PyYAML, setuptools); `BUNDLED.txt` of each app lists them with their licenses (in a build of 2026-12-05: BSD,
+MIT and PSF licenses).
 
 The full texts with the copyright notices are in `LICENSES/<package>-<version>/` in each app.
 

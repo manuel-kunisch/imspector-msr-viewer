@@ -2,6 +2,19 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased
+
+- **License texts of the code inside Qt, Python, SciPy and ffmpeg**: the apps now also carry the license texts
+  of the third-party code compiled into the bundled Qt (by the libraries and plugins the app ships: PCRE2, zlib,
+  libpng, HarfBuzz, FreeType, ANGLE, the Mesa / LLVM software renderer, ...), into Python (CPython's
+  license.rst, expat, HACL\*), into SciPy (SuperLU, ARPACK, HiGHS, Boost.Math, ...) and into ffmpeg (x264,
+  x265, libvpx, GnuTLS, ... and the toolchain runtime), each listed in BUNDLED.txt with its license.
+  upstream_licenses.json says where each text is upstream (pinned to a tag or commit where there is one); the
+  build keeps the downloads in LICENSES/upstream/ (with their URLs and SHA-256 in SOURCES.json), lists what it
+  could not include in BUNDLED.txt, and stops when it bundles a Qt library or plugin or an ffmpeg configure
+  option the table does not know.
+- Build: PATENTS files of bundled packages (the patent grants of codecs) are copied with their licenses.
+
 ## v0.8.3 (2026-12-05): mosaics of ImSpector Pro 7.2.5, the channels of a tile together, notices for mosaics and stitching
 
 - **ImSpector Pro 7.2.5 files are now read from their header**, not by the structure scan. Their stack header

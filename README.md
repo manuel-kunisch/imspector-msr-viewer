@@ -125,8 +125,11 @@ icon work for .msr and TIFF files.
 
 Both build scripts add the license texts of the app, of Python and of every bundled Python package
 (`LICENSE.txt` and `LICENSES/` with `BUNDLED.txt`, the list of what the app contains with versions and
-licenses; see build_licenses.py), and stop when they are missing. For the third-party parts of Qt and ffmpeg
-see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [License](#license).
+licenses; see build_licenses.py), and stop when they are missing. They also add the texts of the third-party
+code compiled into Qt, Python, SciPy and ffmpeg (upstream_licenses.py with upstream_licenses.json): from
+`LICENSES/upstream/` in the repository, or downloaded into it the first time a new version is built (commit
+them). The build stops when it bundles a Qt library or plugin or an ffmpeg configure option the table does not
+know. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [License](#license).
 
 ## Usage
 

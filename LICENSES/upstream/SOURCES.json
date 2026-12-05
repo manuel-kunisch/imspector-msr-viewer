@@ -1,0 +1,1480 @@
+{
+ "Python-3.12.10/expat/COPYING": {
+  "url": "https://raw.githubusercontent.com/python/cpython/v3.12.10/Modules/expat/COPYING",
+  "sha256": "122f2c27000472a201d337b9b31f7eb2b52d091b02857061a8880371612d9534",
+  "downloaded": "2026-12-05"
+ },
+ "Python-3.12.10/license.rst": {
+  "url": "https://raw.githubusercontent.com/python/cpython/v3.12.10/Doc/license.rst",
+  "sha256": "341832873fd316a37927e79385093fbbfd40a467428480835fe435a80cadf4e5",
+  "downloaded": "2026-12-05"
+ },
+ "Python/hacl-star/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/hacl-star/hacl-star/bb3d0dc8d9d15a5cd51094d5b69e70aa09005ff0/dist/LICENSE.txt",
+  "sha256": "998ce04fb8ad9dedb0bc1b44938f8c3dcf1089780fa105ce1c8c30fb5554d78c",
+  "downloaded": "2026-12-05"
+ },
+ "Python/karamel/LICENSE-APACHE": {
+  "url": "https://raw.githubusercontent.com/FStarLang/karamel/6bd5918c7c518adbb973f75f23cdd0900acb7526/LICENSE-APACHE",
+  "sha256": "1e54497733fe1359a5d075ed8e8e1f922cb8ece55fa9932b9e0c1e31ba9a5400",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/VulkanMemoryAllocator/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/VulkanMemoryAllocator/LICENSE.txt",
+  "sha256": "e21477eed484b07902a861a1b18d1e4ecd3e6f22fa81e2410f0770cfb67290e8",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/aglfn/AGLFN_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/gui/text/AGLFN_LICENSE.txt",
+  "sha256": "40818155548ff41c67d3a40edf355e9658992b292c227f4c1147425cedc746c6",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/aglfn/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/gui/text/qt_attribution.json",
+  "sha256": "9d3df4582935d37f822aa515a670c785fef75b88d4efe0ef5713eb86f1be8bd8",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/angle/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/angle/AUTHORS",
+  "sha256": "b7d6f4998eca5eb7b754ac383d5584efa5e628419d805d6ab65181f61cc77682",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/angle/KHRONOS_LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/angle/KHRONOS_LICENSE",
+  "sha256": "02aa1fb7dc3aabd8dc348b480724569623bd96a90cdf1b53df8377b7f5507f07",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/angle/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/angle/LICENSE",
+  "sha256": "77af9c9fc2710ee66b8282291a9392a9a61f1d5b3ad6e478d0b6c544de5f9aca",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/angle/SYSTEMINFO_LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/angle/SYSTEMINFO_LICENSE",
+  "sha256": "9f76204b1885bb7884cb807ef23ee51033d2273a166daeb6487cad89fc727d77",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/angle/TRACEEVENT_LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/angle/TRACEEVENT_LICENSE",
+  "sha256": "4a8d0e854494c7d2b1f6a66c431542955e88fab4a4982210cd33faf2cc984d3b",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/angle/third_party/compiler/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/angle/src/third_party/compiler/LICENSE",
+  "sha256": "a08ba10adec47027ef8078848729837b1c5a42f140718d7afd65c23f1eeec392",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/angle/third_party/smhasher/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/angle/src/common/third_party/smhasher/LICENSE",
+  "sha256": "3f6f1b520bc53e878ccbb698ad0bacef3752a5f4e4b50a26552bd70f60b40748",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/codecs/QBIG5CODEC_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/codecs/QBIG5CODEC_LICENSE.txt",
+  "sha256": "425475b78739a2985e61c619ba833af364bba405c69e9cf2eb027e5790cc00c8",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/codecs/QBKCODEC_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/codecs/QBKCODEC_LICENSE.txt",
+  "sha256": "a2cc13f96cc199017b0e41c4a44faef0cce9a024fac0710e39d8fc499d738bff",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/codecs/QEUCJPCODEC_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/codecs/QEUCJPCODEC_LICENSE.txt",
+  "sha256": "a2a58c25c18cc5c203b2ebf7a706f6baeb93d43fc443bc095acded6d259842ea",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/codecs/QEUCKRCODEC_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/codecs/QEUCKRCODEC_LICENSE.txt",
+  "sha256": "1c1a8f5823b81498368ba5ff489f1c05fb61a71dcbe4ebd8138bde86837ade2c",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/codecs/QJISCODEC_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/codecs/QJISCODEC_LICENSE.txt",
+  "sha256": "a2a58c25c18cc5c203b2ebf7a706f6baeb93d43fc443bc095acded6d259842ea",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/codecs/QSJISCODEC_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/codecs/QSJISCODEC_LICENSE.txt",
+  "sha256": "a2a58c25c18cc5c203b2ebf7a706f6baeb93d43fc443bc095acded6d259842ea",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/codecs/QTSCIICODEC_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/codecs/QTSCIICODEC_LICENSE.txt",
+  "sha256": "e749770c43d1287fa0c0855b2fefea4efa34e6cfa806cf3dc1efa5351a7774bc",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/dbus/LIBDBUS-1-LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/dbus/LIBDBUS-1-LICENSE.txt",
+  "sha256": "ad90aa08bb1a9b7056aa51e2e215b36630855457cde5dffd36aa0faa7b169f24",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/double-conversion/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/double-conversion/LICENSE",
+  "sha256": "4af93c12062c58058378de2397dc1c92bbff9ddfb1d583a01c84127557ce97ca",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/easing/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/easing/LICENSE",
+  "sha256": "92fac99458f1754b73edf50f9c9983e0efaa06ad96e2afd5e538c79f45b4b191",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/freebsd/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/freebsd/LICENSE",
+  "sha256": "dc2caba29eb862f6c1720aecb18e16f4e19d61227ee408be37fb0e9c3d00994f",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/freetype/BDF-LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/freetype/BDF-LICENSE.txt",
+  "sha256": "e4e792f29e66750f2e410fd7b50a567652c180f6ee15e1a4dfa0bb5cde524537",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/freetype/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/freetype/LICENSE.txt",
+  "sha256": "4f71138144d60a66129064e348532a923e7a45d1f1c863af4c1c13ad74b0b229",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/freetype/PCF-LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/freetype/PCF-LICENSE.txt",
+  "sha256": "830c4725df0110593b78bd2a2fa5a7c2752c94a9b57d8236c9f32a2ea1d54fb8",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/grayraster/FTL.TXT": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/freetype/docs/FTL.TXT",
+  "sha256": "08c135755dd589039470f1fdbb400daaabaaa50d0b366d19cebff4d22986baa1",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/grayraster/GPLv2.TXT": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/freetype/docs/GPLv2.TXT",
+  "sha256": "c4120c6752c910c299e3bd9cb3a46ff262c268303ca2069b61f92f10a5656c18",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/grayraster/LICENSE.TXT": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/freetype/docs/LICENSE.TXT",
+  "sha256": "fd056de4196903a676208ef58cfddafc7d583d1f28fa2e44c309cf84a59e62fb",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/harfbuzz-ng/COPYING": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/harfbuzz-ng/COPYING",
+  "sha256": "2a886915de4f296cdae5ed67064f86dba01d0c55286d86e8487f2a5caaf40216",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/harfbuzz/COPYING": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/harfbuzz/COPYING",
+  "sha256": "ed7c20569a8f7daa06d2032b21bf240c5b6d8a0acb572d775bc6e78e61811191",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/harfbuzz/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/harfbuzz/qt_attribution.json",
+  "sha256": "a5a14caf3f79ed780941d2de5a583b6d0e0052bb0ac754cc65b75f801d59bc9e",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/icc/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/icc/LICENSE.txt",
+  "sha256": "9e34ff47b3a44814e183342e7e198d127a6740e29d20e8381fba7688dafc79dd",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libjpeg/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/libjpeg/LICENSE",
+  "sha256": "0b7a24c3906d26dfbe24e96e9415549b387c3227140dc6b7ab2fb924254e37a1",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libjpeg/README.ijg": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/libjpeg/src/README.ijg",
+  "sha256": "82fece2bff2669c476495f0fe70096b154e8bc5b40916a64e99836d9a01c3110",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libpng/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/libpng/LICENSE",
+  "sha256": "bf5e22b9dce8464064ae17a48ea1133c3369ac9e1d80ef9e320e5219aa14ea9b",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libtiff/COPYRIGHT": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libtiff/COPYRIGHT",
+  "sha256": "fbd6fed7938541d2c809c0826225fc85e551fdbfa8732b10f0c87e0847acafd7",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libtiff/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libtiff/qt_attribution.json",
+  "sha256": "6204704c1d612e69157d230de82b559dc200a22d3dce910e4fca16def886ec88",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libtiff/tif_luv.c": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libtiff/libtiff/tif_luv.c",
+  "sha256": "1b278c60b1011a69583b01b07eddf1a0773e5099446c63d4f00d5bde61b3ccbd",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/libtiff/tif_lzw.c": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libtiff/libtiff/tif_lzw.c",
+  "sha256": "042f416543e92c725cccda28d3ca921293cefd86e9a23e75b6a21a9680aefb08",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libtiff/tif_pixarlog.c": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libtiff/libtiff/tif_pixarlog.c",
+  "sha256": "d308ac9392b193b25bfaa6a3b3874bf064c5835315aac914b6915a3c97dded07",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/libwebp/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libwebp/AUTHORS",
+  "sha256": "fc7028ce654cd167218dfba49ee27a6e77593b141bc73d1cb9f36fc7613db691",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libwebp/COPYING": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libwebp/COPYING",
+  "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libwebp/PATENTS": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libwebp/PATENTS",
+  "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/libwebp/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/src/3rdparty/libwebp/qt_attribution.json",
+  "sha256": "c09c6b892c5be311e911f0a474e4cba2e1fc7d66b0798c44046ae446d020737e",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/masm/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/LICENSE",
+  "sha256": "9ba0c20a2972274f27e975d79ed3582e322d6891338266a52e2d3a9417fc0a72",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/masm/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/qt_attribution.json",
+  "sha256": "e4dfb3a68fcd5af66295187e67cb9b66a6b5c1dec5b8ffaa7ba5f5e52bd35c37",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/masm/stubs/runtime/RegExpKey.h": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/stubs/runtime/RegExpKey.h",
+  "sha256": "1b701a3c8c001a628b3a1a03ff449b150f7391a7986fbc2817f89fb134d1724e",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/masm/wtf/ASCIICType.h": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/wtf/ASCIICType.h",
+  "sha256": "671b90b40e6ccbd63a54cd7d0b428592a5598961e780a1e2908565c9782f490d",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/masm/wtf/Atomics.h": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/wtf/Atomics.h",
+  "sha256": "38e2edcbd5997b60a1c46c0272ba1451a029273b23bea4b8d7450725322d1490",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/masm/wtf/DynamicAnnotations.h": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/wtf/DynamicAnnotations.h",
+  "sha256": "1f70d45b2994ed10f4bf990af2e3f672bd1c4559ffe9a7ac09193a3c5a3586cf",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/masm/wtf/Locker.h": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/wtf/Locker.h",
+  "sha256": "5f5b7abbbf634662afe0be6d823f4ef193e7ae53f0968735a25e03a732853cb8",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/masm/wtf/SegmentedVector.h": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/wtf/SegmentedVector.h",
+  "sha256": "907c7f500639d88a1cb0b18ae700c996935f30aabc846670b380e9222d021f7f",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/masm/yarr/YarrErrorCode.h": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/src/3rdparty/masm/yarr/YarrErrorCode.h",
+  "sha256": "bf7003bf02dc870bd2fedbc5125c7dd0b2be27ccc51a1a4099c5088e649e3084",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/md4/md4.cpp": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/md4/md4.cpp",
+  "sha256": "221066e5a6849d49126e54afc8c0fd2d9375a4d5b08bafd2a8e3194d0ba55c4d",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/md4c/LICENSE.md": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/md4c/LICENSE.md",
+  "sha256": "51cb6ce22ad3ab29ad12fe8586184e89cee5cc610513b8007b57b75f640333a1",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/md5/md5.cpp": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/md5/md5.cpp",
+  "sha256": "ecc3a072d271c96291fa55689d617b31bdabb44a93694e5ff11aa00e41ac118c",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/opengl/KHRONOS_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/gui/opengl/KHRONOS_LICENSE.txt",
+  "sha256": "2e484f3c26ff5008c704a3ca9dd809d43f24a004a1abb6c202660fbff0d19715",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/pcre2/LICENCE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/pcre2/LICENCE",
+  "sha256": "9cb35e4fe442e49d1fbe9c7e07d9601ac959774b24e1884665a3e2f88b7f0831",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/pcre2/LICENCE-SLJIT": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/pcre2/LICENCE-SLJIT",
+  "sha256": "48b7773d240da636ed7be0ec470df49de0665f660bba7cb913403bf90e007fb1",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/psl/PSL-LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/io/PSL-LICENSE.txt",
+  "sha256": "3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qimagescale/QIMAGETRANSFORM_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/gui/painting/QIMAGETRANSFORM_LICENSE.txt",
+  "sha256": "46b3cbfa2f2946b93291506351e9be1dd0a28d2a53260f5aa488abd36fbeca9d",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtbase/LICENSE.GPL2": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/LICENSE.GPL2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtbase/LICENSE.GPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/LICENSE.GPL3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtbase/LICENSE.GPL3-EXCEPT": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/LICENSE.GPL3-EXCEPT",
+  "sha256": "0dbe024961f6ab5c52689cbd036c977975d0d0f6a67ff97762d96cb819dd5652",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtbase/LICENSE.LGPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/LICENSE.LGPL3",
+  "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtbase/LICENSE.LGPLv3": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/LICENSE.LGPLv3",
+  "sha256": "88ec689407cf2df9b2eb5c45952564d51ce73c129a3bdffb15c0d2d161ad7558",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtdeclarative/LICENSE.GPL2": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/LICENSE.GPL2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtdeclarative/LICENSE.GPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/LICENSE.GPL3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtdeclarative/LICENSE.LGPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtdeclarative/v5.15.2/LICENSE.LGPL3",
+  "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtimageformats/LICENSE.GPL2": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/LICENSE.GPL2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtimageformats/LICENSE.GPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/LICENSE.GPL3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtimageformats/LICENSE.LGPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtimageformats/v5.15.2/LICENSE.LGPL3",
+  "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtsvg/LICENSE.GPL2": {
+  "url": "https://raw.githubusercontent.com/qt/qtsvg/v5.15.2/LICENSE.GPL2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtsvg/LICENSE.GPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtsvg/v5.15.2/LICENSE.GPL3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtsvg/LICENSE.LGPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtsvg/v5.15.2/LICENSE.LGPL3",
+  "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtwebglplugin/LICENSE.GPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtwebglplugin/v5.15.2/LICENSE.GPL3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtwebsockets/LICENSE.GPL2": {
+  "url": "https://raw.githubusercontent.com/qt/qtwebsockets/v5.15.2/LICENSE.GPL2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtwebsockets/LICENSE.GPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtwebsockets/v5.15.2/LICENSE.GPL3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/qtwebsockets/LICENSE.LGPL3": {
+  "url": "https://raw.githubusercontent.com/qt/qtwebsockets/v5.15.2/LICENSE.LGPL3",
+  "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/rfc6234/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/rfc6234/LICENSE",
+  "sha256": "7ccebd514aaabc86192f957d773cebf06577c12fe9f25ecd419c6cac5da7a14c",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/sha1/sha1.cpp": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/sha1/sha1.cpp",
+  "sha256": "81ae64e23d665859422621aa1326fadeaa367c8fd1681228e09b175c37ad50dc",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt-5.15.2/sha3/BRG_ENDIAN_LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/sha3/BRG_ENDIAN_LICENSE",
+  "sha256": "2fed6f252ca4a7e813811de3cd3cd08183edd4138bdee909410ef6eee394e82c",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/sha3/CC0_LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/sha3/CC0_LICENSE",
+  "sha256": "1f2786e2c5befeb4dcba6638db6528bf96ef5d2cf24bc85ab5a81ef00abef59d",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/testlib/CYCLE_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/testlib/3rdparty/CYCLE_LICENSE.txt",
+  "sha256": "cb5aedb296c5246d1f22e9099f925a65146f9f0d6b4eebba97fd27a6cdbbab2d",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/testlib/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/testlib/3rdparty/qt_attribution.json",
+  "sha256": "237e6a902a6a595de110d54e210d97935719cc95c026266123b181fe84f2f08c",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/tinycbor/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/tinycbor/LICENSE",
+  "sha256": "3c6ba0b5bfa7830505301ffb336a17b0748e0d61c4d34216e9dc98f10e40395e",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/unicode/UNICODE_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/corelib/text/UNICODE_LICENSE.txt",
+  "sha256": "bc4c37c0b70864b8a672bb7a8517f47eb7d2be558a3e8fbbe33bc3ad21e22d39",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/vulkan/KHRONOS_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/gui/vulkan/KHRONOS_LICENSE.txt",
+  "sha256": "186a9fb07c0a65f41467f66b9f369586ad08b2b5e6441c1f47086c614e0a5319",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/webgradients/WEBGRADIENTS_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/gui/painting/WEBGRADIENTS_LICENSE.txt",
+  "sha256": "9be732e45b638c74f9c0e5248541dd54dc7e8e9a5545df96b5c4b7c9ac0c68ba",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/wintab/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/wintab/LICENSE.txt",
+  "sha256": "c10225ebbd5191bfdd761b0d7752c785f2453ab665d6c454473fb12d254668aa",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/wintab/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/wintab/qt_attribution.json",
+  "sha256": "51fcb2c1d69565c7bc764e4d0cb4df06dde5faca4d548d012582437bb00c687e",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/xserverhelper/XCONSORTIUM_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/gui/painting/XCONSORTIUM_LICENSE.txt",
+  "sha256": "a216b01291eb38fc1af93cfccf1fc67b48d9923612e517c2a695e95b3f03c22c",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/xsvg/XSVG_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/qt/qtsvg/v5.15.2/src/svg/XSVG_LICENSE.txt",
+  "sha256": "3a946598a9f674d44df764279ca0b85b5d6faba08f3bc75d8e0fcf6cd729a9bd",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/xsvg/qt_attribution.json": {
+  "url": "https://raw.githubusercontent.com/qt/qtsvg/v5.15.2/src/svg/qt_attribution.json",
+  "sha256": "411944a272ecf06fb91bfbff3e29f141da41f4e376eb57c9c01a1bcbaede1c86",
+  "downloaded": "2026-12-05"
+ },
+ "Qt-5.15.2/zlib/LICENSE": {
+  "url": "https://raw.githubusercontent.com/qt/qtbase/v5.15.2/src/3rdparty/zlib/LICENSE",
+  "sha256": "d7e3139972874dc8abdbbfce27ec1e6f942b28279dd7d27453630a8b4610e080",
+  "downloaded": "2026-12-05"
+ },
+ "Qt/angle/third_party/base/LICENSE": {
+  "url": "https://chromium.googlesource.com/chromium/src/+/28b5bbb227d331c01e6ff9b2f8729732135aadc7/LICENSE?format=TEXT",
+  "sha256": "845022e0c1db1abb41a6ba4cd3c4b674ec290f3359d9d3c78ae558d4c0ed9308",
+  "downloaded": "2026-12-05"
+ },
+ "Qt/llvm/COPYRIGHT.regex": {
+  "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/lib/Support/COPYRIGHT.regex",
+  "sha256": "0424e57d4303164dc59a8509c20dae0518b853692e5c2b0e98b11816fdbc97c7",
+  "downloaded": "2026-12-05"
+ },
+ "Qt/llvm/LICENSE.TXT": {
+  "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/LICENSE.TXT",
+  "sha256": "e3bc36440fc927c62d5cc24efeefe225a14d4e34ffeb0c92e430625cce9ee444",
+  "downloaded": "2026-12-05"
+ },
+ "Qt/llvm/regstrlcpy.c": {
+  "url": "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-3.6.2/llvm/lib/Support/regstrlcpy.c",
+  "sha256": "b717e3355fdca040c161a7a179de9db1c9253da6519e60b77a074cbf5f7d423f",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt/mesa/GL/wglext.h": {
+  "url": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-12.0.0-rc2/include/GL/wglext.h",
+  "sha256": "8647329e5dcaf83bf6388d5d73f83b7a15cf33ac92a1768122f2cad592be4b3a",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt/mesa/c11/threads.h": {
+  "url": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-12.0.0-rc2/include/c11/threads.h",
+  "sha256": "2b3477e2a1d54869cc841c5a9195209b50609a81a7d18ffc07b343f8f7313aaf",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "Qt/mesa/license.html": {
+  "url": "https://gitlab.freedesktop.org/mesa/mesa/-/raw/mesa-12.0.0-rc2/docs/license.html",
+  "sha256": "cbe57ea6c5a26c334dd11d62b46e723a9cfea6faa879fa5a44c115e2d4e1aa01",
+  "downloaded": "2026-12-05"
+ },
+ "Qt/shared-mime-info/COPYING": {
+  "url": "https://gitlab.freedesktop.org/xdg/shared-mime-info/-/raw/Release-1-10/COPYING",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg-9.0.2/COPYING.GPLv2": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/COPYING.GPLv2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg-9.0.2/COPYING.GPLv3": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/COPYING.GPLv3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg-9.0.2/COPYING.LGPLv2.1": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/COPYING.LGPLv2.1",
+  "sha256": "246041b6ecf9bc32d718a62c57877c78b5eb397b6467e74ed7ae2626ab189c30",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg-9.0.2/COPYING.LGPLv3": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/COPYING.LGPLv3",
+  "sha256": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg-9.0.2/CREDITS": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/CREDITS",
+  "sha256": "28ecc96d495fa5ad48c76739a8f8d2c8980548d7a171585a6eb3f27a9ac8e4a2",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg-9.0.2/LICENSE.md": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/LICENSE.md",
+  "sha256": "2e1d16c72fd74e12063776371da757322f8b77589386532f4fd8634bde7de1af",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg-9.0.2/libavcodec/jfdctfst.c": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/libavcodec/jfdctfst.c",
+  "sha256": "ead72c605ae80a82034ed59f84f41c7b501968798c9f0b4b39161c31a0c01deb",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg-9.0.2/libavcodec/jfdctint_template.c": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/libavcodec/jfdctint_template.c",
+  "sha256": "09920f49711889af8d0ae166c57b22b9451985e619ae887c72fae22df105bd99",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg-9.0.2/libavcodec/jrevdct.c": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/libavcodec/jrevdct.c",
+  "sha256": "7e8d6215664de8f620e94a7d6304f19675bc5174a9db4cb86611749e188c35bc",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg-9.0.2/libavutil/x86/x86inc.asm": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/FFmpeg/n9.0.2/libavutil/x86/x86inc.asm",
+  "sha256": "c0dc921fb4858ae7bc943dcb6a33b7cb480b13a8737e666533b331e36e00093d",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/amf/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/AMF/v1.5.2/LICENSE.txt",
+  "sha256": "eb297397aaa455b5668ab67d216b83828466152dab123fa92384c6ec16b74170",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/aom/AUTHORS": {
+  "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/AUTHORS?format=TEXT",
+  "sha256": "c31b80ca48fde06ca03aef2f3dec15413fe0c2661fe6b56e86ccd69dbc6f9a1d",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/aom/LICENSE": {
+  "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/LICENSE?format=TEXT",
+  "sha256": "4764a286d8b2faeaf42f4418e7d7a28d58fc8fd4d00a3d0a7f44b0a4099de7f2",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/aom/PATENTS": {
+  "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/PATENTS?format=TEXT",
+  "sha256": "661fb8e504744e95587b556b94a58343448300606a41bea8c7a9b97125696e61",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/aom/third_party/fastfeat/LICENSE": {
+  "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/third_party/fastfeat/LICENSE?format=TEXT",
+  "sha256": "499041ddee5227b6f29ca06c17803e5fe24d60f243c69635cd76b7ba08d0ddd5",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/aom/third_party/vector/LICENSE": {
+  "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/third_party/vector/LICENSE?format=TEXT",
+  "sha256": "ff6c857ce2708e87701323078aef115c1872a1f80a9649f86dc899b48083bc60",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/aom/third_party/x86inc/LICENSE": {
+  "url": "https://aomedia.googlesource.com/aom/+/023743a7d78d9c7d33390c5c45b35495ea013a21/third_party/x86inc/LICENSE?format=TEXT",
+  "sha256": "719d8fa235f2068e0ae6d6a7dceb0a7720d7840f0f0ebed29957989e6ded3cd8",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/avisynthplus/avisynth_c.h": {
+  "url": "https://raw.githubusercontent.com/AviSynth/AviSynthPlus/v3.7.6/avs_core/include/avisynth_c.h",
+  "sha256": "b8ae46ec8757ce6c836f4103e03bbcfc3f82d5d32b1971357e6f9545a9b73043",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/avisynthplus/gpl.txt": {
+  "url": "https://raw.githubusercontent.com/AviSynth/AviSynthPlus/v3.7.6/distrib/gpl.txt",
+  "sha256": "1f5f360a07ceae385d1cb7f2e95eaf43070a4609d965985ad60df1783ef1acc5",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/brotli/LICENSE": {
+  "url": "https://raw.githubusercontent.com/google/brotli/v1.2.0/LICENSE",
+  "sha256": "3d180008e36922a4e8daec11c34c7af264fed5962d07924aea928c38e8663c94",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/bzip2/LICENSE": {
+  "url": "https://gitlab.com/bzip2/bzip2/-/raw/bzip2-1.0.8/LICENSE",
+  "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/cairo/COPYING": {
+  "url": "https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.4/COPYING",
+  "sha256": "67228a9f7c5f9b67c58f556f1be178f62da4d9e2e6285318d8c74d567255abdf",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/cairo/COPYING-LGPL-2.1": {
+  "url": "https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.4/COPYING-LGPL-2.1",
+  "sha256": "9e9e8608c4cdda51a78cc3a385f4ec9a2e4c96d5ecad74ac8bca5fca3e563b7d",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/cairo/COPYING-MPL-1.1": {
+  "url": "https://gitlab.freedesktop.org/cairo/cairo/-/raw/1.18.4/COPYING-MPL-1.1",
+  "sha256": "53692a2ed6c6a2c6ec9b32dd0b820dfae91e0a1fcdf625ca9ed0bdf8705fcc4f",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/expat/COPYING": {
+  "url": "https://raw.githubusercontent.com/libexpat/libexpat/R_2_8_4/expat/COPYING",
+  "sha256": "31b15de82aa19a845156169a17a5488bf597e561b2c318d159ed583139b25e87",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/fontconfig/COPYING": {
+  "url": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/raw/2.18.3/COPYING",
+  "sha256": "51a51aa9823704fd90bccc616cdd17ebabb5b2b3e9cbde886ca02c7002288067",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/freetype/FTL.TXT": {
+  "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/docs/FTL.TXT",
+  "sha256": "5a5ee54c5001bbad1cdc1a57cc3dd4c42199b2da09d39c7ee41fab002d02967f",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/freetype/GPLv2.TXT": {
+  "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/docs/GPLv2.TXT",
+  "sha256": "c4120c6752c910c299e3bd9cb3a46ff262c268303ca2069b61f92f10a5656c18",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/freetype/LICENSE.TXT": {
+  "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/LICENSE.TXT",
+  "sha256": "bd36c8b474855fa294c2ec5c184544478ef3720aad37d65a6296a4f264fd2d3b",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/freetype/bdf/README": {
+  "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/src/bdf/README",
+  "sha256": "7984455e7e5a9faba3797c8bf095fbe10cc846316b7320aff8c58402e22b82fe",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/freetype/pcf/README": {
+  "url": "https://gitlab.freedesktop.org/freetype/freetype/-/raw/VER-2-14-3/src/pcf/README",
+  "sha256": "18d9782898d9eac04476e2f744678137b2a889689ed3e923e052fc396a86f86b",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/fribidi/COPYING": {
+  "url": "https://raw.githubusercontent.com/fribidi/fribidi/v1.0.16/COPYING",
+  "sha256": "32434afcc8666ba060e111d715bfdb6c2d5dd8a35fa4d3ab8ad67d8f850d2f2b",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gcc-libgomp/COPYING.RUNTIME": {
+  "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0/COPYING.RUNTIME",
+  "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gcc/COPYING.RUNTIME": {
+  "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0/COPYING.RUNTIME",
+  "sha256": "9d6b43ce4d8de0c878bf16b54d8e7a10d9bd42b75178153e3af6a815bdc90f74",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gcc/COPYING3": {
+  "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0/COPYING3",
+  "sha256": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gettext-libintl/COPYING.LIB": {
+  "url": "https://sources.debian.org/data/main/g/gettext/1.0-5/gettext-runtime/intl/COPYING.LIB",
+  "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gme/ext/LICENSE": {
+  "url": "https://raw.githubusercontent.com/libgme/game-music-emu/0.6.5/gme/ext/LICENSE",
+  "sha256": "8fb093f26ed0d78c8ca033bbec7063ac5b34c5d2475e6bd121d03ccfaaf2355f",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gme/license.txt": {
+  "url": "https://raw.githubusercontent.com/libgme/game-music-emu/0.6.5/license.txt",
+  "sha256": "d2efc89fbb7533572a472d34e07964951810a3a4f8d3159ecc2dcaa1452c5c26",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gmp/COPYING.LESSERv3": {
+  "url": "https://sources.debian.org/data/main/g/gmp/2:6.3.0+dfsg-3/COPYING.LESSERv3",
+  "sha256": "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gmp/COPYINGv2": {
+  "url": "https://sources.debian.org/data/main/g/gmp/2:6.3.0+dfsg-3/COPYINGv2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gmp/COPYINGv3": {
+  "url": "https://sources.debian.org/data/main/g/gmp/2:6.3.0+dfsg-3/COPYINGv3",
+  "sha256": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gnutls/COPYING.LESSERv2": {
+  "url": "https://gitlab.com/gnutls/gnutls/-/raw/3.8.13/COPYING.LESSERv2",
+  "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gnutls/accelerated-x86/license.txt": {
+  "url": "https://gitlab.com/gnutls/gnutls/-/raw/3.8.13/lib/accelerated/x86/license.txt",
+  "sha256": "0c35a52bcfa4da2f0df4a1282a6034e211c976b8b6d43691a639eef9c8aebf7e",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gnutls/inih/LICENSE.txt": {
+  "url": "https://gitlab.com/gnutls/gnutls/-/raw/3.8.13/lib/inih/LICENSE.txt",
+  "sha256": "9ae3b39e83e9158e44b67733baa3bb2d84e80efdcfb14a5820210a42c7abdf7f",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/gsm/COPYRIGHT": {
+  "url": "https://android.googlesource.com/platform/external/libgsm/+/8ec969cea971fe25ff2d3933a5a9f8504f8e86c9/COPYRIGHT?format=TEXT",
+  "sha256": "81c68a3374937ed9b5e4929c709e81a2c4b35b5d1f450ecf8c473e2daea46ff6",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/harfbuzz/COPYING": {
+  "url": "https://raw.githubusercontent.com/harfbuzz/harfbuzz/14.4.0/COPYING",
+  "sha256": "ba8f810f2455c2f08e2d56bb49b72f37fcf68f1f4fade38977cfd7372050ad64",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/harfbuzz/ms-use/COPYING": {
+  "url": "https://raw.githubusercontent.com/harfbuzz/harfbuzz/14.4.0/src/ms-use/COPYING",
+  "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/lame/COPYING": {
+  "url": "https://svn.code.sf.net/p/lame/svn/tags/RELEASE__3_100/lame/COPYING",
+  "sha256": "bfe4a52dc4645385f356a8e83cc54216a293e3b6f1cb4f79f5fc0277abf937fd",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/lame/LICENSE": {
+  "url": "https://svn.code.sf.net/p/lame/svn/tags/RELEASE__3_100/lame/LICENSE",
+  "sha256": "7a40cbd8818c57e5285e83c772a459a996d1662c824a879836b97b473c07cae4",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libass/COPYING": {
+  "url": "https://raw.githubusercontent.com/libass/libass/0.17.5/COPYING",
+  "sha256": "f7e30699d02798351e7f839e3d3bfeb29ce65e44efa7735c225464c4fd7dfe9c",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libiconv/COPYING.LIB": {
+  "url": "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt",
+  "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libidn2/COPYING": {
+  "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYING",
+  "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libidn2/COPYING.LESSERv3": {
+  "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYING.LESSERv3",
+  "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libidn2/COPYING.unicode": {
+  "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYING.unicode",
+  "sha256": "01d621eef165cf4d3d3dbb737aa0699178d94c6f18cf87e9dde6db3ca7790f46",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libidn2/COPYINGv2": {
+  "url": "https://gitlab.com/libidn/libidn2/-/raw/v2.3.8/COPYINGv2",
+  "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libopenmpt/LICENSE": {
+  "url": "https://raw.githubusercontent.com/OpenMPT/openmpt/6c0a06bc2a3b9588503fc627aad3a47ecdc6d0d0/LICENSE",
+  "sha256": "2c999e99533c10a347916a72e075bacf10fcedeff793bd90d41d812b46161da2",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libopenmpt/include/minimp3/LICENSE": {
+  "url": "https://raw.githubusercontent.com/OpenMPT/openmpt/6c0a06bc2a3b9588503fc627aad3a47ecdc6d0d0/include/minimp3/LICENSE",
+  "sha256": "6a1ee543e5282cd9061881edf462e6fdab181f328da71fc2c9a6950a80e94d01",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libopenmpt/include/miniz/LICENSE": {
+  "url": "https://raw.githubusercontent.com/OpenMPT/openmpt/6c0a06bc2a3b9588503fc627aad3a47ecdc6d0d0/include/miniz/LICENSE",
+  "sha256": "0115478d567121238cf6cc1c0c361926cf07a49d9e4c9e66da97fac6a01646b3",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libopenmpt/include/stb_vorbis/LICENSE": {
+  "url": "https://raw.githubusercontent.com/nothings/stb/5a0bb8b1c1b1ca3f4e2485f4114c1c8ea021b781/LICENSE",
+  "sha256": "bebfe904b14301657e4e5d655c811d51fd31b97c455b9cc2d8600d6bac6cff63",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libpng/LICENSE": {
+  "url": "https://raw.githubusercontent.com/pnggroup/libpng/v1.6.58/LICENSE",
+  "sha256": "bdb0a645ea18c60507d0368379b1ac5474b92255fcc2d115e07486a7672ba526",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libsodium/LICENSE": {
+  "url": "https://raw.githubusercontent.com/jedisct1/libsodium/1.0.22-RELEASE/LICENSE",
+  "sha256": "508a76d186356c0dd807a670ef510964f8724557024796a2c426c6c0e19ab683",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libssh/BSD": {
+  "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/BSD",
+  "sha256": "0f87c329551cd784a501fc72c7a936c5dbeb527d20e0f87e4d30015edea3cf5d",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libssh/COPYING": {
+  "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/COPYING",
+  "sha256": "1656186e951db1c010a8485481fa94587f7e53a26d24976bef97945ad0c4df5a",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libssh/external/bcrypt_pbkdf.c": {
+  "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/src/external/bcrypt_pbkdf.c",
+  "sha256": "087ecb005be6245b398852763e1d6f955cc62924e3c2e7114305dd66476378cd",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/libssh/external/blowfish.c": {
+  "url": "https://gitlab.com/libssh/libssh-mirror/-/raw/libssh-0.12.2/src/external/blowfish.c",
+  "sha256": "da3888ebdd3987b655f5af7b8cca104347df42bff299d6f77b78b63207be6551",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/libtasn1/COPYING.LESSERv2": {
+  "url": "https://gitlab.com/gnutls/libtasn1/-/raw/v4.21.0/COPYING.LESSERv2",
+  "sha256": "20e50fe7aae3e56378ebf0417d9de904f55a0e61e4df315333e632a4d3555d95",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libunibreak/LICENCE": {
+  "url": "https://raw.githubusercontent.com/adah1972/libunibreak/libunibreak_5_1/LICENCE",
+  "sha256": "0c57e2ec42ece17791a75d2f9b2f8e0663181be008667a507f765b3ef22522db",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libunistring/COPYING": {
+  "url": "https://sources.debian.org/data/main/libu/libunistring/1.4.2-1/COPYING",
+  "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libunistring/COPYING.LIB": {
+  "url": "https://sources.debian.org/data/main/libu/libunistring/1.4.2-1/COPYING.LIB",
+  "sha256": "a853c2ffec17057872340eee242ae4d96cbf2b520ae27d903e1b2fef1a5f9d1c",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libva/COPYING": {
+  "url": "https://raw.githubusercontent.com/intel/libva/2.24.0/COPYING",
+  "sha256": "c86a782ee845b52472dae9b9d79fb915d333628ac0efe49cdce63644814931de",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libvpl/LICENSE": {
+  "url": "https://raw.githubusercontent.com/intel/libvpl/v2.17.0/LICENSE",
+  "sha256": "bf1cfac2e2792b6e1e995ce103d70796aecaf2ec7e4c5fe5474f7acec7b4a677",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libvpx/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/AUTHORS",
+  "sha256": "8a98b560e5314713550e6d3ba2d8acf3ef54dfc870fc448bef08a7c57648a0bd",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libvpx/LICENSE": {
+  "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/LICENSE",
+  "sha256": "8267348d5af1262c11d1a08de2f5afc77457755f1ac658627dd9acf71011d615",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libvpx/PATENTS": {
+  "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/PATENTS",
+  "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libvpx/third_party/x86inc/LICENSE": {
+  "url": "https://raw.githubusercontent.com/webmproject/libvpx/d2413e2ca11039724ca33bb4d661ca2c94cb501e/third_party/x86inc/LICENSE",
+  "sha256": "719d8fa235f2068e0ae6d6a7dceb0a7720d7840f0f0ebed29957989e6ded3cd8",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libwebp/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/AUTHORS",
+  "sha256": "f251be89fd442bd9d701360730aea163cc8e2076ff03528f59267dc2c4f8b60a",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libwebp/COPYING": {
+  "url": "https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/COPYING",
+  "sha256": "5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libwebp/PATENTS": {
+  "url": "https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/PATENTS",
+  "sha256": "cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libxml2/Copyright": {
+  "url": "https://raw.githubusercontent.com/GNOME/libxml2/v2.15.4/Copyright",
+  "sha256": "5d4873884a890122a4b9b20ad56ac6f7da1d796a5bfcf04a427970ac96217626",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libzmq/LICENSE": {
+  "url": "https://raw.githubusercontent.com/zeromq/libzmq/v4.3.5/LICENSE",
+  "sha256": "1f256ecad192880510e84ad60474eab7589218784b9a50bc7ceee34c2b91f1d5",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/libzmq/external/sha1/license.txt": {
+  "url": "https://raw.githubusercontent.com/zeromq/libzmq/v4.3.5/external/sha1/license.txt",
+  "sha256": "cb1a4e594fc67ecde3e6d704b94d6ac4385a6027d0605702c675d182f186eeb6",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/mingw-w64/COPYING": {
+  "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/COPYING",
+  "sha256": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/mingw-w64/COPYING.MinGW-w64-runtime.txt": {
+  "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/COPYING.MinGW-w64-runtime/COPYING.MinGW-w64-runtime.txt",
+  "sha256": "1db8da07b436c68833c0673ffee3d9fcb2526047f3820b81661865dfedc79a1f",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/mingw-w64/DISCLAIMER": {
+  "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/DISCLAIMER",
+  "sha256": "039ed6b4f31bb7fb97e733170b58cc435335352e4745734fcfd113877fdaf340",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/mingw-w64/DISCLAIMER.PD": {
+  "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/DISCLAIMER.PD",
+  "sha256": "87f33608570312a0f2a9745edcb2527275df813b13982e8c3b3f893d88a4141a",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/nettle/COPYING.LESSERv3": {
+  "url": "https://git.lysator.liu.se/nettle/nettle/-/raw/nettle_4.0_release_20260205/COPYING.LESSERv3",
+  "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/nettle/COPYINGv2": {
+  "url": "https://git.lysator.liu.se/nettle/nettle/-/raw/nettle_4.0_release_20260205/COPYINGv2",
+  "sha256": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/nettle/COPYINGv3": {
+  "url": "https://git.lysator.liu.se/nettle/nettle/-/raw/nettle_4.0_release_20260205/COPYINGv3",
+  "sha256": "e6037104443f9a7829b2aa7c5370d0789a7bda3ca65a0b904cdc0c2e285d9195",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/nv-codec-headers/dynlink_loader.h": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/n13.1.15.0/include/ffnvcodec/dynlink_loader.h",
+  "sha256": "144c0927b6009d5af34a3a7335b0c8c337eec287b4846dd3ac8519c06956662a",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/nv-codec-headers/nvEncodeAPI.h": {
+  "url": "https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/n13.1.15.0/include/ffnvcodec/nvEncodeAPI.h",
+  "sha256": "8776fddcb8febc6aec4d73989b1f21831eb30306bc583da55b4bf0c14a1dc228",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/ogg/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/xiph/ogg/06a5e0262cdc28aa4ae6797627a783b5010440f0/AUTHORS",
+  "sha256": "6fcb33d0cdd60b5054e7df820916388b590427514288c2bab01c626bb8ae9506",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/ogg/COPYING": {
+  "url": "https://raw.githubusercontent.com/xiph/ogg/06a5e0262cdc28aa4ae6797627a783b5010440f0/COPYING",
+  "sha256": "d2ab5758336489da61c12cc5bb757da5339c4ae9001f9bb0562b4370249af814",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/openal-soft/BSD-3Clause": {
+  "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/BSD-3Clause",
+  "sha256": "b5a08cf98996dd83aa906a72c163600f6cb17a65ce546a553815a1267abd43ff",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/openal-soft/COPYING": {
+  "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/COPYING",
+  "sha256": "d808ce217e5b611854da622b57ec29fe545584c48bc5352fae72a4b6e5074a15",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/openal-soft/LICENSE-pffft": {
+  "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/LICENSE-pffft",
+  "sha256": "64056328b3e7bc104e24ef96accc1a7abead156f0c02d1b87c97e3f3a28030de",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/openal-soft/fmt-11.2.0/LICENSE": {
+  "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/fmt-11.2.0/LICENSE",
+  "sha256": "07580f2a3b35709ce703d523f447b242f6dfec7582a8c0df102c7fa2849375f8",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/openal-soft/gsl/LICENSE": {
+  "url": "https://raw.githubusercontent.com/kcat/openal-soft/1.25.2/gsl/LICENSE",
+  "sha256": "4c21dc82a1c7186ea754fd59d504c00947953a3401fe8e24eaa44109ef8e2555",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/opencore-amr/LICENSE": {
+  "url": "https://sourceforge.net/p/opencore-amr/code/ci/7dba8c32238418ce0b316a852b2224df586ca896/tree/LICENSE?format=raw",
+  "sha256": "8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/opencore-amr/opencore/NOTICE": {
+  "url": "https://sourceforge.net/p/opencore-amr/code/ci/7dba8c32238418ce0b316a852b2224df586ca896/tree/opencore/NOTICE?format=raw",
+  "sha256": "d106802b5e406073c1d10fbe9f638234c6973ebce37df71773179642085eb489",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/openjpeg/LICENSE": {
+  "url": "https://raw.githubusercontent.com/uclouvain/openjpeg/v2.5.4/LICENSE",
+  "sha256": "a6af136f3e15038a666b61f376612a07d9a4e48cb7c01adbf3e33b3f14ab49b6",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/openssl/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/openssl/openssl/openssl-3.6.4/LICENSE.txt",
+  "sha256": "7d5450cb2d142651b8afa315b5f238efc805dad827d91ba367d8516bc9d49e7a",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/opus/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/xiph/opus/503d81b138d76621aae4b12786e90de48aa8db3a/AUTHORS",
+  "sha256": "f9fd849e652219ce98e008303370b352d37663d0ffb27b8dc514ad93c9c7438b",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/opus/COPYING": {
+  "url": "https://raw.githubusercontent.com/xiph/opus/503d81b138d76621aae4b12786e90de48aa8db3a/COPYING",
+  "sha256": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/opus/LICENSE_PLEASE_READ.txt": {
+  "url": "https://raw.githubusercontent.com/xiph/opus/503d81b138d76621aae4b12786e90de48aa8db3a/LICENSE_PLEASE_READ.txt",
+  "sha256": "7efb4989e0cd1b256229bdf2f09300c5d14e35db0e7476bfb87fac243498273d",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/pixman/COPYING": {
+  "url": "https://gitlab.freedesktop.org/pixman/pixman/-/raw/pixman-0.46.4/COPYING",
+  "sha256": "fac9270f0987b96ff4533fca3548c633e02083cbba4a0172a3b149b2e4019793",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/rubberband/COPYING": {
+  "url": "https://raw.githubusercontent.com/breakfastquay/rubberband/e4296ac80b1170018a110bc326fd0d45a0eb27d6/COPYING",
+  "sha256": "cedd4c1885d75991bf1077cc6e33359103cf04fbc996f20d30ab043d5fc5fcc5",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/speex/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/xiph/speex/a1b872e6704cc5825750098ce0e0c0b4aacaef4d/AUTHORS",
+  "sha256": "da457c4cb1faec3b1dabad4ddb8269c560347686965052afcdde6902ea0e8827",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/speex/COPYING": {
+  "url": "https://raw.githubusercontent.com/xiph/speex/a1b872e6704cc5825750098ce0e0c0b4aacaef4d/COPYING",
+  "sha256": "2654a4264b2bfe298dedc508748d140111840c315cc8eb646a3a68c13fa75b01",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/srt/LICENSE": {
+  "url": "https://raw.githubusercontent.com/Haivision/srt/v1.5.7/LICENSE",
+  "sha256": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/srt/srtcore/udt.h": {
+  "url": "https://raw.githubusercontent.com/Haivision/srt/v1.5.7/srtcore/udt.h",
+  "sha256": "c5a79ccf82c1d5e7314e30701b9e1e816397589380086595de21ebe36ff940e4",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/theora/COPYING": {
+  "url": "https://gitlab.xiph.org/xiph/theora/-/raw/v1.2.0/COPYING",
+  "sha256": "8417fad7da775735564e209484a2e011e0fa201e94f01fdbee6e4977e478e6fc",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/theora/LICENSE": {
+  "url": "https://gitlab.xiph.org/xiph/theora/-/raw/v1.2.0/LICENSE",
+  "sha256": "2c902950c73a63cd285dc0c36573de9c5fefe66d49312949c51d941f33e92932",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vid.stab/COPYING.LESSER": {
+  "url": "https://raw.githubusercontent.com/georgmartius/vid.stab/e2445c4081658318223762a696eb1c645c2d7168/COPYING.LESSER",
+  "sha256": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vid.stab/LICENSE": {
+  "url": "https://raw.githubusercontent.com/georgmartius/vid.stab/e2445c4081658318223762a696eb1c645c2d7168/LICENSE",
+  "sha256": "71c1072d2c2597bbe25f7defc01f9082f4bae9b54ba73a8c5c7ca423fef92e8d",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vid.stab/RELICENSE.md": {
+  "url": "https://raw.githubusercontent.com/georgmartius/vid.stab/e2445c4081658318223762a696eb1c645c2d7168/RELICENSE.md",
+  "sha256": "c901d8cd73310dd54e985e93c83f56bcb53363c62e8d0316461648d15adb58df",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vmaf/LICENSE": {
+  "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/LICENSE",
+  "sha256": "a6fdb51d02b9dfe198e55534bb8047fe6d756eda117f4ff83de98f92c1952710",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vmaf/libsvm/COPYRIGHT": {
+  "url": "https://raw.githubusercontent.com/cjlin1/libsvm/v324/COPYRIGHT",
+  "sha256": "157091ef0b3f1213e9746e6c64b5cb0ec80d44252c9298821669ad70902cc200",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vmaf/libvmaf/src/ext/x86/x86inc.asm": {
+  "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/ext/x86/x86inc.asm",
+  "sha256": "3846dd094e7b3a23f06b2a40f3c23b7be4b93781869aaeb0f5a31e69141a4b54",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vmaf/libvmaf/src/feature/iqa/iqa.h": {
+  "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/feature/iqa/iqa.h",
+  "sha256": "fef06511ae6e199353d09cf5476893440483b34a93051fc5ffb515a28af71007",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/vmaf/libvmaf/src/feature/third_party/xiph/psnr_hvs.c": {
+  "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/feature/third_party/xiph/psnr_hvs.c",
+  "sha256": "0b4bde7fa99cf291859e065ee9d496826f0ad8f1651b294f3f8b309d0ff1b937",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "ffmpeg/libraries/vmaf/mkdirp/Readme.md": {
+  "url": "https://raw.githubusercontent.com/stephenmathieson/mkdirp.c/4587acadbc304080b247aa4b2fc0b3d6ba1fe979/Readme.md",
+  "sha256": "9ac19e840f20ed121a00f6a97acba3accbea315ad777394109ba6931ee29136f",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vmaf/pdjson/UNLICENSE": {
+  "url": "https://raw.githubusercontent.com/skeeto/pdjson/57eb2c440bed243665e35caf418100de0a2c1b3d/UNLICENSE",
+  "sha256": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vo-amrwbenc/COPYING": {
+  "url": "https://sourceforge.net/p/opencore-amr/vo-amrwbenc/ci/884dd247dbeb6b2bd2cd3291c4872de95700291f/tree/COPYING?format=raw",
+  "sha256": "8b3f1762349248d444ab9acbafe73941254e36e1064954da56bb9ddbd5873ddb",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vo-amrwbenc/NOTICE": {
+  "url": "https://sourceforge.net/p/opencore-amr/vo-amrwbenc/ci/884dd247dbeb6b2bd2cd3291c4872de95700291f/tree/NOTICE?format=raw",
+  "sha256": "e2ae60e14bece975eeab49210fcaf4ee529b77e6ca13e7d6556b6bb203897b31",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vorbis/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/xiph/vorbis/1b75110b5a2754ba1931d82dd83cb822b266a21d/AUTHORS",
+  "sha256": "f5cab9f16035f770f50299f85cf2938c06dc3a9a30425961067788102ec896d3",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/vorbis/COPYING": {
+  "url": "https://raw.githubusercontent.com/xiph/vorbis/1b75110b5a2754ba1931d82dd83cb822b266a21d/COPYING",
+  "sha256": "ec1815db59fcd302846df949d7424876cb2e2dc5ed1606c5fb0b36787b1cf43a",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/winpthreads/COPYING": {
+  "url": "https://raw.githubusercontent.com/mingw-w64/mingw-w64/v14.0.0/mingw-w64-libraries/winpthreads/COPYING",
+  "sha256": "63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/x264/AUTHORS": {
+  "url": "https://code.videolan.org/videolan/x264/-/raw/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/AUTHORS",
+  "sha256": "783150c1bef404fc7140924f3006eff27c940ea73ef38b3bc76fcb9c173229a5",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/x264/COPYING": {
+  "url": "https://code.videolan.org/videolan/x264/-/raw/0480cb05fa188d37ae87e8f4fd8f1aea3711f7ee/COPYING",
+  "sha256": "32b1062f7da84967e7019d01ab805935caa7ab7321a7ced0e30ebe75e5df1670",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/x265/COPYING": {
+  "url": "https://raw.githubusercontent.com/Multicorewareinc/x265/116b87573ed0cec20b75ccacd5641bf06f6e57bd/COPYING",
+  "sha256": "d8afb1bcc7a2cfc603683b168d6987ef0a48e59e0da3693bf55c5d33b67e2b49",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/x265/source/dynamicHDR10/json11/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/Multicorewareinc/x265/116b87573ed0cec20b75ccacd5641bf06f6e57bd/source/dynamicHDR10/json11/LICENSE.txt",
+  "sha256": "950e288a2548cb33f6a90d23958806b0803f510ab17c600d661619a73ae3a6c8",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/xvid/AUTHORS": {
+  "url": "https://raw.githubusercontent.com/m-ab-s/xvid/bcc05936282760d832ffe9cdd9ef68c7b1be4560/xvidcore/AUTHORS",
+  "sha256": "c6fc2bbc06918472097224a9d7096cf47d8337643afd3b9b9b281cb17711b29e",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/xvid/LICENSE": {
+  "url": "https://raw.githubusercontent.com/m-ab-s/xvid/bcc05936282760d832ffe9cdd9ef68c7b1be4560/xvidcore/LICENSE",
+  "sha256": "2ab06d2335f9781f1a485c78a557e6c61b6c24e118caad4d4210c46426bbce95",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/xz/COPYING": {
+  "url": "https://raw.githubusercontent.com/tukaani-project/xz/v5.8.3/COPYING",
+  "sha256": "616a3ad264ce29b8f1cb97e53037b139d406899ca8d1f799651e17bfa09830b8",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/xz/COPYING.0BSD": {
+  "url": "https://raw.githubusercontent.com/tukaani-project/xz/v5.8.3/COPYING.0BSD",
+  "sha256": "0b01625d853911cd0e2e088dcfb743261034a091bb379246cb25a14cc4c74bf1",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/zimg/COPYING": {
+  "url": "https://raw.githubusercontent.com/sekrit-twc/zimg/67e0603271c080e22c8429856dd4a8a56587e61e/COPYING",
+  "sha256": "7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/zimg/graphengine/COPYING": {
+  "url": "https://raw.githubusercontent.com/sekrit-twc/graphengine/cb5b2ce13384ec2491f0c37256ea210034799f69/COPYING",
+  "sha256": "7637386b5f81e8a719ca336233149005e5fa28b5e6054ea7b67de49355b0ad40",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/zlib-ng/LICENSE.md": {
+  "url": "https://raw.githubusercontent.com/zlib-ng/zlib-ng/2.3.3/LICENSE.md",
+  "sha256": "6c9f0d975b41afaa34d22f55bb8986ce69e5cb7ad327cb2b28820cd425edf5ee",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/zlib/LICENSE": {
+  "url": "https://raw.githubusercontent.com/madler/zlib/v1.3.1/LICENSE",
+  "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/zstd/COPYING": {
+  "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/COPYING",
+  "sha256": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505",
+  "downloaded": "2026-12-05"
+ },
+ "ffmpeg/libraries/zstd/LICENSE": {
+  "url": "https://raw.githubusercontent.com/facebook/zstd/v1.5.7/LICENSE",
+  "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+  "downloaded": "2026-12-05"
+ },
+ "scipy-1.18.1/bundled/LICENSES_bundled.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/LICENSES_bundled.txt",
+  "sha256": "45b1a2cf4eb57277812fcbca2b6af7d84e98c942a5e4dcc360610f49de16c63f",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/arpack/ARPACK_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_eigen/arpack/arnaud/ARPACK_LICENSE.txt",
+  "sha256": "53c82c54b92d94ef8c2ffee82e12135c6c3fdf23c3949d7bf6315282b14d6b8b",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/arpack/LICENSE": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_eigen/arpack/arnaud/LICENSE",
+  "sha256": "f49da99252dee2c12dbd5c71762b0724063f4531de193fbcece550ad9a3b6354",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/array_api_compat/LICENSE": {
+  "url": "https://raw.githubusercontent.com/data-apis/array-api-compat/145bd7d3f41d0cf98f0a7f35ba7e255874dec948/LICENSE",
+  "sha256": "4ffd978e3fa18d058d98c66771cfea7ed634aaf7023cf9612b8b55eee9a8f0fe",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/array_api_extra/LICENSE": {
+  "url": "https://raw.githubusercontent.com/data-apis/array-api-extra/02afc63f8133caad1bf8991eefffb1f8d13ca700/LICENSE",
+  "sha256": "58494398fe147fdce76a68b2decd4c08ce3a1ea237b6d6785001c15f822c6ed6",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/biasedurn/license.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/stats/biasedurn/license.txt",
+  "sha256": "c2bf3b1e5a5cde539b9f8e38b5c870f49db0b5f01c7f9cdd1d1291bafc81d22f",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/boost_math/LICENSE": {
+  "url": "https://raw.githubusercontent.com/boostorg/math/c114cf4a6ae958ce87ed6db4d55c1db4ec0a9c74/LICENSE",
+  "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/chebfun/_bary_rational.py": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/interpolate/_bary_rational.py",
+  "sha256": "7d4cffe85836beec002e2889431370739620b78e47641b751dfaa3239c34c8ac",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "scipy/cobyqa/LICENSE": {
+  "url": "https://raw.githubusercontent.com/cobyqa/cobyqa/69b7177b9febb9178a5f7a9d61200407f1f77d25/LICENSE",
+  "sha256": "a4d7975be6d6487b7125ce6e79f299a5396b300b1a67e3644a1cf6467b426708",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/direct/COPYING": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/optimize/_direct/COPYING",
+  "sha256": "a7669da81aac1b0539f161cf93d6a94956d24ff476537e0b0579925997eec3f0",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/dop/LICENSE_DOP": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/integrate/src/LICENSE_DOP",
+  "sha256": "ed9bf58c6d74d3fad9d92d1d67d9bff8141d8ab60de784516b0711364fd43357",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/ducc0/LICENSE.md": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/subprojects/duccfft/LICENSE.md",
+  "sha256": "c254b2b5fd30ae3c89d36ba061730563b9760fca04f1b746a1b2c3157da2c789",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/fast_float/LICENSE-MIT": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/fast_matrix_market/dependencies/fast_float/LICENSE-MIT",
+  "sha256": "e562f3f974ced7e69dd1db77b820b36bcf8f30377f1aa105723fba449c53c4e6",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/fast_matrix_market/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/LICENSE.txt",
+  "sha256": "4421977664ada9a02087ab1b031b50335f02b500e2cb58a1757074f31b4a89f5",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/filereaderlp/LICENSE": {
+  "url": "https://raw.githubusercontent.com/scipy/HiGHs/4f96ee8f40b2d3a46e00d6137d5eb31044680776/extern/filereaderlp/LICENSE",
+  "sha256": "4374bb8064e5302f5ac6b82fd3e153a36670f04d0a6ee1bc55b3dc3faee923cc",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/getLebedevSphere/_lebedev.py": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/integrate/_lebedev.py",
+  "sha256": "9dfe2476c3cece2672694bbf9dabee87a3228eccaf123cbe15f8d184198dc4dc",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "scipy/highs/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/HiGHs/4f96ee8f40b2d3a46e00d6137d5eb31044680776/LICENSE.txt",
+  "sha256": "10b39dba7b7731175f0705398b6db4320b64add1bd2ed9f9ec5b512a9ef1bd95",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/lbfgsb/README": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.14.1/scipy/optimize/lbfgsb_src/README",
+  "sha256": "14285792eef6daed32a2e646854a1083b5730ead24389e8c0a88587124164ab8",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/lbfgsb/__lbfgsb.c": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.17.1/scipy/optimize/__lbfgsb.c",
+  "sha256": "0519789db86a2f80398b6c8e14d081fcd95b6136574388b36751042ea8861f5d",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "scipy/mdspan/LICENSE": {
+  "url": "https://raw.githubusercontent.com/kokkos/mdspan/mdspan-0.6.0/LICENSE",
+  "sha256": "a1a3a9575a88ed1f2173dcc1599ddc096c8dfab7b74fe4e6146021bd68151240",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/minpack/disclaimer": {
+  "url": "https://netlib.org/minpack/disclaimer",
+  "sha256": "f5b330efdad110cdd84d585ec61220b0650461fa599e36b13e1726c9346dcfb9",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/numpy_logfactorial/logfactorial.c": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/stats/libnpyrandom/logfactorial.c",
+  "sha256": "9607a229c5486b65ddb24292679fb017265d8bd11305f1e5185429ecd8e6ac6a",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "scipy/numpy_logfactorial/logfactorial.h": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/stats/libnpyrandom/logfactorial.h",
+  "sha256": "1c51c5a9c411851d4ba4c107912630d9428ec5c3b9f4edb919fedcb85b905b2e",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "scipy/packaging_version/LICENSE.BSD": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/_external/packaging_version/src/LICENSE.BSD",
+  "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/pdqsort/license.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/HiGHs/4f96ee8f40b2d3a46e00d6137d5eb31044680776/extern/pdqsort/license.txt",
+  "sha256": "323fc18e35fcf058d69d684022ef844f206cb8fefb2bac1298fa1767e0b9ae38",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/prima/LICENCE.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/subprojects/pyprima/pyprima/LICENCE.txt",
+  "sha256": "997379b2c1bf53a391d2fd3295dce75bf3c94ed28d64882ede30d1b518cb0dd6",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/propack/LICENSE": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_propack/PROPACK/LICENSE",
+  "sha256": "f49da99252dee2c12dbd5c71762b0724063f4531de193fbcece550ad9a3b6354",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/propack/PROPACK_LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_propack/PROPACK/PROPACK_LICENSE.txt",
+  "sha256": "7f961824c2570a623cb1420269cd4336807776379ac161771aacbecfdcf176c0",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/pybind11/LICENSE": {
+  "url": "https://raw.githubusercontent.com/pybind/pybind11/v3.0.4/LICENSE",
+  "sha256": "83965b843b98f670d3a85bd041ed4b372c8ec50d7b4a5995a83ac697ba675dcb",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/pyduccfft/LICENSE.md": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/fft/_duccfft/LICENSE.md",
+  "sha256": "c254b2b5fd30ae3c89d36ba061730563b9760fca04f1b746a1b2c3157da2c789",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/pystreambuf/pystreambuf.h": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/src/pystreambuf.h",
+  "sha256": "017cbea09dcbeade28614de7987d4e5122de2406e1e6715e4fa74d3f2c6791f4",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "scipy/pythran/LICENSE": {
+  "url": "https://raw.githubusercontent.com/serge-sans-paille/pythran/0.19.0/LICENSE",
+  "sha256": "0be9f14c66a9a3cb66d5263a6495437862ce0c9cdf60d4a6c36d1e51b1244c6e",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/qhull/COPYING.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/subprojects/qhull_r/libqhull_r/COPYING.txt",
+  "sha256": "106d55c931fd6a84822e5345d900273d059f1c27310d02567ccb313c5d18c55d",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/ryu/LICENSE-Boost": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/io/_fast_matrix_market/fast_matrix_market/dependencies/ryu/LICENSE-Boost",
+  "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/sobol_joe_kuo/licence": {
+  "url": "https://web.maths.unsw.edu.au/~fkuo/sobol/licence",
+  "sha256": "9d10226b50eeb34be0ab06bfa3392c7bd1f04bf602f9af4343295d1fd003d0e3",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/superlu/License.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/sparse/linalg/_dsolve/SuperLU/License.txt",
+  "sha256": "f0cedf52503b2d42b83411a0a16e6fefac346dfad8fddc66f50050150123470c",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/tnc/LICENSE": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/optimize/tnc/LICENSE",
+  "sha256": "3df9207af2fdb861af0ae3b22026f163b9bcfab4e525dc4943afe2ffa3f77624",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/trlib/trlib.h": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/optimize/_trlib/trlib.h",
+  "sha256": "03385fa5940d1f2251ecc1fbc8d4782dbac5e621d170856716b2047a8405c5c5",
+  "downloaded": "2026-12-05",
+  "kept": "license comment only"
+ },
+ "scipy/uarray/LICENSE": {
+  "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/scipy/_lib/_uarray/LICENSE",
+  "sha256": "c80c39b5fce06ba4897e14e0b0a88b54458334d951eb1361402ffad2cfb863b4",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/unuran/license.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/unuran/7e2344e93eb688acc430393c12228419fa130b9b/license.txt",
+  "sha256": "8d62d5c8e1752ee5c3d3a0f8fd0dd0b45865c243fa282cf5e63f00288a01c5ee",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/xsf/LICENSE": {
+  "url": "https://raw.githubusercontent.com/scipy/xsf/f7b85f505a94fd398024478d2e747b01dd2d7a6d/LICENSE",
+  "sha256": "632f86f8bd24a264ac49c002f39866f407a38e8cbd8a6568df7596cc7fbe0048",
+  "downloaded": "2026-12-05"
+ },
+ "scipy/xsf/LICENSES_bundled.txt": {
+  "url": "https://raw.githubusercontent.com/scipy/xsf/f7b85f505a94fd398024478d2e747b01dd2d7a6d/LICENSES_bundled.txt",
+  "sha256": "e28d89b1e6c248e98d1f02c946f52556e76e8757bec371cf5a67bffe7aa43cac",
+  "downloaded": "2026-12-05"
+ }
+}

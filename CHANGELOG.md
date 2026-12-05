@@ -2,6 +2,29 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased: fixes after 0.8.3 (Mac check and review)
+
+- **Saving over a file that cannot be written no longer deletes it.** Save TIFF and Export all stacks removed an
+  existing file at the target when it could not be opened (e.g. a read-only file in a folder you can write to,
+  macOS and Linux): 0.8.3 removed whatever was at the path after a failed write. Now the file is opened first; a
+  file that cannot be opened stays, and only a file that was opened and then failed is removed.
+- **Export all stacks writes the fused channels of a mosaic into one file whenever it writes their tiles so**: by
+  the same rule (a second apart, up to 30 s for the channels of one scan by its channel loop). 0.8.3 used a 1 s
+  check for the fused mosaics, so a mosaic whose channels were stamped 2-30 s apart got one file per channel
+  while each tile file held all channels.
+- Export all stacks: a stack joins the channels of a scan only within that time of every one of them (a series of
+  stacks a second apart no longer chains into one file); channels with an unknown axis declared z or t on one
+  channel only are written as files of their own (0.8.3 grouped them and then wrote neither);
+  `msr_reader --group geometry` merges stacks of equal time stamp again, as documented.
+- Composite: when the channels are grouped anew (another channel stitched or placed otherwise), one channel stays
+  ticked (the 2D view could go black while 3D and Save showed one channel); a channel that joins the composite
+  again gets a colour no other channel has.
+- Mosaic tab: *Apply to all channels* is greyed out while a registration runs (its click was ignored); *Place P_6
+  like P_1* keeps the orientation a third channel was given on its own (the notice offers it as a layout of its
+  own).
+- The file list is as wide as the labels of a mosaic tile need in the system's font (322 px with the macOS font;
+  at the former 270 px the second line, shape and time, was cut in the middle on macOS).
+
 ## v0.8.3 (2026-12-05): mosaics of ImSpector Pro 7.2.5, the channels of a tile together, notices for mosaics and stitching
 
 - **ImSpector Pro 7.2.5 files are now read from their header**, not by the structure scan. Their stack header

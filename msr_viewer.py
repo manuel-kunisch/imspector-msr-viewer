@@ -218,6 +218,30 @@ def _file_part_many(stacks: list) -> str:
     return "_".join(f"S{p + 1}" for p, _ in stacks) + f"_{mr._safe(device)}"
 
 
+def _mosaic_export_groups(stacks: list) -> list[list[tuple]]:
+    """Export all stacks: the fused mosaics of *stacks* ((pos, stack) pairs) in groups written as one multi-channel
+    file each: the channels of one acquisition, placed and fused alike (same tiles and placement, blending, axes,
+    shape and type, other detectors), with first tiles of one scan by the rule that merges the tiles themselves
+    (msr_reader._one_scan: a second, 30 s for the channels of one scan by its channel loop), with every mosaic of
+    the group."""
+    groups: list[list[tuple]] = []
+    for i, s in stacks:
+        if not isinstance(s, mm.MosaicStack):
+            continue
+        m = s.mosaic
+
+        def alike(t, s=s, m=m) -> bool:
+            return (t.mosaic.same_grid(m) and t.mosaic.same_placement(m) and t.mosaic.blend == m.blend
+                    and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype
+                    and t.mosaic.detector_key != m.detector_key and mr._one_scan(t.mosaic.first, m.first))
+        g = next((g for g in groups if all(alike(t) for _, t in g)), None)
+        if g is None:
+            groups.append([(i, s)])
+        else:
+            g.append((i, s))
+    return groups
+
+
 def _frozen(s: mr.DataStack) -> mr.DataStack:
     """For work in another thread: a mosaic fixed to its current layout (other stacks as they are)."""
     return s.mosaic.frozen_stack() if isinstance(s, mm.MosaicStack) else s
@@ -1742,7 +1766,8 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter.addWidget(self.center)
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([270, 820, 390])
+        tree_w = self._tree_width()
+        splitter.setSizes([tree_w, 820 - (tree_w - 270), 390])
         splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
 
@@ -1758,6 +1783,18 @@ class MainWindow(QtWidgets.QMainWindow):
         sb.addPermanentWidget(self.busy)
         sb.addPermanentWidget(self.zoom_label)
         self.overlay = DropOverlay(self)
+
+    def _tree_width(self) -> int:
+        """Default width of the file list: the second line of a 3D tile's label ('124 × 1024 × 1024  ·  15:49:52',
+        up to 3-digit planes and 4-digit sides, in the widest digits) two levels deep beside its 40 px thumbnail and
+        the scroll bar of the expanded Tiles group, in the list's font.  Labels one level up (the fused mosaics)
+        have 20 px more.  Fusion on every platform: the same margins, only the font differs; the macOS system font
+        is wider than Segoe UI 9 pt, and these lines were cut at the former fixed 270 px."""
+        t = self.tree
+        line = t.fontMetrics().horizontalAdvance("000 × 0000 × 0000  ·  00:00:00")
+        icon = t.iconSize().width() + 14   # thumbnail + the item's margins (12-13 px in Fusion)
+        scroll = t.style().pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent, None, t)
+        return max(270, 2 * t.frameWidth() + 3 * t.indentation() + icon + line + scroll)
 
     def _build_actions(self) -> None:
         st = self.style()
@@ -2461,8 +2498,13 @@ class MainWindow(QtWidgets.QMainWindow):
         s = stacks[pos]
         tile = _tile_key(s)
         left_out = self._mosaics_placed_otherwise()
-        return [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
-                and _tile_key(t) == tile and not (isinstance(t, mm.MosaicStack) and t.mosaic in left_out)]
+        cands = [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
+                 and _tile_key(t) == tile and not (isinstance(t, mm.MosaicStack) and t.mosaic in left_out)]
+        # one channel stays ticked, also in a group made anew (another channel stitched or placed otherwise, the
+        # ticked ones left out): else 2D would show nothing while 3D and Save fall back to the stack shown
+        if len(cands) > 1 and not any(self.comp_on.get(k, True) for k in cands):
+            self.comp_on[self.cur_key] = True
+        return cands
 
     def _mosaics_placed_otherwise(self) -> list:
         """The other channels of the mosaic shown (same tiles) whose tiles are placed otherwise (one stitched, the
@@ -2497,8 +2539,14 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.states[k]
 
     def _member_color(self, k: tuple, members: list[tuple]) -> QtGui.QColor:
+        """The colour of channel *k* in the composite: picked once, by its place among *members*, but not one that
+        another member already has (a channel that joins again after being placed otherwise or left out)."""
         if k not in self.comp_colors:
-            self.comp_colors[k] = QtGui.QColor(COMPOSITE_COLORS[members.index(k) % len(COMPOSITE_COLORS)])
+            used = {self.comp_colors[m].name() for m in members if m != k and m in self.comp_colors}
+            c = COMPOSITE_COLORS[members.index(k) % len(COMPOSITE_COLORS)]
+            if QtGui.QColor(c).name() in used:
+                c = next((x for x in COMPOSITE_COLORS if QtGui.QColor(x).name() not in used), c)
+            self.comp_colors[k] = QtGui.QColor(c)
         return self.comp_colors[k]
 
     def _composite_layers(self, members: list[tuple], idx: tuple) -> tuple[list, list]:
@@ -3913,22 +3961,7 @@ class MainWindow(QtWidgets.QMainWindow):
         out = os.path.join(folder, mr.file_stem(path) + "_tiff")
         # the fused mosaics as they are shown now (copies fixed to this layout); the channels of one mosaic placed
         # alike (same tiles and placement, other detectors) go into one multi-channel file, as their tiles do
-        groups: list[list[tuple]] = []
-        for i, s in enumerate(msr.stacks):
-            if not isinstance(s, mm.MosaicStack):
-                continue
-            m = s.mosaic
-
-            def alike(t, s=s, m=m) -> bool:   # the channels of one acquisition, each mosaic placed and fused alike
-                return (t.mosaic.same_grid(m) and t.mosaic.same_placement(m) and t.mosaic.blend == m.blend
-                        and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype
-                        and mr._same_time(t.time, s.time))
-            g = next((g for g in groups if alike(g[0][1])
-                      and all(t.mosaic.detector_key != m.detector_key for _, t in g)), None)
-            if g is None:
-                groups.append([(i, s)])
-            else:
-                g.append((i, s))
+        groups = _mosaic_export_groups(list(enumerate(msr.stacks)))
         mosaics = [(f"M{n:02d}_{_file_part_many(g)}_{g[0][1].mosaic.blend}" + (".tif" if imagej else ".ome.tif"),
                     [_frozen(s) for _, s in g]) for n, g in enumerate(groups, 1)]
 

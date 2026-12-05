@@ -298,6 +298,7 @@ class MosaicPanel(QtWidgets.QWidget):
         busy = self.busy
         self.run.setEnabled(not busy)
         self.detect.setEnabled(not busy)
+        self.copy_all.setEnabled(not busy)   # its layout comes when the registration has finished
         self.copy_all.setVisible(bool(self.siblings))
         what = "channels" if self._siblings_are_channels() else "mosaics"
         self.copy_all.setText(f"Apply to all {what}")
@@ -310,6 +311,13 @@ class MosaicPanel(QtWidgets.QWidget):
         """The other mosaics of the same tiles are other detectors: the channels of one mosaic scan."""
         dets = [m.detector_key for m in [self.mosaic] + self.siblings] if self.mosaic is not None else []
         return bool(self.siblings) and len(set(dets)) == len(dets)
+
+    def _own_layout(self, o) -> bool:
+        """The other mosaic *o* has a layout of its own that copying this one's would undo: it is stitched, or this
+        one has the default orientation and *o* another (set or detected)."""
+        m = self.mosaic
+        return o.layout == "aligned" or (tuple(m.orientation) == tuple(mm.DEFAULT_ORIENTATION)
+                                         and tuple(o.orientation) != tuple(m.orientation))
 
     def _update_sync_note(self) -> None:
         """Say so when the other channels are placed otherwise than this one (one stitched, the other not, another
@@ -326,10 +334,7 @@ class MosaicPanel(QtWidgets.QWidget):
             return
         what = "channels" if self._siblings_are_channels() else "mosaics"
         verb = "is" if len(off) == 1 else "are"
-        default = tuple(m.orientation) == tuple(mm.DEFAULT_ORIENTATION)
-
-        def own(o) -> bool:   # a layout of its own that copying this one would undo
-            return o.layout == "aligned" or (default and tuple(o.orientation) != tuple(m.orientation))
+        own = self._own_layout
         sources = []          # one per distinct layout of its own
         for o in off:
             if own(o) and not any(o.same_placement(x) for x in sources):
@@ -342,8 +347,8 @@ class MosaicPanel(QtWidgets.QWidget):
                             for x in sources)
             text = (f"{why}, {_name(m)} not: Composite merges only {what} placed alike. "
                     f"Place {_name(m)} like {take}"
-                    + (" (with the others that have no layout of their own)." if len(self.siblings) > len(sources)
-                       else "."))
+                    + (" (with the others that have no layout of their own)."
+                       if any(not own(o) for o in self.siblings) else "."))
         elif sources:
             text = (f"{_names(off)} {verb} placed otherwise ({m.placement_difference(off[0])}): Composite merges only "
                     f"{what} placed alike. <a href='apply'>Give {'it' if len(off) == 1 else 'them'} the layout of "
@@ -366,9 +371,10 @@ class MosaicPanel(QtWidgets.QWidget):
                 src = self.siblings[int(link.split(":", 1)[1])]
             except (ValueError, IndexError):
                 return
-            # this mosaic and the others without a layout of their own (not stitched) take the layout of src;
-            # a channel stitched on its own keeps its stitching
-            for other in [m] + [o for o in self.siblings if o is not src and o.layout != "aligned"]:
+            # this mosaic and the others without a layout of their own take the layout of src; a channel stitched
+            # or oriented on its own keeps it (the notice offers it as a source of its own), decided before copying
+            targets = [m] + [o for o in self.siblings if o is not src and not self._own_layout(o)]
+            for other in targets:
                 other.copy_layout(src)
                 self.changed.emit(other)
             self._sync_controls()
@@ -435,7 +441,7 @@ class MosaicPanel(QtWidgets.QWidget):
         self.thread.done.connect(lambda result, m=m, detect=detect: self._done(m, result, detect))
         self.thread.failed.connect(self._failed)
         self.thread.finished.connect(self._finished)
-        for w in (self.run, self.detect, self.stitch, self.orientation, self.source):
+        for w in (self.run, self.detect, self.stitch, self.orientation, self.source, self.copy_all):
             w.setEnabled(False)
         self.cancel.show()
         self.progress.setRange(0, 0)
@@ -464,7 +470,7 @@ class MosaicPanel(QtWidgets.QWidget):
     def _finished(self) -> None:
         self.cancel.hide()
         self.progress.hide()
-        for w in (self.run, self.detect, self.stitch, self.orientation, self.source):
+        for w in (self.run, self.detect, self.stitch, self.orientation, self.source, self.copy_all):
             w.setEnabled(True)
         self.thread = None
         self._update_sync_note()

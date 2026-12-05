@@ -1449,7 +1449,9 @@ _OME_UNITS = {"µm", "um", "nm", "mm", "cm", "m", "pm", "Å"}
 
 
 def _geometry(s: DataStack) -> tuple:
-    return (tuple(s.sizes), tuple(round(float(x), 4) for x in s.lengths), tuple(s.labels), s.dtype)
+    """Size, lengths, labels, type and axes (an unknown axis declared Z or T on one channel only: other axes, so
+    not the channels of one image)."""
+    return (tuple(s.sizes), tuple(round(float(x), 4) for x in s.lengths), tuple(s.labels), s.dtype, s.axes)
 
 
 def _seconds(t: str) -> int | None:
@@ -1516,10 +1518,11 @@ def _detector(s: DataStack) -> str:
 def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list[DataStack]], list[str]]:
     """Group stacks into multi-channel images.
 
-    mode 'auto': merge only stacks that were acquired together -- same time
-    stamp (up to a second, :func:`_same_time`), geometry and mosaic tile, different
-    detectors, identical settings snapshot.
-    'geometry': merge whenever time stamp and geometry match.  'none': never.
+    mode 'auto': merge only stacks that were acquired together -- time stamps of one
+    scan (:func:`_one_scan`: up to a second apart, 30 s for the channels of one scan by
+    its channel loop; with every stack of the group, so a series does not chain up),
+    same geometry and mosaic tile, different detectors, identical settings snapshot.
+    'geometry': merge whenever time stamp (equal) and geometry match.  'none': never.
     Returns the groups and notes about stacks that looked similar but were
     kept apart.
     """
@@ -1530,7 +1533,8 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
         if mode != "none" and "C" not in s.axes:
             for members in groups:
                 first = members[0]
-                if (not any(_one_scan(m, s) for m in members) or _geometry(first) != _geometry(s)
+                same_time = (first.time == s.time if mode == "geometry" else all(_one_scan(m, s) for m in members))
+                if (not same_time or _geometry(first) != _geometry(s)
                         or _split_position(first) != _split_position(s)):
                     continue  # another time or geometry, or another tile of a mosaic
                 if mode == "auto":
@@ -1644,10 +1648,14 @@ def _annotation(stacks: list[DataStack]) -> dict[str, str]:
 
 
 def _write_or_remove(path: str, write) -> None:
-    """Run *write*; if it fails, remove the partly written file (tifffile notices a wrong byte count only at
-    the end, after writing everything before it) and raise again."""
+    """Open *path* for writing and run write(fh); if writing fails, remove the partly written file (tifffile
+    notices a wrong byte count only at the end, after writing everything before it) and raise again.  A file that
+    cannot be opened (read-only, another user's) raises before it is touched and stays: only a file this call
+    opened, and so truncated, is removed."""
+    fh = open(_fs_path(path), "wb")
     try:
-        write()
+        with fh:
+            write(fh)
     except BaseException:
         with contextlib.suppress(OSError):
             os.remove(_fs_path(path))
@@ -1701,7 +1709,7 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
         if bigtiff:
             msr._warn(f"{os.path.basename(path)}: > 4 GB, ImageJ cannot open BigTIFF hyperstacks "
                       "(Fiji's Bio-Formats importer can)")
-        _write_or_remove(path, lambda: tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping,
+        _write_or_remove(path, lambda fh: tifffile.imwrite(fh, _iter_planes(stacks, axes, shape, mapping,
                                                                                      dtype),
                                                          imagej=True, metadata=md, **kwargs))
     else:
@@ -1728,7 +1736,7 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
         else:
             md["Channel"] = {"Name": names[:1]}
         md["MapAnnotation"] = _annotation(stacks)
-        _write_or_remove(path, lambda: tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping,
+        _write_or_remove(path, lambda fh: tifffile.imwrite(fh, _iter_planes(stacks, axes, shape, mapping,
                                                                                      dtype),
                                                          ome=True, metadata=md, **kwargs))
     return {"file": os.path.basename(path), "stacks": [s.index for s in stacks], "channels": names,

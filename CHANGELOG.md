@@ -7,7 +7,7 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
 - **Zeiss CZI and LSM, Leica LIF / LOF / XLEF, Nikon ND2, Olympus OIB / OIF / OIR, Abberior OBF, Imaris IMS,
   DeltaVision, ICS and Becker & Hickl SDT files open** like `.msr` and TIFF files, with every analysis (2D, 3D,
   projections, crop, video, line scan, PSF, save as TIFF). They are read by native Python packages (czifile,
-  liffile, nd2, oiffile, oirfile, obffile, h5py, mrc, sdtfile; ICS by its own reader), not by Bio-Formats: no
+  liffile, nd2, oiffile, oirfile, obffile, h5py with hdf5plugin, mrc, sdtfile; ICS by its own reader), not by Bio-Formats: no
   Java. Every channel of every image series becomes a stack with its pixel size, z step, frame interval or
   frame times, channel names and wavelengths, objective and acquisition settings (Info tab), the series'
   metadata in the Settings tab. Planes are read when needed: memory-mapped where possible, otherwise decoded

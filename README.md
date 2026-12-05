@@ -103,8 +103,8 @@ on PATH). scipy, scikit-image and matplotlib are optional (Gaussian fit, spline 
 plot export; scipy also speeds up the stitching filter). An existing environment gets them with
 `conda install -n msr -c conda-forge pyqtgraph imageio-ffmpeg scipy scikit-image matplotlib`.
 Other formats need their reader package, each only for its format (most need Python 3.12 or newer):
-`pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py mrc sdtfile` (imagecodecs also
-opens LZW / JPEG compressed TIFFs). Without one, files of that format say which package they need.
+`pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py hdf5plugin mrc sdtfile` (imagecodecs
+also opens LZW / JPEG compressed TIFFs, hdf5plugin LZ4-compressed Imaris files as Imaris 10 writes them). Without one, files of that format say which package they need.
 Packages installed with `pip install --user` are seen by every environment of the same Python version and can
 hide what an environment itself lacks.
 
@@ -289,7 +289,7 @@ from the LSM metadata; MetaMorph `.stk` and BigTIFF `.btf` / `.tf8` / `.tf2` ope
 | Nikon ND2 | `.nd2` | nd2 | XY positions as series; frame times from the recorded events; colour cameras as R, G, B |
 | Olympus FluoView | `.oib`, `.oif`, `.oir` | oiffile, oirfile | calibration from the instrument settings; the OIR reference image is its own series |
 | Abberior OBF | `.obf`, Abberior `.msr` | obffile | every stack a series; tile scans as a tile axis; tested with a STEDYCON file |
-| Imaris | `.ims` | h5py | full resolution level; channel names, colours and wavelengths |
+| Imaris | `.ims` | h5py, hdf5plugin | full resolution level; channel names, colours and wavelengths; LZ4 compression of Imaris 10; Imaris 3 files (TIFF inside) open as TIFFs |
 | DeltaVision | `.dv`, `.r3d` | mrc | wavelengths as channels; OMX raw SI files split into angle, z and phase axes (not reconstructed) |
 | ICS | `.ics` (+ `.ids`) | own reader | ICS 1 and 2, gzip; Huygens files with y up as in Fiji |
 | Becker & Hickl | `.sdt` | sdtfile | per detector an intensity image (sum over the TCSPC bins) and the TCSPC histogram (H axis); the first plane of a block decodes the whole block (seconds for large files) |

@@ -16,5 +16,6 @@ oiffile>=2026.10.15; python_version >= "3.12" # Olympus OIB / OIF
 oirfile>=2026.10.22; python_version >= "3.12" # Olympus OIR
 obffile>=2026.10.20; python_version >= "3.12" # Abberior OBF
 h5py>=3.16.0              # Imaris IMS
+hdf5plugin>=7.1.0         # Imaris IMS compressed with LZ4 (Imaris 10) and other HDF5 filters
 mrc>=0.4.0                # DeltaVision
 sdtfile>=2026.11.6; python_version >= "3.12" # Becker & Hickl SDT

@@ -80,6 +80,13 @@ a = Analysis(
 # own copy; PyInstaller would otherwise take it from whichever program on PATH has one
 a.binaries = [b for b in a.binaries if not re.fullmatch(r"(ucrtbase|api-ms-win-.*)\.dll", Path(b[0]).name, re.I)]
 
+# hdf5plugin (Imaris files compressed with LZ4): only the HDF5 filters microscopy files use (LZ4, zstd, Blosc,
+# Blosc2, bitshuffle, bzip2, all BSD / MIT style); the lossy scientific compressors it also ships (SZ, SZ3, ZFP, SPERR,
+# FCIDECOMP, HTJ2K) are left out, hdf5plugin then just does not register them
+_unused_h5_filters = re.compile(r"libh5(fcidecomp|sperr|sz3?|zfp|htj2k)\.", re.I)
+a.datas = [d for d in a.datas if not _unused_h5_filters.match(Path(d[0]).name)]
+a.binaries = [b for b in a.binaries if not _unused_h5_filters.match(Path(b[0]).name)]
+
 # license texts of the app, of Python and of the bundled packages: LICENSE.txt and LICENSES/ (GPL / LGPL v3,
 # BUNDLED.txt with versions, each package's own license files); see build_licenses.py
 sys.path.insert(0, str(project_root))

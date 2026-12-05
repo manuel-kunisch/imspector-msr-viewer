@@ -37,6 +37,16 @@ from ._spec import FormatInfo, SeriesSpec
 
 import h5py  # noqa: E402
 
+_h5p_log = logging.getLogger("hdf5plugin")
+_h5p_level = _h5p_log.level
+_h5p_log.setLevel(logging.CRITICAL)   # the apps ship only some of its filters: it would log an error for each other one
+try:   # registers the HDF5 compression filters h5py lacks: LZ4 (Imaris 10), zstd, Blosc, bitshuffle
+    import hdf5plugin  # noqa: E402, F401
+except ImportError:    # without it such files say so at open (see _describe)
+    hdf5plugin = None
+finally:
+    _h5p_log.setLevel(_h5p_level)
+
 log = logging.getLogger(__name__)
 
 MAX_PROPS = 3000

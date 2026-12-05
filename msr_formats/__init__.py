@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import itertools
 import mmap
+import re
 import os
 import shutil
 import tempfile
@@ -61,6 +62,7 @@ from ._spec import AXIS_LETTERS, FormatInfo, SeriesSpec  # noqa: F401  (the adap
 _LABELS = {"Z": "Z", "T": "Time", "E": "Lambda", "H": "Lifetime", "R": "Tile", "A": "Angle", "P": "Phase",
            "Q": "Frame"}
 MAX_PROPERTIES = 3000
+_CHANNEL_KEY = re.compile(r"Channel (\d+)\b")   # a meta entry about channel <n> of the series (1-based)
 
 
 @dataclass(frozen=True)
@@ -440,7 +442,9 @@ class FormatFile(mt.ImportedFile):
                 name = f"{name} {sample}".strip()
             if not name and len(combos) > 1:
                 name = f"C{c + 1}" if "C" in pick else f"C{k + 1}"
-            meta = dict(meta_base)
+            # adapters describe every channel of a series as 'Channel <n> ...'; a stack keeps only its own
+            meta = {k: v for k, v in meta_base.items()
+                    if "C" not in pick or not (m := _CHANNEL_KEY.match(k)) or int(m.group(1)) == c + 1}
             for key, label in (("emission_nm", "Emission wavelength"), ("excitation_nm", "Excitation wavelength")):
                 wl = _positive(info.get(key))
                 if wl:

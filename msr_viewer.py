@@ -48,7 +48,7 @@ from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, PROJECTION_LABELS
                          numpy_to_qimage, paint_overlays, render_rgb, rgb_to_qimage, z_projection)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.8.2"
+__version__ = "0.8.3"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
@@ -160,8 +160,12 @@ def _tile_key(s) -> tuple | None:
 def _tile_order(mosaics: list) -> list[int]:
     """Stack positions of the tiles of *mosaics*, row by row and column by column, the channels of a tile together
     (in the order of the mosaics)."""
-    return [t.pos for _, _, _, t in sorted((t.iy, t.ix, k, t) for k, m in enumerate(mosaics) for t in m.tiles)
-            ] if mosaics else []
+    families: list[list] = []   # mosaics of the same tiles (the channels of one scan); others are not interleaved
+    for m in mosaics:
+        f = next((f for f in families if f[0].same_grid(m)), None)
+        families.append([m]) if f is None else f.append(m)
+    return [t.pos for f in families
+            for _, _, _, t in sorted((t.iy, t.ix, k, t) for k, m in enumerate(f) for t in m.tiles)]
 
 
 def _grids(mosaics: list) -> str:
@@ -171,7 +175,7 @@ def _grids(mosaics: list) -> str:
 def _mosaic_channels(mosaics: list) -> bool:
     """Several mosaics of one grid from different detectors: the channels of one mosaic scan."""
     return (len(mosaics) > 1 and len({(m.nx, m.ny) for m in mosaics}) == 1
-            and len({m.detector for m in mosaics}) == len(mosaics))
+            and len({m.detector_key for m in mosaics}) == len(mosaics))
 
 
 def _mosaic_notice(name: str, mosaics: list) -> str:
@@ -194,11 +198,24 @@ def _tiles_label(mosaics: list) -> str:
 
 
 def _file_part(pos: int, s: mr.DataStack) -> str:
-    """Stack name for file names: 'S3_PMT' or 'mosaic_PMT_0_4_stitched'."""
+    """Stack name for file names: 'S3_PMT', 'mosaic_P_1_stitched' or 'mosaic_PMT_0_4_stage' (no channel name)."""
     if isinstance(s, mm.MosaicStack):
         m = s.mosaic
-        return f"mosaic_{mr._safe(m.detector)}_{'stitched' if m.layout == 'aligned' else 'stage'}"
+        return f"mosaic_{mr._safe(m.channel or m.detector)}_{'stitched' if m.layout == 'aligned' else 'stage'}"
     return f"S{pos + 1}_{mr._safe(s.channel_id.split(':')[0] or s.source)}"
+
+
+def _file_part_many(stacks: list) -> str:
+    """File name part for (pos, stack) pairs written together: one as _file_part; several mosaics
+    'mosaic_P_1_P_6_stitched', other stacks 'S1_S2_PMT'."""
+    if len(stacks) == 1:
+        return _file_part(*stacks[0])
+    if all(isinstance(s, mm.MosaicStack) for _, s in stacks):
+        first = stacks[0][1].mosaic
+        return ("mosaic_" + "_".join(mr._safe(s.mosaic.channel or s.mosaic.detector) for _, s in stacks)
+                + ("_stitched" if first.layout == "aligned" else "_stage"))
+    device = stacks[0][1].channel_id.split(":")[0] or stacks[0][1].source
+    return "_".join(f"S{p + 1}" for p, _ in stacks) + f"_{mr._safe(device)}"
 
 
 def _frozen(s: mr.DataStack) -> mr.DataStack:
@@ -1856,7 +1873,9 @@ class MainWindow(QtWidgets.QMainWindow):
         tb.setObjectName("main_toolbar")
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        for a in (self.a_open, self.a_export, self.a_video, None, self.a_fit, self.a_1to1, self.a_scalebar,
+        self.a_save_stack.setIconText("Save TIFF…")   # short in the toolbar; the menu keeps the full text
+        for a in (self.a_open, self.a_save_stack, self.a_export, self.a_video, None, self.a_fit, self.a_1to1,
+                  self.a_scalebar,
                   self.a_composite, self.a_volume, None, self.a_psf, self.a_linescan):
             tb.addSeparator() if a is None else tb.addAction(a)
         comp_button = tb.widgetForAction(self.a_composite)   # click: Composite on / off; arrow: its channels
@@ -2070,8 +2089,11 @@ class MainWindow(QtWidgets.QMainWindow):
             order = _tile_order(mosaics)
             self.overview.show_file(msr, self.thumbs[key], order, f"{len(order)} tiles of the {_grids(mosaics)} "
                                     f"mosaic{'s' if len(mosaics) > 1 else ''}")
-        else:
-            order = sorted(range(len(msr.stacks)), key=lambda p: (not isinstance(msr.stacks[p], mm.MosaicStack), p))
+        else:   # as the tree: the mosaics, the other stacks, then the tiles tile by tile
+            tiles = _tile_order(mosaics)
+            order = ([p for p, t in enumerate(msr.stacks) if isinstance(t, mm.MosaicStack)]
+                     + [p for p, t in enumerate(msr.stacks) if not isinstance(t, mm.MosaicStack) and p not in tiles]
+                     + tiles)
             self.overview.show_file(msr, self.thumbs[key], order)
         self.center.setCurrentWidget(self.overview)
         self.info.show_sections(self._file_sections(msr))
@@ -2518,10 +2540,14 @@ class MainWindow(QtWidgets.QMainWindow):
         m = self.files[self.cur_key[0]].stacks[self.cur_key[1]].mosaic
         name = m.channel or m.detector
         names = ", ".join(o.channel or o.detector for o in left)
-        stitched = next((o for o in left if o.layout == "aligned"), None)
-        how = (f"Mosaic tab ▸ Stitch {name} like {stitched.channel or stitched.detector}"
-               if m.layout != "aligned" and stitched is not None else "Mosaic tab ▸ Apply to all channels")
-        return (f"Composite leaves out {names}: placed otherwise than {name} (one stitched, the other not). "
+        what = "channels" if _mosaic_channels([m] + left) else "mosaics"
+        default = tuple(m.orientation) == tuple(mm.DEFAULT_ORIENTATION)
+        # a layout of its own (stitching, an orientation set) that "Apply to all" would undo: take it instead
+        own = next((o for o in left if o.layout == "aligned" or (default and tuple(o.orientation) != tuple(m.orientation))),
+                   None)
+        how = (f"Mosaic tab ▸ Place {name} like {own.channel or own.detector}"
+               if own is not None and m.layout != "aligned" else f"Mosaic tab ▸ Apply to all {what}")
+        return (f"Composite leaves out {names}: placed otherwise than {name} ({m.placement_difference(left[0])}). "
                 f"{how} places them alike.")
 
     def _composite_mosaic_note(self) -> None:
@@ -2569,10 +2595,12 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_composite_panel()
         self._render_frame(histogram=False)
         self._update_volume()
+        self._update_actions()   # Save TIFF says how many channels it writes
 
     def _all_composite_channels(self) -> None:
         for k in self._composite_candidates():
             self.comp_on[k] = True
+        QtCore.QTimer.singleShot(0, self._update_actions)   # Save TIFF says how many channels it writes
         self._sync_composite_menu()
         if not self.a_composite.isChecked():
             self.a_composite.setChecked(True)
@@ -2668,7 +2696,8 @@ class MainWindow(QtWidgets.QMainWindow):
             i = self.tabs.insertTab(1, self.mosaic_scroll, "Mosaic")
         if self.mosaic_panel.mosaic is not mosaic:
             self.mosaic_panel.set_mosaic(mosaic, self.mosaics.get(key, []), self.frames.index)
-            first = True
+        # to the front when the tab appears, not when another mosaic is picked while it is there (e.g. the other
+        # channel in the Display tab's channel table: the tab stays where the user is)
         if first and self.tabs.currentWidget() is not self.psf:
             self.tabs.setCurrentWidget(self.mosaic_scroll)
 
@@ -3882,18 +3911,33 @@ class MainWindow(QtWidgets.QMainWindow):
         self.qsettings.setValue("export_dir", folder)
         path, lines = msr.path, []
         out = os.path.join(folder, mr.file_stem(path) + "_tiff")
-        mosaics = []  # the fused mosaics as they are shown now (copies fixed to this layout)
+        # the fused mosaics as they are shown now (copies fixed to this layout); the channels of one mosaic placed
+        # alike (same tiles and placement, other detectors) go into one multi-channel file, as their tiles do
+        groups: list[list[tuple]] = []
         for i, s in enumerate(msr.stacks):
-            if isinstance(s, mm.MosaicStack):
-                name = (f"M{len(mosaics) + 1:02d}_{_file_part(i, s)}_{s.mosaic.blend}"
-                        + (".tif" if imagej else ".ome.tif"))
-                mosaics.append((name, _frozen(s)))
+            if not isinstance(s, mm.MosaicStack):
+                continue
+            m = s.mosaic
+
+            def alike(t, s=s, m=m) -> bool:   # the channels of one acquisition, each mosaic placed and fused alike
+                return (t.mosaic.same_grid(m) and t.mosaic.same_placement(m) and t.mosaic.blend == m.blend
+                        and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype
+                        and mr._same_time(t.time, s.time))
+            g = next((g for g in groups if alike(g[0][1])
+                      and all(t.mosaic.detector_key != m.detector_key for _, t in g)), None)
+            if g is None:
+                groups.append([(i, s)])
+            else:
+                g.append((i, s))
+        mosaics = [(f"M{n:02d}_{_file_part_many(g)}_{g[0][1].mosaic.blend}" + (".tif" if imagej else ".ome.tif"),
+                    [_frozen(s) for _, s in g]) for n, g in enumerate(groups, 1)]
 
         def work():
             written = mr.export(path, folder, imagej=imagej, log=lines.append, msr=msr)  # no second inflate
-            for name, s in mosaics:
-                rec = mr.export_group(msr, [s], os.path.join(out, name), imagej=imagej)
-                lines.append(f"  -> {name}  ({s.mosaic.title}, {s.meta.get('Mosaic layout')}) "
+            for name, stacks in mosaics:
+                rec = mr.export_group(msr, stacks, os.path.join(out, name), imagej=imagej)
+                titles = ", ".join(s.mosaic.title for s in stacks)
+                lines.append(f"  -> {name}  ({titles}, {stacks[0].meta.get('Mosaic layout')}) "
                              f"axes={rec['axes']} shape={'x'.join(map(str, rec['shape']))}")
                 written.append(rec)
             return written
@@ -3903,16 +3947,33 @@ class MainWindow(QtWidgets.QMainWindow):
 
         self._run_task(work, done, "Export")
 
+    def _saved_channels(self) -> list[tuple]:
+        """What Save TIFF writes: while Composite is on, its ticked channels (as shown: a stitched mosaic composite
+        as one multi-channel file), else the stack shown."""
+        if self.cur_key is None:
+            return []
+        stack = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        if "C" in stack.axes:   # channels of its own: no further channel axis in one file
+            return [self.cur_key]
+        members = [k for k in self._composite_members() if self.comp_on.get(k, True)]
+        return members or [self.cur_key]   # one ticked: that one, as the view shows it (also when not the current)
+
     def save_stack(self) -> None:
+        """File ▸ Save current stack (Ctrl+S), the toolbar's Save TIFF and the Mosaic tab's Save TIFF: the stack shown,
+        or the channels of the composite in one multi-channel file while Composite is on."""
         if self.cur_key is None or self.center.currentWidget() is not self.viewer_page:
             return
         msr = self.files[self.cur_key[0]]
-        pos = self.cur_key[1]
-        s = msr.stacks[pos]
+        keys = self._saved_channels()
+        stacks = [msr.stacks[p] for _, p in keys]
+        s = stacks[0]
+        # what is shown at the click, fixed now: a registration that ends while the dialog is open must not change it
+        frozen = [_frozen(t) for t in stacks]
         stem = mr.file_stem(msr.path)
-        name = f"{stem}_{_file_part(pos, s)}.ome.tif"
+        name = f"{stem}_{_file_part_many([(p, msr.stacks[p]) for _, p in keys])}.ome.tif"
         start = os.path.join(self.qsettings.value("export_dir", os.path.dirname(msr.path)), name)
-        title = "Save mosaic" if isinstance(s, mm.MosaicStack) else "Save stack"
+        title = (f"Save composite ({len(stacks)} channels)" if len(stacks) > 1 else
+                 "Save mosaic" if isinstance(s, mm.MosaicStack) else "Save stack")
         path, flt = QtWidgets.QFileDialog.getSaveFileName(self, title, start,
                                                           "OME-TIFF (*.ome.tif);;ImageJ TIFF (*.tif)")
         if not path:
@@ -3921,11 +3982,13 @@ class MainWindow(QtWidgets.QMainWindow):
         base = re.sub(r"(\.ome)?\.tiff?$", "", path, flags=re.I)
         path = base + (".tif" if imagej else ".ome.tif")
         self.qsettings.setValue("export_dir", os.path.dirname(path))
-        frozen = _frozen(s)
-        self._run_task(lambda: mr.export_group(msr, [frozen], path, imagej=imagej),
-                       lambda rec: self._done_box(f"Saved {os.path.basename(path)}\naxes {rec['axes']}, "
-                                                  f"shape {' × '.join(map(str, rec['shape']))}", "",
-                                                  os.path.dirname(path)), "Saving")
+        names = ", ".join(_stack_label(p, msr.stacks[p]) for _, p in keys)
+        self._run_task(lambda: mr.export_group(msr, frozen, path, imagej=imagej),
+                       lambda rec: self._done_box(
+                           f"Saved {os.path.basename(path)}\n"
+                           + (f"{len(frozen)} channels: {names}\n" if len(frozen) > 1 else "")
+                           + f"axes {rec['axes']}, shape {' × '.join(map(str, rec['shape']))}", "",
+                           os.path.dirname(path)), "Saving")
 
     def save_png(self) -> None:
         """Save view as PNG: the 3D view while it is shown, else the 2D frame."""
@@ -4252,6 +4315,24 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_psf.setEnabled(showing_stack or self.a_psf.isChecked())
         self.a_linescan.setEnabled(bool(self.files))
         self.a_composite.setEnabled(showing_stack and len(self._composite_candidates()) > 1)
+        n_save = len(self._saved_channels()) if showing_stack else 1   # Composite on: Save writes its channels
+        if n_save > 1:
+            self.a_save_stack.setText(f"&Save composite ({n_save} channels) as…")
+            self.a_save_stack.setIconText(f"Save TIFF ({n_save} channels)…")
+            self.a_save_stack.setToolTip(f"Save the {n_save} ticked channels of the composite, as shown (a mosaic in "
+                                         "its layout), in one multi-channel OME-TIFF or ImageJ TIFF")
+            self.a_mosaic_tiff.setText(f"Save TIFF ({n_save} channels)…")
+            self.a_mosaic_tiff.setToolTip(f"The fused mosaics of the {n_save} composite channels, as shown (layout "
+                                          "and blending), in one multi-channel OME-TIFF or ImageJ TIFF")
+        else:
+            self.a_save_stack.setText("&Save current stack as…")
+            self.a_save_stack.setIconText("Save TIFF…")
+            self.a_save_stack.setToolTip("Save the displayed stack as OME-TIFF or ImageJ TIFF; with Composite (C) on, "
+                                         "its channels in one multi-channel file")
+            self.a_mosaic_tiff.setText("Save TIFF…")
+            self.a_mosaic_tiff.setToolTip("The fused mosaic as shown (layout and blending) as OME-TIFF or ImageJ TIFF; "
+                                          "with Composite (C) on, all its channels in one file")
+        self.a_save_stack.setStatusTip(self.a_save_stack.toolTip())
         placement = self._placement_text() if showing_stack else ""   # greyed out because of the mosaic layout
         self.a_composite.setToolTip(self._composite_tip + (f"\n\n{placement}" if placement else ""))
         self.comp_menu.menuAction().setEnabled(self.a_composite.isEnabled())

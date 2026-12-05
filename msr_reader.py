@@ -45,7 +45,7 @@ from typing import Any, ClassVar, Iterator
 
 import numpy as np
 
-__version__ = "0.8.2"
+__version__ = "0.8.3"
 
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
@@ -1214,9 +1214,12 @@ class MSRFile:
         # int32 n, float32[n]: laser power per plane of a z power ramp ('xyz-Table PowerIncr', e.g. 6 -> 50 over
         # 556 planes); 7.2.5 writes one value per plane (zeros without a ramp), the 7.6 samples none
         n = cur.i32()
-        if not 0 <= n <= (self.size - cur.pos) // 4:
+        # real counts are the planes (124, 556); garbage of an unknown layout must fall back to the structure scan,
+        # not allocate gigabytes (a cap far above any z-stack, and no copy)
+        if not 0 <= n <= min(1 << 16, (self.size - cur.pos) // 4):
             raise MSRFormatError(f"implausible per-plane power count {n}")
-        power = np.frombuffer(cur.raw(4 * n), "<f4")
+        power = np.frombuffer(self._buf, "<f4", n, cur.pos)
+        cur.pos += 4 * n
         if np.any(power):
             h["plane_power"] = power.astype(float).tolist()
         raw("l", 12)
@@ -1454,13 +1457,24 @@ def _seconds(t: str) -> int | None:
     return int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else None
 
 
-def _same_time(a: str, b: str) -> bool:
-    """Stack times ('12:26:01') of one scan: equal or one second apart.  The channels of a scan are written one
+def _same_time(a: str, b: str, seconds: int = 1) -> bool:
+    """Stack times ('12:26:01') of one scan: equal or up to *seconds* apart.  The channels of a scan are written one
     after the other and can straddle a second (P_1 of a mosaic tile at 12:26:01, its P_6 at 12:26:02)."""
     if a == b:
         return True
     x, y = _seconds(a), _seconds(b)
-    return x is not None and y is not None and min((x - y) % 86400, (y - x) % 86400) <= 1
+    return x is not None and y is not None and min((x - y) % 86400, (y - x) % 86400) <= seconds
+
+
+def _one_scan(a: DataStack, b: DataStack) -> bool:
+    """Stack times close enough for one scan: a second; up to 30 s when the channel loop shows the two are channels
+    of one scan (the same loop and count, other indices): ImSpector writes the stacks of a large scan one after
+    the other (two channels of 1 GB were stamped 3 s apart), while a repeat of such a scan takes far longer."""
+    if _same_time(a.time, b.time):
+        return True
+    la, lb = _channel_loop(a), _channel_loop(b)
+    return (la is not None and lb is not None and la[0] == lb[0] and la[2] == lb[2] and la[1] != lb[1]
+            and _same_time(a.time, b.time, 30))
 
 
 def _split_position(s: DataStack) -> tuple:
@@ -1470,9 +1484,28 @@ def _split_position(s: DataStack) -> tuple:
     for the channels of one scan, count = channels) runs over the channels, not over positions; it is left out,
     so the channels of a scan (or of a mosaic tile) merge.
     """
+    loops = s.split_axes
+    if not loops:   # header not read (structure scan): a mosaic tile's position from its name, as msr_mosaic finds it
+        m = _TILE_NAME_RE.match(s.source or "")
+        if m and ("Mosaic" in s.meta.get("Measurement Mode", "") or "table" in m.group("ax").lower()):
+            return (("tile y", int(m.group("iy"))), ("tile x", int(m.group("ix"))))
+        return ()
+    return tuple((name, index) for name, index, _ in loops if _channel_loop_name(s) != name.strip().lower())
+
+
+_TILE_NAME_RE = re.compile(r"^(?P<base>.+?) - (?P<ay>[^\[\]]+?)\[(?P<iy>\d+)\] - (?P<ax>[^\[\]]+?)\[(?P<ix>\d+)\]\]?\s*$")
+
+
+def _channel_loop_name(s: DataStack) -> str:
+    """'pmt z': the name of the loop over the channels that ImSpector records for a scan of this detector."""
     device = _detector(s).split(":")[0].strip().lower()
-    return tuple((name, index) for name, index, _ in s.split_axes
-                 if not (device and name.strip().lower().startswith(device + " ")))
+    return device + " z" if device else ""
+
+
+def _channel_loop(s: DataStack) -> tuple | None:
+    """(name, index, count) of the stack's channel loop, None without one."""
+    own = _channel_loop_name(s)
+    return next(((n, i, c) for n, i, c in s.split_axes if own and n.strip().lower() == own), None)
 
 
 def _detector(s: DataStack) -> str:
@@ -1497,7 +1530,7 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
         if mode != "none" and "C" not in s.axes:
             for members in groups:
                 first = members[0]
-                if (not _same_time(first.time, s.time) or _geometry(first) != _geometry(s)
+                if (not any(_one_scan(m, s) for m in members) or _geometry(first) != _geometry(s)
                         or _split_position(first) != _split_position(s)):
                     continue  # another time or geometry, or another tile of a mosaic
                 if mode == "auto":
@@ -1564,7 +1597,9 @@ def _layout(stacks: list[DataStack], imagej: bool) -> tuple[str, list[int], list
     return axes, shape, mapping
 
 
-def _iter_planes(stacks: list[DataStack], axes: str, shape: list[int], mapping) -> Iterator[np.ndarray]:
+def _iter_planes(stacks: list[DataStack], axes: str, shape: list[int], mapping,
+                 dtype=None) -> Iterator[np.ndarray]:
+    """The planes to write, slowest axis first; *dtype*: the type of the file (channels of other types cast to it)."""
     arrays = [s.asarray() for s in stacks]
     outer = axes[:-2]
     for idx in np.ndindex(*shape[:-2]):
@@ -1574,7 +1609,7 @@ def _iter_planes(stacks: list[DataStack], axes: str, shape: list[int], mapping) 
         for letter, axis in mapping[k].items():
             if not (letter == "C" and len(stacks) > 1):
                 sel[axis] = pos[letter]
-        yield np.ascontiguousarray(arrays[k][tuple(sel)])
+        yield np.ascontiguousarray(arrays[k][tuple(sel)], dtype=dtype)
 
 
 def _annotation(stacks: list[DataStack]) -> dict[str, str]:
@@ -1599,10 +1634,24 @@ def _annotation(stacks: list[DataStack]) -> dict[str, str]:
     for k, v in first.properties.items():
         ann[f"setting|{k}"] = str(v)
     for i, s in enumerate(stacks[1:], 1):
+        for k, v in s.meta.items():
+            if first.meta.get(k) != v:
+                ann[f"meta[channel{i}]|{k}"] = str(v)
         for k, v in s.properties.items():
             if first.properties.get(k) != v:
                 ann[f"setting[channel{i}]|{k}"] = str(v)
     return {_xml_safe(k): _xml_safe(v) for k, v in ann.items()}
+
+
+def _write_or_remove(path: str, write) -> None:
+    """Run *write*; if it fails, remove the partly written file (tifffile notices a wrong byte count only at
+    the end, after writing everything before it) and raise again."""
+    try:
+        write()
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(_fs_path(path))
+        raise
 
 
 def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool = False,
@@ -1611,8 +1660,15 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
     import tifffile
 
     first = stacks[0]
+    if len(stacks) > 1:   # one image per channel: the same axes and size (checked before the file is opened)
+        if "C" in first.axes:
+            raise ValueError("stacks with a channel axis of their own cannot be written as the channels of one image")
+        for s in stacks[1:]:
+            if s.axes != first.axes or tuple(s.shape) != tuple(first.shape):
+                raise ValueError(f"the channels differ in size: {first.axes} {tuple(first.shape)} and {s.axes} "
+                                 f"{tuple(s.shape)} (a mosaic stitched and another not?)")
     axes, shape, mapping = _layout(stacks, imagej)
-    dtype = np.dtype(first.dtype)
+    dtype = np.result_type(*[np.dtype(s.dtype) for s in stacks])   # e.g. uint16 and float32 -> float32
     nbytes = _prod(shape) * dtype.itemsize
     bigtiff = nbytes > (1 << 32) - (1 << 26)
     px, py = first.pixel_size
@@ -1645,8 +1701,9 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
         if bigtiff:
             msr._warn(f"{os.path.basename(path)}: > 4 GB, ImageJ cannot open BigTIFF hyperstacks "
                       "(Fiji's Bio-Formats importer can)")
-        tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping), imagej=True,
-                         metadata=md, **kwargs)
+        _write_or_remove(path, lambda: tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping,
+                                                                                     dtype),
+                                                         imagej=True, metadata=md, **kwargs))
     else:
         ident = f"#{first.index} {first.source}" if not first.virtual else first.channel_id or first.source
         md = {"axes": axes, "Name": _xml_safe(f"{os.path.basename(msr.path)} {ident} {first.time}")}
@@ -1665,10 +1722,15 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
                 per_t = _prod(shape[1:-2])
                 deltas = [float(t) for t in ts for _ in range(per_t)]
                 md["Plane"] = {"DeltaT": deltas, "DeltaTUnit": ["s"] * len(deltas)}
-        md["Channel"] = {"Name": names if "C" in axes else names[:1]}
+        if "C" in axes:   # a name per channel: the stacks merged, or the channels of a stack of its own
+            nc = shape[axes.index("C")]
+            md["Channel"] = {"Name": names if len(names) == nc else [f"{names[0]} {i + 1}" for i in range(nc)]}
+        else:
+            md["Channel"] = {"Name": names[:1]}
         md["MapAnnotation"] = _annotation(stacks)
-        tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping), ome=True,
-                         metadata=md, **kwargs)
+        _write_or_remove(path, lambda: tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping,
+                                                                                     dtype),
+                                                         ome=True, metadata=md, **kwargs))
     return {"file": os.path.basename(path), "stacks": [s.index for s in stacks], "channels": names,
             "axes": axes, "shape": shape, "dtype": dtype.name,
             "pixel_size": [px, py], "time_increment": dt if "T" in axes else None}

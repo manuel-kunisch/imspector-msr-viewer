@@ -46,7 +46,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msr_reader as mr  # noqa: E402
 
-__version__ = "0.8.2"
+__version__ = "0.8.3"
 
 BLEND_MODES = {
     "linear": "Linear blend (feather across the overlap)",
@@ -431,6 +431,22 @@ class Mosaic:
         a, b = self.registration, other.registration
         return (a is not None and b is not None and np.shape(a.positions) == np.shape(b.positions)
                 and np.allclose(a.positions, b.positions))
+
+    def placement_difference(self, other: "Mosaic") -> str:
+        """How *other* is placed otherwise ('' when alike), for messages."""
+        if tuple(self.orientation) != tuple(other.orientation):
+            return "another orientation"
+        if self.layout != other.layout:
+            return "one stitched, the other not"
+        if self.subpixel != other.subpixel:
+            return "sub-pixel placement differs"
+        return "" if self.same_placement(other) else "stitched apart"
+
+    @property
+    def detector_key(self) -> str:
+        """The detector without the copy index of a repeated acquisition ('PMT[1]:0:4' -> 'PMT:0:4'): mosaics of
+        different keys are channels, of the same key repeats or copies."""
+        return re.sub(r"\[\d+\]", "", self.detector)
 
     def copy_layout(self, other: "Mosaic") -> None:
         """Take over layout, registration, blending and orientation of a mosaic with the same grid."""

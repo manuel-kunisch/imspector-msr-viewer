@@ -208,8 +208,8 @@ than the one from column 0 to 1. `msr_mosaic.py` registers the overlaps to corre
 
 ## 9. Open questions (need more sample files)
 
-* Files with several simultaneous PMT channels, FLIM/TCSPC, other data types.
+* FLIM/TCSPC, other data types (several simultaneous PMT channels: the channel loop, §8).
 * Other values of the `spc` container version; files above 4 GB (the size field is 32 bits).
-* Timelapse mosaics, mosaics that use `xyz-Table FlipXAxis / FlipYAxis`, mosaics with several detectors from
-  ImSpector 7.6 (a 7.2.5 one is described in §8).
+* Timelapse mosaics, mosaics that use `xyz-Table FlipXAxis / FlipYAxis` (mosaics with several detectors: §8,
+  a 7.2.5 one with 2 and a 7.6.4 one with 3 channels).
 * Meaning of the `:a:b:c` parts of the channel id, the `uint64×4` block, and the time-axis length.

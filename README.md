@@ -24,7 +24,7 @@ directly. No ImSpector needed.
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.8.2, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.8.3, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, mosaics of z-stacks with up to 3 channels) and 7.2.5 files (a 3D mosaic
 > of 2 channels); the reader also reads the headers of 7.3.6 files. Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
@@ -107,7 +107,7 @@ Windows:
 
 builds `dist\MSR_Viewer_v<version>\MSR_Viewer.exe` and a zip of that folder (PyInstaller, one-folder build, no
 Python needed on the target PC). The script creates its own `.venv-build` from Python 3.12 (py launcher) with the
-packages from requirements.txt, so the exe only contains what the viewer imports: about 320 MB unpacked, mostly
+packages from requirements.txt, so the exe only contains what the viewer imports: about 334 MB unpacked, mostly
 ffmpeg, Qt and scipy. `-SkipInstall` reuses the venv as it is, `-NoZip` skips the zip. Drop .msr or TIFF files
 onto the exe or use "Open with".
 
@@ -149,12 +149,13 @@ channel), the viewer adds a fused stack per channel, *Mosaic 4 × 4  630/40* (na
 *Mosaic 3 × 3  PMT:0:4* when the file names none), lists these first and opens the first one; the status bar
 says what the file holds. The single tiles are in a collapsed *Tiles* group, tile by tile (x = column,
 y = row) with the channels of a tile together, e.g. *S10  PMT 450/50 · x1 y1*, and Composite (C) on a tile
-merges the channels of that tile. ImSpector Pro 7 (7.2.5, 7.3.6, 7.6) records the channels of a scan as a loop
-of their own ("PMT Z", one index per channel) next to the loops over the stage positions, so the viewer knows
-which stacks belong to one tile; Export all stacks also writes the channels of a tile into one file. A file
-recorded as a mosaic whose tiles are not recognised gets a warning (the ⚠ next to the file in the list).
+merges the channels of that tile. The tiles are found by ImSpector's loops over the stage positions
+(*xyz-Table X* and *Y*, in 7.2.5 and 7.6.4 mosaics alike) and the channels by their detectors; the channels of a
+PMT scan also form a loop of their own (*PMT Z*, one index per channel, also in 7.3.6), which is not a position,
+so Export all stacks writes the channels of a tile (or of any scan) into one file. A file recorded as a mosaic
+whose tiles are not recognised gets a warning (the ⚠ next to the file in the list).
 
-![A 4 × 4 mosaic with 3 channels: the fused mosaics first in the list, the Tiles group with the channels of each tile together, the notice in the status bar, and the three mosaics merged by Composite](docs/mosaic_tiles.png)
+![A 4 × 4 mosaic with 3 channels: the fused mosaics first in the list, the Tiles group with the channels of each tile together, the notice in the status bar, the three mosaics merged by Composite, and Save TIFF (3 channels) in the toolbar](docs/mosaic_tiles.png)
 
 ![A single tile with Composite on: the three channels of tile x1 y1 next to each other in the list and merged in the channel table](docs/mosaic_tile_channels.png)
 
@@ -180,8 +181,11 @@ with the most structure) and its positions used for the others. As long as the c
 (one stitched, the other not), Composite cannot merge them (their fused images differ in size or would not
 line up): the Mosaic tab says so in orange under the result with a link that places them alike, the status
 bar says why Composite leaves a channel out, and so does the tooltip of the greyed-out *Composite* button.
-Shown on a channel that is not stitched, the link takes over the stitching of the other one instead of
-undoing it.
+Shown on a channel that is not stitched, the link (*Place P_6 like P_1*) takes over the stitching (or
+orientation) of the other one instead of undoing it; a channel stitched on its own keeps its stitching, and
+nothing reacts while a registration runs.
+
+![One channel of the 4 × 4 mosaic stitched: the orange notice in the Mosaic tab with its link, the highlighted Apply to all channels button, and the greyed-out Composite button with the reason in the status bar](docs/mosaic_stitch_notice.png)
 
 Blending: linear feathering across the overlap (hides intensity steps at the seams), average, maximum, or
 none (later tiles on top, to inspect the seams). Tiles are placed on whole pixels by default, so every pixel
@@ -191,7 +195,10 @@ plane by plane from the memory-mapped tiles when shown or saved (≈ 25 ms per 1
 planes last used are cached, up to 256 MB per view or export (so a small mosaic like the sample, 90 MB,
 ends up cached as a whole). *Save TIFF*,
 *Video* and *PNG* (or File ▸ Save current stack / Export video) write it as shown, with the layout of the
-moment the export starts; Export all stacks also writes every mosaic next to the tiles. Videos of large
+moment the export starts. With Composite (C) on, *Save TIFF* (also in the toolbar, and File ▸ Save composite,
+Ctrl+S) writes the ticked channels in one multi-channel OME-TIFF or ImageJ TIFF: the stitched mosaic of
+every channel, as shown, in one file (stitch, *Apply to all channels*, C, *Save TIFF*). Export all stacks also
+writes every mosaic next to the tiles, the channels of a mosaic placed alike in one file. Videos of large
 mosaics can be written at half or quarter size.
 
 On the 3 × 3 sample (10 % overlap) the tiles are up to ≈ 30 px (23 µm) away from their stage positions
@@ -206,7 +213,8 @@ Composite merges the stacks of a file that have the same axes and size (the dete
 channels of a TIFF; of a mosaic tile only the channels of that tile), each scaled to its own levels and added in its own colour, as ImageJ does (red, green,
 blue, gray, cyan, magenta, yellow; the colour button picks another). A click on a channel in the table makes
 Min / Max and the histogram below act on it; frame and zoom stay. Save view as PNG and Export video write
-the composite; the PSF tab measures the selected channel.
+the composite, and Save TIFF (toolbar, Ctrl+S) its channels as one multi-channel TIFF; the PSF tab measures
+the selected channel.
 
 All channels of the same size are merged at first. To leave some out, untick them in the table, or tick the
 ones you want in the menu of the arrow ▾ next to the *Composite* button (also View ▸ Composite channels and

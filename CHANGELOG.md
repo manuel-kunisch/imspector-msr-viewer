@@ -2,39 +2,64 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
-## Unreleased (0.8.3): mosaics of ImSpector Pro 7.2.5, the channels of a tile together, a mosaic notice
+## v0.8.3 (2026-12-05): mosaics of ImSpector Pro 7.2.5, the channels of a tile together, notices for mosaics and stitching
 
-- **ImSpector Pro 7.2.5 files are read from their header again**, not by the structure scan. Their stack header
+- **ImSpector Pro 7.2.5 files are now read from their header**, not by the structure scan. Their stack header
   holds a list the 7.6 files leave empty: the laser power of every plane of a z power ramp (*xyz-Table
   PowerIncr*, e.g. 6 → 50 over 556 planes; zeros without a ramp). The reader expected that list to be empty, lost
   its place and fell back to finding the pixels by structure, without the stage positions, loop indices and
-  units of the header. Pixels and sizes were right before; now the header is parsed too.
+  units of the header (in every earlier version). Pixels and sizes were right before; now the header is parsed
+  too.
 - **Mosaics of 7.2.5 files are found**: a 3D mosaic of 10 × 3 tiles with 2 channels (P_1, P_6; 124 planes per
   tile) shows as two fused mosaics at their stage positions, as 7.6 mosaics do. The tile names of 7.2.5
   ('PMT - PMT [P_1 - xyz-Table[0] - xyz-Table[9]] ') are recognised also when a header cannot be read.
-- **Export all stacks (OME-TIFF, ImageJ TIFF) merges the channels of a scan again** (ImSpector Pro 7.2.5,
-  7.3.6 and 7.6): ImSpector records a loop over the channels ('PMT Z', one index per channel), which the export
-  took for a position, so every channel of a multi-channel scan was written as a file of its own. Now the
-  channels of one scan (and of one mosaic tile) go into one multi-channel file, as described: same geometry and
-  settings, other detectors. Stacks of one scan up to a second apart count as acquired together (the channels of
-  a tile can be written in the next second). Of 589 files checked, 143 (many of them backup copies) now export
-  their channels together.
-- **A mosaic file says so when it opens, and the channels of a tile stay together** (every ImSpector Pro 7
-  version, e.g. also a 7.6.4 mosaic of 4 × 4 tiles with 3 channels): the status bar names the grid, the channels
-  and where the tiles are; the fused mosaics, one per channel (*Mosaic 4 × 4  630/40*), come first in the file
-  list, and the single tiles are in a collapsed *Tiles* group, tile by tile with the channels of a tile next to
-  each other (*S10  PMT 450/50 · x1 y1*), instead of a long list of single stacks in file order (all tiles of
-  one channel, then the next). Composite (C) on a tile merges the channels of that tile (450/50, 510/20 and
-  630/40 of x1 y1), no longer every stack of the same size: before, all 48 tiles of that mosaic. A file recorded
-  as a mosaic whose tiles are not recognised gets a warning.
+- **Export all stacks (OME-TIFF, ImageJ TIFF) merges the channels of a scan again** (multi-channel PMT scans of
+  ImSpector Pro 7.3.6 and 7.6): ImSpector records a loop over the channels ('PMT Z', one index per channel),
+  which the export took for a position since 0.5.0, so every channel of such a scan was written as a file of its
+  own. Now the channels of one scan (and of one mosaic tile) go into one multi-channel file, as described: same
+  geometry and settings, other detectors. Stacks of one scan up to a second apart count as acquired together
+  (the channels of a tile can be written in the next second), and up to 30 s apart when the channel loop shows
+  they are channels of one scan (the stacks of a large scan are written one after the other: two channels of
+  1 GB were stamped 3 s apart); the result does not depend on the order of the stacks in the file. Of the 584
+  files checked, 145 export differently than in 0.8.2: 144 (many of them backup copies) write their channels
+  together, and the 7.2.5 mosaic, now read with its tile loops, gets one file per tile with both channels. Pixel
+  positions are unchanged in all of them. When a header cannot be read, the tiles of a mosaic are told apart by
+  their names (before, tiles of different positions could be merged).
+- **A mosaic file says so when it opens, and the channels of a tile stay together** (7.2.5 and 7.6.4 mosaics
+  alike, e.g. a 7.6.4 mosaic of 4 × 4 tiles with 3 channels): the status bar names the grid, the channels and
+  where the tiles are; the fused mosaics, one per channel as before, are named after ImSpector's channel
+  (*Mosaic 4 × 4  630/40*; the detector, *Mosaic 3 × 3  PMT:0:4*, when the file names none) and come first in
+  the file list, and the single tiles are in a collapsed *Tiles* group, tile by tile with the channels of a tile
+  next to each other (*S10  PMT 450/50 · x1 y1*), instead of a long list of single stacks in file order (all
+  tiles of one channel, then the next). Composite (C) on a tile merges the channels of that tile (450/50, 510/20
+  and 630/40 of x1 y1), no longer every stack of the same size: before, all 48 tiles of that mosaic. A file
+  recorded as a mosaic whose tiles are not recognised gets a warning.
 - **Stitching one channel of a mosaic says what it means for the others**: stitching registers the channel
   shown, the others keep their layout, and Composite cannot merge channels placed otherwise (their fused images
-  differ in size or would not line up), which before happened without a word (the Composite button was simply
-  greyed out). Now the Mosaic tab says so before (while registering) and after, in orange under the result, with
-  a link that places them alike (*Apply to all channels*, highlighted; shown on a channel that is not stitched:
-  *Stitch P_6 like P_1*, which takes over the other's stitching instead of undoing it); the status bar says why
-  Composite leaves a channel out, and so does the tooltip of the greyed-out Composite button. Composite now also
-  leaves out a channel placed otherwise when its size happens to match (it would not line up).
+  differ in size or would not line up). Before, Composite left them out without a word (with two channels, or on
+  the stitched one, its button was simply greyed out), or merged channels that did not line up when their sizes
+  matched. Now the Mosaic tab says so before (while registering) and after, in orange under the result, with a
+  link that places them alike (*Apply to all channels*, highlighted; shown on a channel that is not stitched:
+  *Place P_6 like P_1*, which takes over the other's stitching or orientation instead of undoing it; with two channels stitched apart, one link each, and a channel stitched on its own keeps its stitching). The notice and its links wait while a registration runs, and a run cancelled by switching the channel delivers no result. While Composite is on, the
+  status bar says why a channel is left out; so does the tooltip of the Composite button, also when it is greyed
+  out. Composite now also leaves out a channel placed otherwise when its size happens to match.
+- **Save TIFF writes the composite's channels in one file**, e.g. a stitched mosaic of two channels: with
+  Composite (C) on, File ▸ Save composite (N channels) (Ctrl+S), the new *Save TIFF* button of the toolbar and the
+  Mosaic tab's *Save TIFF* write the ticked channels, as shown (a mosaic in its layout and blending), as one
+  multi-channel OME-TIFF or ImageJ TIFF; their labels say how many channels. Before, Save wrote only the stack
+  shown, one channel, and Export all stacks wrote every fused mosaic as a file of its own (next to all tiles), so
+  a stitched multi-channel mosaic could not be saved as one image. Export all stacks now also writes the channels
+  of a mosaic placed alike into one file (*M01_mosaic_P_1_P_6_stitched_linear.ome.tif*), and mosaic files are
+  named after their channel. Checked: a stitched 7.2.5 mosaic of 2 channels saved as one 9.1 GB OME-TIFF
+  (124 × 2 × 2405 × 7610); plane 60 of both channels is identical to the view.
+- Saving a stack with a channel axis of its own as OME-TIFF failed (one channel name for all its channels); the
+  channels are now named one by one. A save that fails no longer leaves a partly written file, and channels of
+  different data types are written in the widest one (e.g. uint16 and float32 as float32).
+- Picking the other channel of a mosaic in the Display tab's channel table switched to the Mosaic tab; the tab
+  now stays (the Mosaic tab comes to the front only when it appears).
+- Closing a file while one of its stacks (or its *Tiles* group) was selected left the window naming the closed
+  file, with *Close file* and the exports greyed out until another item was clicked; now another open file is
+  selected.
 
 ## v0.8.2 (2026-12-04): 3D volumes larger than the 3D texture size at full resolution, as bricks
 

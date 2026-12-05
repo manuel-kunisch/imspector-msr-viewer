@@ -57,7 +57,7 @@ class RegisterThread(QtCore.QThread):
                 result = mm.detect_orientation(self.mosaic, self.options, report, lambda: self._cancel)
             else:
                 result = mm.register(self.mosaic, self.options, self.orientation, report, lambda: self._cancel)
-            self.done.emit(result)
+            self.done.emit(None if self._cancel else result)   # cancelled during the last pair or the solve too
         except InterruptedError:
             self.done.emit(None)
         except Exception as exc:  # shown in the panel
@@ -308,33 +308,49 @@ class MosaicPanel(QtWidgets.QWidget):
 
     def _siblings_are_channels(self) -> bool:
         """The other mosaics of the same tiles are other detectors: the channels of one mosaic scan."""
-        dets = [m.detector for m in [self.mosaic] + self.siblings] if self.mosaic is not None else []
+        dets = [m.detector_key for m in [self.mosaic] + self.siblings] if self.mosaic is not None else []
         return bool(self.siblings) and len(set(dets)) == len(dets)
 
     def _update_sync_note(self) -> None:
-        """Say so when the other channels are placed otherwise than this one (one stitched, the other not):
-        their fused images differ in size or do not line up, so Composite leaves them out.  The link makes
-        them alike: this layout for all, or, shown on a channel that is not stitched, the stitching of another."""
+        """Say so when the other channels are placed otherwise than this one (one stitched, the other not, another
+        orientation): their fused images differ in size or do not line up, so Composite leaves them out.  The links
+        make them alike without undoing anything: this layout for the others when they have none of their own, else
+        (also) the layout of each channel that has one (its stitching or orientation).  Nothing while a
+        registration runs (its result comes later)."""
         m = self.mosaic
-        off = [o for o in self.siblings if not o.same_placement(m)] if m is not None else []
-        stitched = [o for o in off if o.layout == "aligned"]
-        # the button is the way only when it does not undo another channel's stitching (it copies this layout)
-        undoes = m is not None and m.layout != "aligned" and bool(stitched)
-        self.copy_all.setStyleSheet(f"QPushButton {{ color: {NOTICE_COLOR}; font-weight: bold; }}"
-                                    if off and not undoes else "")
+        running = self.thread is not None
+        off = [o for o in self.siblings if not o.same_placement(m)] if m is not None and not running else []
         if not off:
+            self.copy_all.setStyleSheet("")
             self.sync_note.hide()
             return
         what = "channels" if self._siblings_are_channels() else "mosaics"
         verb = "is" if len(off) == 1 else "are"
-        if m.layout != "aligned" and stitched:
-            src = stitched[0]
-            text = (f"{_name(src)} is stitched, {_name(m)} not: Composite merges "
-                    f"only {what} placed alike. <a href='take'>Stitch {_name(m)} like {_name(src)}</a>"
-                    + (f" (and {_names([o for o in self.siblings if o is not src])})" if len(self.siblings) > 1 else ""))
+        default = tuple(m.orientation) == tuple(mm.DEFAULT_ORIENTATION)
+
+        def own(o) -> bool:   # a layout of its own that copying this one would undo
+            return o.layout == "aligned" or (default and tuple(o.orientation) != tuple(m.orientation))
+        sources = []          # one per distinct layout of its own
+        for o in off:
+            if own(o) and not any(o.same_placement(x) for x in sources):
+                sources.append(o)
+        take = " or ".join(f"<a href='take:{self.siblings.index(x)}'>{_name(x)}</a>" for x in sources)
+        # the button (this layout for all) is the way only when it undoes nothing
+        self.copy_all.setStyleSheet("" if sources else f"QPushButton {{ color: {NOTICE_COLOR}; font-weight: bold; }}")
+        if sources and m.layout != "aligned":   # this one is the plain one: it takes a layout of the others
+            why = ", ".join(f"{_name(x)} {'is stitched' if x.layout == 'aligned' else 'has another orientation'}"
+                            for x in sources)
+            text = (f"{why}, {_name(m)} not: Composite merges only {what} placed alike. "
+                    f"Place {_name(m)} like {take}"
+                    + (" (with the others that have no layout of their own)." if len(self.siblings) > len(sources)
+                       else "."))
+        elif sources:
+            text = (f"{_names(off)} {verb} placed otherwise ({m.placement_difference(off[0])}): Composite merges only "
+                    f"{what} placed alike. <a href='apply'>Give {'it' if len(off) == 1 else 'them'} the layout of "
+                    f"{_name(m)}</a>, or place {_name(m)} like {take}.")
         else:
             state = ("still at the stage positions" if all(o.layout != "aligned" for o in off) and m.layout == "aligned"
-                     else "placed otherwise")
+                     else f"placed otherwise ({m.placement_difference(off[0])})")
             text = (f"{_names(off)} {verb} {state}: Composite merges only {what} placed alike. "
                     f"<a href='apply'>Apply to all {what}</a> gives {'it' if len(off) == 1 else 'them'} the layout "
                     f"of {_name(m)}.")
@@ -343,18 +359,21 @@ class MosaicPanel(QtWidgets.QWidget):
 
     def _sync_link(self, link: str) -> None:
         m = self.mosaic
-        if m is None:
+        if m is None or self.thread is not None:   # not while a registration runs: its result would follow
             return
-        if link == "take":
-            src = next((o for o in self.siblings if o.layout == "aligned" and not o.same_placement(m)), None)
-            if src is None:
+        if link.startswith("take:"):
+            try:
+                src = self.siblings[int(link.split(":", 1)[1])]
+            except (ValueError, IndexError):
                 return
-            for other in [m] + [o for o in self.siblings if o is not src]:
+            # this mosaic and the others without a layout of their own (not stitched) take the layout of src;
+            # a channel stitched on its own keeps its stitching
+            for other in [m] + [o for o in self.siblings if o is not src and o.layout != "aligned"]:
                 other.copy_layout(src)
                 self.changed.emit(other)
             self._sync_controls()
             self._fill_tables()
-            self.summary.setText(self.summary.text() + f"<br>Stitched like {_name(src)}.")
+            self.summary.setText(self.summary.text() + f"<br>Placed like {_name(src)}.")
         else:
             self._apply_to_siblings()
 
@@ -429,6 +448,7 @@ class MosaicPanel(QtWidgets.QWidget):
                     f"layout: <b>Apply to all {what}</b> afterwards gives "
                     f"{'it' if len(self.siblings) == 1 else 'them'} the same (needed for a composite).")
         self.summary.setText(text)
+        self._update_sync_note()   # no notice or link while it runs
         self.taskStarted.emit(self.thread)
         self.thread.start()
 
@@ -447,6 +467,7 @@ class MosaicPanel(QtWidgets.QWidget):
         for w in (self.run, self.detect, self.stitch, self.orientation, self.source):
             w.setEnabled(True)
         self.thread = None
+        self._update_sync_note()
 
     def _failed(self, msg: str) -> None:
         self.summary.setText(f"<span style='color:#ff7070'>Registration failed: {msg}</span>")
@@ -476,6 +497,8 @@ class MosaicPanel(QtWidgets.QWidget):
         if m is self.mosaic:
             self._sync_controls()
             self._fill_tables()
+        else:   # a sibling of the mosaic shown changed
+            self._update_sync_note()
         self.changed.emit(m)
 
     # -- results ---------------------------------------------------------------------------
@@ -536,7 +559,7 @@ class MosaicPanel(QtWidgets.QWidget):
 
     def _apply_to_siblings(self) -> None:
         m = self.mosaic
-        if m is None:
+        if m is None or not self.siblings or self.thread is not None:
             return
         for other in self.siblings:
             other.copy_layout(m)

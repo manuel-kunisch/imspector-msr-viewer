@@ -1518,11 +1518,13 @@ def _detector(s: DataStack) -> str:
 def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list[DataStack]], list[str]]:
     """Group stacks into multi-channel images.
 
-    mode 'auto': merge only stacks that were acquired together -- time stamps of one
-    scan (:func:`_one_scan`: up to a second apart, 30 s for the channels of one scan by
-    its channel loop; with every stack of the group, so a series does not chain up),
-    same geometry and mosaic tile, different detectors, identical settings snapshot.
-    'geometry': merge whenever time stamp (equal) and geometry match.  'none': never.
+    mode 'auto': merge only stacks that were acquired together -- same time
+    stamp (up to a second, 30 s for the channels of one scan by its channel loop:
+    :func:`_one_scan`), geometry and mosaic tile, different detectors, identical
+    settings snapshot.
+    'geometry': merge whenever geometry matches and the time stamps are equal, or are
+    those of the channels of one scan (other detectors, :func:`_one_scan` with every
+    member; a series of one detector a second apart stays apart).  'none': never.
     Returns the groups and notes about stacks that looked similar but were
     kept apart.
     """
@@ -1533,7 +1535,11 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
         if mode != "none" and "C" not in s.axes:
             for members in groups:
                 first = members[0]
-                same_time = (first.time == s.time if mode == "geometry" else all(_one_scan(m, s) for m in members))
+                if mode == "geometry":   # no detector check below: a series of one detector must not chain up
+                    same_time = all(m.time == s.time or (_detector(m) != _detector(s) and _one_scan(m, s))
+                                    for m in members)
+                else:
+                    same_time = any(_one_scan(m, s) for m in members)
                 if (not same_time or _geometry(first) != _geometry(s)
                         or _split_position(first) != _split_position(s)):
                     continue  # another time or geometry, or another tile of a mosaic

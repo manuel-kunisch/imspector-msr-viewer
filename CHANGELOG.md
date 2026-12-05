@@ -12,10 +12,10 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   the same rule (a second apart, up to 30 s for the channels of one scan by its channel loop). 0.8.3 used a 1 s
   check for the fused mosaics, so a mosaic whose channels were stamped 2-30 s apart got one file per channel
   while each tile file held all channels.
-- Export all stacks: a stack joins the channels of a scan only within that time of every one of them (a series of
-  stacks a second apart no longer chains into one file); channels with an unknown axis declared z or t on one
-  channel only are written as files of their own (0.8.3 grouped them and then wrote neither);
-  `msr_reader --group geometry` merges stacks of equal time stamp again, as documented.
+- Export all stacks: channels with an unknown axis declared z or t on one channel only are written as files of their
+  own (0.8.3 grouped them and then wrote neither). `msr_reader --group geometry` no longer chains a series of one
+  detector a second apart into one file: equal time stamps merge, as documented, and the channels of one scan as
+  in the default mode.
 - Composite: when the channels are grouped anew (another channel stitched or placed otherwise), one channel stays
   ticked (the 2D view could go black while 3D and Save showed one channel); a channel that joins the composite
   again gets a colour no other channel has.

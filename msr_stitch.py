@@ -371,11 +371,15 @@ class MosaicPanel(QtWidgets.QWidget):
                 src = self.siblings[int(link.split(":", 1)[1])]
             except (ValueError, IndexError):
                 return
-            # this mosaic and the others without a layout of their own take the layout of src; a channel stitched
-            # or oriented on its own keeps it (the notice offers it as a source of its own), decided before copying
-            targets = [m] + [o for o in self.siblings if o is not src and not self._own_layout(o)]
+            # this mosaic and the others take the layout of src, except a channel stitched on its own or oriented
+            # otherwise than src on its own: copying would undo that (the notice offers it as a source of its own).
+            # Decided before copying; the viewer hears of the changes when all are done (no in-between groups)
+            def keeps(o) -> bool:
+                return o.layout == "aligned" or (self._own_layout(o) and tuple(o.orientation) != tuple(src.orientation))
+            targets = [m] + [o for o in self.siblings if o is not src and not keeps(o)]
             for other in targets:
                 other.copy_layout(src)
+            for other in targets:
                 self.changed.emit(other)
             self._sync_controls()
             self._fill_tables()
@@ -569,6 +573,7 @@ class MosaicPanel(QtWidgets.QWidget):
             return
         for other in self.siblings:
             other.copy_layout(m)
+        for other in self.siblings:   # when all are placed alike: the viewer sees no in-between groups
             self.changed.emit(other)
         self.summary.setText(self.summary.text() + f"<br>Applied to {_names(self.siblings)}.")
         self._update_sync_note()

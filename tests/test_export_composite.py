@@ -131,20 +131,27 @@ class TestGrouping(unittest.TestCase):
         self.assertEqual((a.axes, b.axes), ("ZYX", "QYX"))
         self.assertEqual(len(mr.group_stacks([a, b])[0]), 2)
 
-    def test_geometry_mode_needs_equal_times(self):
-        """--group geometry merges stacks of equal time stamp and geometry, as documented (0.8.3 chained a series
-        one second apart into one file)."""
+    def test_geometry_mode(self):
+        """--group geometry: equal stamps merge (as documented), and so do the channels of one scan stamped across a
+        second (other detectors); a series of one detector a second apart stays apart (0.8.3 chained it)."""
         series = [stack(i, "x", time=f"12:00:0{i}", channel="CAM:0:0:0") for i in range(5)]
         self.assertEqual(len(mr.group_stacks(series, "geometry")[0]), 5)
         same = [stack(i, "x", time="12:00:00", channel="CAM:0:0:0") for i in range(3)]
         self.assertEqual(len(mr.group_stacks(same, "geometry")[0]), 1)
+        scan = [stack(0, "x", time="19:01:56", channel="PMT:0:4:0"), stack(1, "x", time="19:01:55", channel="PMT:0:1:0"),
+                stack(2, "x", time="19:01:56", channel="PMT:0:5:0")]
+        for order in (scan, scan[::-1]):
+            self.assertEqual([len(g) for g in mr.group_stacks(order, "geometry")[0]], [3])
+            self.assertEqual([len(g) for g in mr.group_stacks(order)[0]], [3])
 
-    def test_auto_mode_does_not_chain(self):
-        """Other detectors one second apart each: a stack joins a group only within a second of every member."""
+    def test_auto_mode_as_in_0_8_3(self):
+        """Auto mode: other detectors within a second of a member merge (a scan written over two seconds, in any
+        order); one detector's series stays apart (the detector check)."""
         st = [stack(i, "x", time=f"12:00:0{i}", channel=f"PMT:0:{i}:0") for i in range(3)]
-        groups = mr.group_stacks(st)[0]
-        self.assertEqual([len(g) for g in groups], [2, 1])
-        self.assertEqual([len(g) for g in mr.group_stacks(st[::-1])[0]], [2, 1])
+        for order in (st, st[::-1], [st[1], st[0], st[2]]):
+            self.assertEqual(sorted(sorted(m.index for m in g) for g in mr.group_stacks(order)[0]), [[0, 1, 2]])
+        series = [stack(i, "x", time=f"12:00:0{i}", channel="CAM:0:0:0") for i in range(3)]
+        self.assertEqual(len(mr.group_stacks(series)[0]), 3)
 
     def test_channels_of_one_scan_up_to_30_s(self):
         """The channel loop ('PMT Z') still merges the channels of one scan written seconds apart."""
@@ -198,14 +205,29 @@ class TestComposite(unittest.TestCase):
     def test_colours_differ(self):
         """A channel that joins again (after being placed otherwise) gets a colour no other member has."""
         a, b, c = ("f", 0), ("f", 1), ("f", 2)
-        win = types.SimpleNamespace(comp_colors={})
+        win = self.win()
         names = [self.mv.MainWindow._member_color(win, k, [a, b, c]).name() for k in (a, b, c)]
         self.assertEqual(names, ["#ff0000", "#00ff00", "#0000ff"])   # a first composite: as before
-        win = types.SimpleNamespace(comp_colors={})
+        win = self.win()
         for k in (b, c):   # b and c first seen together, a stitched on its own
             self.mv.MainWindow._member_color(win, k, [b, c])
         names = [self.mv.MainWindow._member_color(win, k, [a, b, c]).name() for k in (a, b, c)]
         self.assertEqual(len(set(names)), 3, names)
+        # coloured before, in other groups, both green: they differ when they meet
+        green = self.mv.QtGui.QColor("#00ff00")
+        win = self.win(comp_colors={a: self.mv.QtGui.QColor(green), c: self.mv.QtGui.QColor(green)})
+        names = [self.mv.MainWindow._member_color(win, k, [a, c]).name() for k in (a, c)]
+        self.assertEqual(len(set(names)), 2, names)
+        # a colour the user picked stays; the automatic one moves
+        win = self.win(comp_colors={b: self.mv.QtGui.QColor("#ff0000")}, picked={b})
+        names = [self.mv.MainWindow._member_color(win, k, [a, b]).name() for k in (a, b)]
+        self.assertEqual(names[1], "#ff0000")
+        self.assertNotEqual(names[0], "#ff0000")
+
+    def win(self, comp_colors=None, picked=()):
+        w = types.SimpleNamespace(comp_colors=dict(comp_colors or {}), _comp_picked=set(picked))
+        w._member_color = lambda k, members: self.mv.MainWindow._member_color(w, k, members)
+        return w
 
     def test_one_channel_stays_ticked(self):
         """The ticked channels left out (placed otherwise): the stack shown is ticked, not an empty composite."""
@@ -250,19 +272,66 @@ class TestMosaicLinks(unittest.TestCase):
         self.assertTrue(p6.same_placement(p1))
         self.assertEqual(tuple(p9.orientation), tuple(mm.ORIENTATIONS[2]))
 
-    def test_apply_greyed_out_while_registering(self):
-        """'Apply to all channels' is greyed out while a registration runs (0.8.3: clickable, the click lost)."""
+    def test_place_like_brings_a_channel_with_that_orientation(self):
+        """A third channel already in src's orientation (not stitched) is placed like src too, as in 0.8.3: copying
+        undoes nothing of its own."""
+        p1, p6, p9 = self.mosaics
+        o = mm.ORIENTATIONS[1]
+        p1.set_registration(mm.register(p1, mm.RegistrationOptions(source="max"), o))
+        p9.set_orientation(o)
+        self.show(p6)
+        self.assertIn("take:0", self.panel.sync_note.text())
+        self.panel._sync_link("take:0")
+        self.assertTrue(p6.same_placement(p1) and p9.same_placement(p1))
+
+    def test_links_notify_when_all_are_placed(self):
+        """The viewer hears of the changes when every channel is placed (no in-between groups)."""
         p1 = self.mosaics[0]
+        p1.set_orientation(mm.ORIENTATIONS[1])
         self.show(p1)
-        self.assertTrue(self.panel.copy_all.isEnabled())
-        self.panel.thread = types.SimpleNamespace(isRunning=lambda: True)   # as _start leaves it
-        for w in (self.panel.run, self.panel.copy_all):
-            w.setEnabled(False)
-        self.panel._sync_controls()
-        self.assertFalse(self.panel.copy_all.isEnabled())
-        self.panel.thread = None
-        self.panel._sync_controls()
-        self.assertTrue(self.panel.copy_all.isEnabled())
+        seen = []
+        self.panel.changed.connect(lambda m: seen.append(all(x.same_placement(p1) for x in self.mosaics)))
+        self.panel._apply_to_siblings()
+        self.assertEqual(seen, [True, True])
+
+    def test_apply_greyed_out_while_registering(self):
+        """'Apply to all channels' is greyed out while a registration runs (0.8.3: clickable, the click lost):
+        through the real _start and _finished, with a stand-in for the registration thread."""
+        from PyQt5 import QtCore
+
+        class Stub(QtCore.QObject):
+            progress = QtCore.pyqtSignal(int, int, str)
+            done = QtCore.pyqtSignal(object)
+            failed = QtCore.pyqtSignal(str)
+            finished = QtCore.pyqtSignal()
+
+            def __init__(self, *args):
+                super().__init__()
+                self.running = False
+
+            def start(self):
+                self.running = True
+
+            def isRunning(self):
+                return self.running
+
+            def cancel(self):
+                self.running = False
+
+        real = self.ms.RegisterThread
+        self.ms.RegisterThread = Stub
+        try:
+            self.show(self.mosaics[0])
+            self.assertTrue(self.panel.copy_all.isEnabled())
+            self.panel._start(detect=False)
+            self.assertFalse(self.panel.copy_all.isEnabled())
+            self.panel._sync_controls()   # e.g. the shown channel changed while it runs
+            self.assertFalse(self.panel.copy_all.isEnabled())
+            self.panel.thread.running = False
+            self.panel._finished()
+            self.assertTrue(self.panel.copy_all.isEnabled())
+        finally:
+            self.ms.RegisterThread = real
 
 
 if __name__ == "__main__":

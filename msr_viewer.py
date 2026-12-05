@@ -221,9 +221,9 @@ def _file_part_many(stacks: list) -> str:
 def _mosaic_export_groups(stacks: list) -> list[list[tuple]]:
     """Export all stacks: the fused mosaics of *stacks* ((pos, stack) pairs) in groups written as one multi-channel
     file each: the channels of one acquisition, placed and fused alike (same tiles and placement, blending, axes,
-    shape and type, other detectors), with first tiles of one scan by the rule that merges the tiles themselves
-    (msr_reader._one_scan: a second, 30 s for the channels of one scan by its channel loop), with every mosaic of
-    the group."""
+    shape and type, other detectors), their first tiles stamped as one scan by the rule that merges the tiles
+    themselves (msr_reader.group_stacks: msr_reader._one_scan with a mosaic of the group, a second, 30 s for the
+    channels of one scan by its channel loop)."""
     groups: list[list[tuple]] = []
     for i, s in stacks:
         if not isinstance(s, mm.MosaicStack):
@@ -232,9 +232,9 @@ def _mosaic_export_groups(stacks: list) -> list[list[tuple]]:
 
         def alike(t, s=s, m=m) -> bool:
             return (t.mosaic.same_grid(m) and t.mosaic.same_placement(m) and t.mosaic.blend == m.blend
-                    and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype
-                    and t.mosaic.detector_key != m.detector_key and mr._one_scan(t.mosaic.first, m.first))
-        g = next((g for g in groups if all(alike(t) for _, t in g)), None)
+                    and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype)
+        g = next((g for g in groups if alike(g[0][1]) and all(t.mosaic.detector_key != m.detector_key for _, t in g)
+                  and any(mr._one_scan(t.mosaic.first, m.first) for _, t in g)), None)
         if g is None:
             groups.append([(i, s)])
         else:
@@ -1627,6 +1627,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tasks: set[Task] = set()
         self.psf = None  # msr_psf.PSFPanel, created when first switched on
         self.comp_colors: dict[tuple, QtGui.QColor] = {}   # composite colour and on / off per (file, stack)
+        self._comp_picked: set[tuple] = set()               # ... the colours the user picked (kept as they are)
         self.comp_on: dict[tuple, bool] = {}
         self._comp_arrays: dict[tuple, np.ndarray] = {}
         self._comp_mappers: dict[tuple, IntensityMapper] = {}
@@ -2539,15 +2540,20 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.states[k]
 
     def _member_color(self, k: tuple, members: list[tuple]) -> QtGui.QColor:
-        """The colour of channel *k* in the composite: picked once, by its place among *members*, but not one that
-        another member already has (a channel that joins again after being placed otherwise or left out)."""
-        if k not in self.comp_colors:
-            used = {self.comp_colors[m].name() for m in members if m != k and m in self.comp_colors}
-            c = COMPOSITE_COLORS[members.index(k) % len(COMPOSITE_COLORS)]
-            if QtGui.QColor(c).name() in used:
-                c = next((x for x in COMPOSITE_COLORS if QtGui.QColor(x).name() not in used), c)
-            self.comp_colors[k] = QtGui.QColor(c)
-        return self.comp_colors[k]
+        """The colour of channel *k* in the composite: by its place among *members* at first, and never one that a
+        member before it, or a member coloured by the user, has (a channel that joins again after being placed
+        otherwise or left out takes another free colour; a colour the user picked stays)."""
+        i = members.index(k)
+        picked = self._comp_picked
+        taken = ({self._member_color(m, members).name() for m in members[:i]}
+                 | {self.comp_colors[m].name() for m in members[i + 1:] if m in picked and m in self.comp_colors})
+        c = self.comp_colors.get(k)
+        if c is None or (k not in picked and c.name() in taken):
+            pref = COMPOSITE_COLORS[i % len(COMPOSITE_COLORS)]
+            if QtGui.QColor(pref).name() in taken:
+                pref = next((x for x in COMPOSITE_COLORS if QtGui.QColor(x).name() not in taken), pref)
+            c = self.comp_colors[k] = QtGui.QColor(pref)
+        return c
 
     def _composite_layers(self, members: list[tuple], idx: tuple) -> tuple[list, list]:
         layers, mappers = [], []
@@ -2711,6 +2717,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _composite_color(self, pos: int, color: QtGui.QColor) -> None:
         self.comp_colors[(self.cur_key[0], pos)] = color
+        self._comp_picked.add((self.cur_key[0], pos))
         self._update_composite_panel()
         self._render_frame(histogram=False)
         self._sync_volume_looks()

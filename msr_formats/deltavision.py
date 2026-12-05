@@ -109,9 +109,36 @@ def _si_layout(times: np.ndarray, nz: int, titles: list[str]) -> tuple[int, int]
     return hits[0] if hint or hits[0] in ((3, 5), (3, 3)) else None
 
 
+_MODE_BYTES = {0: 1, 1: 2, 2: 4, 3: 4, 4: 8, 6: 2}   # bytes per pixel of the DV / MRC pixel types
+
+
+def _check_size(path: str) -> None:
+    """ValueError for a file shorter than its header says (cut off while copying): mrc would fail to memory-map
+    it with an unhelpful OS error (Windows: 'Not enough memory resources')."""
+    with open(path, "rb") as fh:
+        head = fh.read(1024)
+    if len(head) < 1024:
+        raise ValueError("not a DeltaVision file: shorter than its 1024-byte header")
+    for bo in "<>":
+        nx, ny, nz, mode = np.frombuffer(head[:16], bo + "i4")
+        nxt = int(np.frombuffer(head[92:96], bo + "i4")[0])
+        bpp = _MODE_BYTES.get(int(mode))
+        if bpp and 0 < nx < 1 << 20 and 0 < ny < 1 << 20 and 0 < nz < 1 << 28 and nxt >= 0:
+            plane = int(nx) * int(ny) * bpp
+            need = 1024 + nxt + plane * int(nz)
+            size = os.path.getsize(path)
+            if size < need:
+                done = max(0, size - 1024 - nxt) // plane
+                raise ValueError(f"the file is incomplete: its header describes {int(nz)} planes of {int(nx)} x "
+                                 f"{int(ny)} ({need / 1e6:.0f} MB), the file has {size / 1e6:.0f} MB ({done} complete "
+                                 "planes); it was probably cut off while it was copied or written")
+            return
+
+
 def open_dv(path, split_si: bool = True) -> FormatInfo:
     path = os.fspath(path)
     warnings: list[str] = []
+    _check_size(path)
     try:
         f = mrc.DVFile(path)
     except KeyError as exc:  # pixel type without a numpy dtype in mrc (3 = complex int16)

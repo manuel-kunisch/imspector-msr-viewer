@@ -222,9 +222,9 @@ def _describe(f, path: str, warnings: list, split_si: bool) -> FormatInfo:
         em = float(waves[c]) if c < 5 and waves[c] > 0 else None
         ext_em = ext_value(0, 0, c, "em_nm")
         ext_ex = ext_value(0, 0, c, "ex_nm")
-        if em is None and ext_em:
+        if em is None and ext_em and ext_em > 0:   # <= 0: no wavelength (e.g. -50 for a POL reference plane)
             em = ext_em
-        ex = ext_ex if ext_ex else None
+        ex = ext_ex if ext_ex and ext_ex > 0 else None
         channels.append({"name": f"{em:.0f} nm" if em else "", "emission_nm": em, "excitation_nm": ex, "color": ""})
 
     # --- meta --------------------------------------------------------------------------------------

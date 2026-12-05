@@ -329,6 +329,10 @@ def _open_h5(path: str):
 def open_ims(path) -> FormatInfo:
     """Describe an Imaris .ims file; pixel data stay on disk."""
     path = os.fspath(path)
+    with open(path, "rb") as fh:
+        head = fh.read(8)
+    if head[:4] in (b"II*\x00", b"MM\x00*"):
+        raise ValueError("an Imaris 3 file (TIFF, not HDF5): it opens with the TIFF reader")
     f = _open_h5(path)
     try:
         return _describe(path, f)
@@ -579,9 +583,11 @@ def _describe(path: str, f) -> FormatInfo:
     decoding = [fid for fid in filters if fid not in (h5py.h5z.FILTER_SHUFFLE, h5py.h5z.FILTER_FLETCHER32)]
     compressed = bool(decoding) or bool(ds0.compression)
     unavailable = [fid for fid in decoding if not h5py.h5z.filter_avail(fid)]
-    if unavailable:
-        warnings.append(f"HDF5 filter(s) {unavailable} not available to h5py (e.g. 32004 = LZ4 needs the "
-                        "hdf5plugin package); reading pixels will fail")
+    if unavailable:   # every plane read would fail: say why at once
+        lz4 = 32004 in unavailable
+        raise ValueError(f"the pixel data are compressed with HDF5 filter(s) {unavailable}"
+                         + (" (LZ4, as Imaris 10 writes)" if lz4 else "") + ", which h5py cannot decode"
+                         + (": it needs the hdf5plugin package (pip install hdf5plugin)" if lz4 else ""))
     _put(props, "HDF5 filters", ", ".join(str(x) for x in filters) or "none")
     lru = max(2, min(n_c, 8))
     source = _ImsSource(f, paths, shape, dtype, ds0.chunks, np.dtype(ds0.dtype).itemsize, CACHE_BUDGET // lru, lru)

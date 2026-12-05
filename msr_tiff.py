@@ -58,6 +58,16 @@ def is_tiff(path) -> bool:
     return os.fspath(path).lower().endswith(TIFF_EXTENSIONS)
 
 
+def has_tiff_signature(path) -> bool:
+    """The file starts like a TIFF or BigTIFF (II*, MM*, II+, MM+), whatever its extension (e.g. an Imaris 3 .ims)."""
+    try:
+        with open(mr._fs_path(os.fspath(path)), "rb") as f:
+            head = f.read(4)
+    except OSError:
+        return False
+    return head in (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
+
+
 # -----------------------------------------------------------------------------
 # small helpers
 # -----------------------------------------------------------------------------

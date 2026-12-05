@@ -489,6 +489,9 @@ def open_ics(path, flip_y: bool | None = None) -> FormatInfo:
 
     def length(name: str):
         v, u = axis_scale(name)
+        if v is not None and v < 0 and name == "z":   # z counted downward: the step is the same
+            notes.append(f"z scale {v:g} is negative (z counted downward): step {-v:g}")
+            v = -v
         if v is None or v <= 0:
             return None
         if u in _UM:

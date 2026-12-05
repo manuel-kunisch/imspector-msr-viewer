@@ -295,7 +295,12 @@ def _open_file(path: str):
     if mt.is_tiff(path):
         return mt.TIFFFile(path)
     if mf.is_supported(path):
-        return mf.FormatFile(path)
+        try:
+            return mf.FormatFile(path)
+        except ValueError:
+            if not mt.has_tiff_signature(path):   # a TIFF inside (e.g. an Imaris 3 .ims): the TIFF reader
+                raise
+        return mt.TIFFFile(path)
     try:
         return mr.MSRFile(path)
     except mr.MSRFormatError:

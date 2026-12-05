@@ -768,6 +768,14 @@ def _series(path: str, io: _FileIO, index: int, st, ome: dict | None, sted: dict
             continue
         step, _ = step_of(k)
         letter = _letter(labels[k], si_kind[k], step)
+        if letter == "Q" and ome and not labels[k].strip().strip("0123456789"):
+            # an unlabelled dimension ('' or a number, as Lightbox writes): the OME-XML says what it is when its
+            # DimensionOrder (dimension k = k-th letter, e.g. XYZCT) and the size of that letter agree
+            order = str(ome["pixels"].get("DimensionOrder", "")).upper()
+            if k < len(order) and order[k] in "ZCT" and str(ome["pixels"].get(f"Size{order[k]}")) == str(res[k]):
+                letter = order[k]
+                notes.append(f"dimension {k} (unlabelled) is {letter}: OME-XML DimensionOrder {order}, "
+                             f"Size{letter} {res[k]}")
         if letter in used:
             alt = next((a for a in "QAP" if a not in used), None)
             if alt is None:

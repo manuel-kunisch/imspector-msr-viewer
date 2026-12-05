@@ -359,6 +359,8 @@ def _describe_oif(oif, path: str) -> FormatInfo:  # noqa: C901, PLR0912, PLR0915
     channels, used_names = [], set()
     for c, cs in enumerate(chan_secs):
         dye, chn = str(cs.get("DyeName", "") or "").strip(), str(cs.get("CH Name", "") or "").strip()
+        if dye.lower() == "none":   # FluoView writes DyeName=None when no dye was chosen
+            dye = ""
         name = dye or chn or f"C{c + 1}"
         if name in used_names and chn:
             name = f"{name} ({chn})"

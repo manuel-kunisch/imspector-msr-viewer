@@ -223,16 +223,18 @@ def _mosaic_export_groups(stacks: list) -> list[list[tuple]]:
     file each: the channels of one acquisition, placed and fused alike (same tiles and placement, blending, axes,
     shape and type, other detectors), their first tiles stamped as one scan by the rule that merges the tiles
     themselves (msr_reader.group_stacks: msr_reader._one_scan with a mosaic of the group, a second, 30 s for the
-    channels of one scan by its channel loop)."""
+    channels of one scan by its channel loop) and with the settings snapshot of the group's first (two quick scans
+    of the same grid with other settings stay apart, as their tiles do)."""
     groups: list[list[tuple]] = []
     for i, s in stacks:
         if not isinstance(s, mm.MosaicStack):
             continue
         m = s.mosaic
 
-        def alike(t, s=s, m=m) -> bool:
+        def alike(t, s=s, m=m) -> bool:   # t: the group's first; the same settings snapshot, as group_stacks asks
             return (t.mosaic.same_grid(m) and t.mosaic.same_placement(m) and t.mosaic.blend == m.blend
-                    and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype)
+                    and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype
+                    and t.mosaic.first.properties == m.first.properties)
         g = next((g for g in groups if alike(g[0][1]) and all(t.mosaic.detector_key != m.detector_key for _, t in g)
                   and any(mr._one_scan(t.mosaic.first, m.first) for _, t in g)), None)
         if g is None:
@@ -1335,7 +1337,8 @@ def _same_scan(a: mr.DataStack, b: mr.DataStack) -> bool:
     axes and shape, the same recorded calibration and, where known, the same acquisition time.  Another
     scan of the same size (an overview and a zoom) differs in its recorded lengths or time; another tile
     of a mosaic in its stage position."""
-    if a.axes != b.axes or a.shape != b.shape or (a.time and b.time and a.time != b.time):
+    sa, sb = mr._stamp(a), mr._stamp(b)
+    if a.axes != b.axes or a.shape != b.shape or (sa and sb and sa != sb):
         return False
     ta, tb = mm._tile_index(a), mm._tile_index(b)
     if ta is not None and tb is not None and (ta[0], ta[2]) != (tb[0], tb[2]):
@@ -1628,7 +1631,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.psf = None  # msr_psf.PSFPanel, created when first switched on
         self.comp_colors: dict[tuple, QtGui.QColor] = {}   # composite colour and on / off per (file, stack)
         self._comp_picked: set[tuple] = set()               # ... the colours the user picked (kept as they are)
+        self._comp_last: frozenset = frozenset()            # ... the members of the composite coloured last
         self.comp_on: dict[tuple, bool] = {}
+        self._comp_stand_in: set[tuple] = set()   # ticked only because a group made anew had none ticked
         self._comp_arrays: dict[tuple, np.ndarray] = {}
         self._comp_mappers: dict[tuple, IntensityMapper] = {}
         self.linescan_windows: list = []
@@ -2502,9 +2507,23 @@ class MainWindow(QtWidgets.QMainWindow):
         cands = [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
                  and _tile_key(t) == tile and not (isinstance(t, mm.MosaicStack) and t.mosaic in left_out)]
         # one channel stays ticked, also in a group made anew (another channel stitched or placed otherwise, the
-        # ticked ones left out): else 2D would show nothing while 3D and Save fall back to the stack shown
-        if len(cands) > 1 and not any(self.comp_on.get(k, True) for k in cands):
-            self.comp_on[self.cur_key] = True
+        # ticked ones left out): else 2D would show nothing while 3D and Save fall back to the stack shown.  The
+        # channel shown stands in, alone; when a channel the user ticked is in the group again, the user's choice
+        # comes back
+        if len(cands) > 1:
+            on = [k for k in cands if self.comp_on.get(k, True)]
+            if any(k not in self._comp_stand_in for k in on):   # a channel the user ticked is in the group
+                for k in on:
+                    if k in self._comp_stand_in:
+                        self.comp_on[k] = False
+                        self._comp_stand_in.discard(k)
+            else:   # none ticked, or only stand-ins: the channel shown stands in
+                for k in on:
+                    if k != self.cur_key:
+                        self.comp_on[k] = False
+                        self._comp_stand_in.discard(k)
+                self.comp_on[self.cur_key] = True
+                self._comp_stand_in.add(self.cur_key)
         return cands
 
     def _mosaics_placed_otherwise(self) -> list:
@@ -2530,9 +2549,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _member_array(self, k: tuple) -> np.ndarray:
         if k == self.cur_key and self.arr is not None:
             return self.arr
-        if k not in self._comp_arrays:
-            self._comp_arrays[k] = self.files[k[0]].stacks[k[1]].asarray()
-        return self._comp_arrays[k]
+        arr = self._comp_arrays.get(k)
+        # a fused mosaic whose layout has changed since (the Mosaic tab copies a layout to several channels first and
+        # tells the viewer then, one by one): planned anew, else its old size breaks the composite
+        if arr is None or (isinstance(arr, mm.MosaicArray) and arr.version != arr.mosaic.version):
+            arr = self._comp_arrays[k] = self.files[k[0]].stacks[k[1]].asarray()
+        return arr
 
     def _member_state(self, k: tuple) -> DisplayState:
         if k not in self.states:
@@ -2540,28 +2562,43 @@ class MainWindow(QtWidgets.QMainWindow):
         return self.states[k]
 
     def _member_color(self, k: tuple, members: list[tuple]) -> QtGui.QColor:
-        """The colour of channel *k* in the composite: by its place among *members* at first, and never one that a
-        member before it, or a member coloured by the user, has (a channel that joins again after being placed
-        otherwise or left out takes another free colour; a colour the user picked stays)."""
-        i = members.index(k)
-        picked = self._comp_picked
-        taken = ({self._member_color(m, members).name() for m in members[:i]}
-                 | {self.comp_colors[m].name() for m in members[i + 1:] if m in picked and m in self.comp_colors})
-        c = self.comp_colors.get(k)
-        if c is None or (k not in picked and c.name() in taken):
-            pref = COMPOSITE_COLORS[i % len(COMPOSITE_COLORS)]
-            if QtGui.QColor(pref).name() in taken:
-                pref = next((x for x in COMPOSITE_COLORS if QtGui.QColor(x).name() not in taken), pref)
-            c = self.comp_colors[k] = QtGui.QColor(pref)
-        return c
+        """The colour of channel *k* in the composite: by its place among *members* at first, and not one that
+        another member has while one is free (a channel that joins again after being placed otherwise or left out
+        takes a free colour; a colour the user picked stays)."""
+        return self._member_colors(members)[k]
+
+    def _member_colors(self, members: list[tuple]) -> dict[tuple, QtGui.QColor]:
+        """The colours of all *members* (see _member_color), without asking each member for those before it again
+        (that took 2**n steps: 1.2 s per frame for 20 channels of one size).  Three passes: the colours the user
+        picked stay; then the members of the composite shown last keep theirs, then the others theirs, where still
+        free (a channel that joins does not push the shown ones to other colours); a new or clashing member gets the
+        colour of its place, or the first free one (a first composite: red, green, blue, ... as before)."""
+        picked, stored = self._comp_picked, self.comp_colors
+        out = {m: stored[m] for m in members if m in picked and m in stored}
+        taken = {c.name() for c in out.values()}
+        last = getattr(self, "_comp_last", frozenset())
+        for m in sorted(members, key=lambda m: m not in last):    # stable: in their order within each part
+            c = stored.get(m)
+            if m not in out and c is not None and c.name() not in taken:
+                out[m] = c
+                taken.add(c.name())
+        for i, m in enumerate(members):
+            if m not in out:
+                pref = COMPOSITE_COLORS[i % len(COMPOSITE_COLORS)]
+                if QtGui.QColor(pref).name() in taken:   # more members than colours: the place's colour again
+                    pref = next((x for x in COMPOSITE_COLORS if QtGui.QColor(x).name() not in taken), pref)
+                out[m] = stored[m] = QtGui.QColor(pref)
+                taken.add(out[m].name())
+        self._comp_last = frozenset(members)
+        return out
 
     def _composite_layers(self, members: list[tuple], idx: tuple) -> tuple[list, list]:
         layers, mappers = [], []
+        cols = self._member_colors(members) if members else {}
         for k in members:
             if self.comp_on.get(k, True):
                 arr, st = self._member_array(k), self._member_state(k)
-                layers.append((self._frame_of(k, arr, idx), st.lo, st.hi,
-                               self._member_color(k, members).getRgb()[:3]))
+                layers.append((self._frame_of(k, arr, idx), st.lo, st.hi, cols[k].getRgb()[:3]))
                 mappers.append(self._comp_mappers.setdefault(k, IntensityMapper()))
         return layers, mappers
 
@@ -2579,9 +2616,10 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         stacks = self.files[self.cur_key[0]].stacks
         rows = []
+        cols = self._member_colors(members)
         for k in members:
             st = self._member_state(k)
-            rows.append({"pos": k[1], "name": _stack_label(k[1], stacks[k[1]]), "color": self._member_color(k, members),
+            rows.append({"pos": k[1], "name": _stack_label(k[1], stacks[k[1]]), "color": cols[k],
                          "on": self.comp_on.get(k, True), "lo": st.lo, "hi": st.hi})
         self.composite.set_channels(rows, self.cur_key[1])
 
@@ -2641,6 +2679,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._sync_composite_menu()
             self.statusBar().showMessage("At least one channel stays in the composite", 4000)
             return
+        self._comp_stand_in -= set(cands)   # the user picks: what is ticked now is the user's choice
         self.comp_on[k] = on
         self._sync_composite_menu()
         if not self.a_composite.isChecked():
@@ -2654,6 +2693,7 @@ class MainWindow(QtWidgets.QMainWindow):
     def _all_composite_channels(self) -> None:
         for k in self._composite_candidates():
             self.comp_on[k] = True
+            self._comp_stand_in.discard(k)
         QtCore.QTimer.singleShot(0, self._update_actions)   # Save TIFF says how many channels it writes
         self._sync_composite_menu()
         if not self.a_composite.isChecked():
@@ -2675,9 +2715,10 @@ class MainWindow(QtWidgets.QMainWindow):
         head = menu.addAction("Channels in the composite (2D and 3D)")
         head.setEnabled(False)
         stacks = self.files[self.cur_key[0]].stacks
+        cols = self._member_colors(cands)
         for k in cands:
             s = stacks[k[1]]
-            a = _check_action(menu, _stack_label(k[1], s), _swatch(self._member_color(k, cands), 20, 12), k)
+            a = _check_action(menu, _stack_label(k[1], s), _swatch(cols[k], 20, 12), k)
             box = a.property("box")
             box.setToolTip(_stack_tooltip(s))
             box.toggled.connect(lambda on, k=k: self._set_composite_channel(k, on))
@@ -2690,6 +2731,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Tick marks of the composite channels menu as in comp_on; the only ticked channel cannot be unticked."""
         cands = self._composite_candidates()
         ticked = [k for k in cands if self.comp_on.get(k, True)]
+        cols = None
         for a in self.comp_menu.actions():
             k = a.data()
             box = a.property("box")
@@ -2700,7 +2742,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 box.setToolTip(_stack_tooltip(self.files[k[0]].stacks[k[1]]) if ticked != [k] else
                                "The last channel of the composite stays")
                 if k in cands:
-                    box.setIcon(_swatch(self._member_color(k, cands), 20, 12))
+                    if cols is None:
+                        cols = self._member_colors(cands)
+                    box.setIcon(_swatch(cols[k], 20, 12))
             elif k == "all":
                 a.setEnabled(len(ticked) < len(cands) or not self.a_composite.isChecked())
 
@@ -3288,10 +3332,10 @@ class MainWindow(QtWidgets.QMainWindow):
         on = self.volume_view.settings.show_scalebar if self._volume_shown() else self.view.show_scalebar
         self.a_scalebar.setChecked(bool(on))
 
-    def _volume_look(self, k: tuple, members: list[tuple]) -> tuple:
+    def _volume_look(self, k: tuple, members: list[tuple], cols: dict | None = None) -> tuple:
         """(colour, lut) of a 3D channel as stack *k* looks in 2D: composite colour, or its LUT."""
         if k in members:
-            c = self._member_color(k, members)
+            c = cols[k] if cols is not None else self._member_color(k, members)
             return (c.redF(), c.greenF(), c.blueF()), None
         lut = self._member_state(k).lut
         if lut in RAMP_LUTS:
@@ -3311,10 +3355,11 @@ class MainWindow(QtWidgets.QMainWindow):
         """3D settings of the volume's channels: kept per stack while its file is open, new ones from 2D."""
         import msr_volume
         members = self._composite_members()
+        cols = self._member_colors(members) if any(vc.key in members for vc in volume.channels) else None
         out = []
         for vc in volume.channels:
             k = vc.key
-            look = self._volume_look(k, members)
+            look = self._volume_look(k, members, cols)
             cs = self._vol_channels.get(k)
             if cs is None:
                 st = self._member_state(k)
@@ -3332,10 +3377,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.volume_view is None or not self.volume_view.channels:
             return
         members = self._composite_members()
+        cols = None
         changed = False
         for cs in self.volume_view.channels:
             if cs.key is not None and cs.key[0] in self.files:
-                changed |= self._follow_look(cs, self._volume_look(cs.key, members))
+                if cols is None and cs.key in members:
+                    cols = self._member_colors(members)
+                changed |= self._follow_look(cs, self._volume_look(cs.key, members, cols))
         if changed:
             self.volume_panel.refresh()
             self.volume_view.settings_changed()
@@ -3941,8 +3989,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_actions()
         task.start()
 
-    def _done_box(self, text: str, details: str, folder: str) -> None:
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, APP_NAME, text, parent=self)
+    def _done_box(self, text: str, details: str, folder: str, warn: bool = False) -> None:
+        icon = QtWidgets.QMessageBox.Warning if warn else QtWidgets.QMessageBox.Information
+        box = QtWidgets.QMessageBox(icon, APP_NAME, text, parent=self)
         if details:
             box.setDetailedText(details)
         open_btn = box.addButton("Open folder", QtWidgets.QMessageBox.ActionRole)
@@ -3975,7 +4024,11 @@ class MainWindow(QtWidgets.QMainWindow):
         def work():
             written = mr.export(path, folder, imagej=imagej, log=lines.append, msr=msr)  # no second inflate
             for name, stacks in mosaics:
-                rec = mr.export_group(msr, stacks, os.path.join(out, name), imagej=imagej)
+                try:   # as mr.export does for the tiles: one file that cannot be written does not stop the rest
+                    rec = mr.export_group(msr, stacks, os.path.join(out, name), imagej=imagej)
+                except (ValueError, OSError) as exc:
+                    lines.append(f"  ERROR {name}: {exc}")
+                    continue
                 titles = ", ".join(s.mosaic.title for s in stacks)
                 lines.append(f"  -> {name}  ({titles}, {stacks[0].meta.get('Mosaic layout')}) "
                              f"axes={rec['axes']} shape={'x'.join(map(str, rec['shape']))}")
@@ -3983,7 +4036,11 @@ class MainWindow(QtWidgets.QMainWindow):
             return written
 
         def done(written):
-            self._done_box(f"Exported {len(written)} image file(s) + metadata.json to\n{out}", "\n".join(lines), out)
+            failed = sum(line.lstrip().startswith("ERROR") for line in lines)
+            text = f"Exported {len(written)} image file(s) + metadata.json to\n{out}"
+            if failed:   # the reasons are in the details; the box must not read as a success
+                text += f"\n\n{failed} file(s) could not be written: see Show Details."
+            self._done_box(text, "\n".join(lines), out, warn=bool(failed))
 
         self._run_task(work, done, "Export")
 
@@ -4014,13 +4071,24 @@ class MainWindow(QtWidgets.QMainWindow):
         start = os.path.join(self.qsettings.value("export_dir", os.path.dirname(msr.path)), name)
         title = (f"Save composite ({len(stacks)} channels)" if len(stacks) > 1 else
                  "Save mosaic" if isinstance(s, mm.MosaicStack) else "Save stack")
-        path, flt = QtWidgets.QFileDialog.getSaveFileName(self, title, start,
-                                                          "OME-TIFF (*.ome.tif);;ImageJ TIFF (*.tif)")
-        if not path:
-            return
-        imagej = flt.startswith("ImageJ")
-        base = re.sub(r"(\.ome)?\.tiff?$", "", path, flags=re.I)
-        path = base + (".tif" if imagej else ".ome.tif")
+        filters, flt = "OME-TIFF (*.ome.tif);;ImageJ TIFF (*.tif)", ""
+        while True:
+            path, flt = QtWidgets.QFileDialog.getSaveFileName(self, title, start, filters, flt)
+            if not path:
+                return
+            imagej = flt.startswith("ImageJ")
+            chosen = path   # the name the dialog checked for overwriting
+            path = re.sub(r"(\.ome)?\.tiff?$", "", path, flags=re.I) + (".tif" if imagej else ".ome.tif")
+            fs, fs_chosen = mr._fs_path(path), mr._fs_path(chosen)
+            if not os.path.exists(fs) or (os.path.exists(fs_chosen) and os.path.samefile(fs, fs_chosen)):
+                break
+            # the extension that goes with the type names another file than the one the dialog asked about
+            if QtWidgets.QMessageBox.warning(
+                    self, title, f"{os.path.basename(path)} already exists.\nDo you want to replace it?",
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                    QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes:
+                break
+            start = path   # No: back to the dialog, at that name, as the dialog's own question does
         self.qsettings.setValue("export_dir", os.path.dirname(path))
         names = ", ".join(_stack_label(p, msr.stacks[p]) for _, p in keys)
         self._run_task(lambda: mr.export_group(msr, frozen, path, imagej=imagej),
@@ -4114,7 +4182,8 @@ class MainWindow(QtWidgets.QMainWindow):
         members = self._composite_members()
         s = _frozen(s)
         if members:  # the video shows the composite as on screen; timing from the selected channel
-            defaults["layers"] = [(_frozen(msr.stacks[k[1]]), self._member_color(k, members).getRgb()[:3],
+            cols = self._member_colors(members)
+            defaults["layers"] = [(_frozen(msr.stacks[k[1]]), cols[k].getRgb()[:3],
                                    self._member_state(k).lo, self._member_state(k).hi)
                                   for k in members if self.comp_on.get(k, True)]
             defaults["stem"] = f"{stem}_composite"

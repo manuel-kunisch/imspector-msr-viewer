@@ -1033,6 +1033,12 @@ class MSRFile:
         obj.header["base_version"] = cur.i32()
         obj.name = cur.cstring()
         obj.time = cur.cstring()
+        if "\n" in obj.time or len(obj.time) > 32:
+            # not a time stamp ('12:26:01'): in AO measurements of 2023/24 (one Camera or PMT stack each, its header
+            # read by the structure scan) this string holds the Python script that ran (200-500 lines). Kept here;
+            # as the time it filled the file list and made the export file name too long to write.
+            obj.header["time_field"] = obj.time
+            obj.time = ""
         obj.source = cur.cstring()
         extra = [cur.cstring(), cur.cstring()]
         obj.title = cur.cstring()
@@ -1121,7 +1127,7 @@ class MSRFile:
         except MSRFormatError as exc:
             error = str(exc)
         if not ok:
-            s.header = {"base_version": s.header.get("base_version")}
+            s.header = {k: s.header[k] for k in ("base_version", "time_field") if k in s.header}
             s.timestamps, s.units = [], []
             if not self._scan_for_data_array(body, s):
                 raise MSRFormatError(f"{info.name} (schema {info.schema}): no pixel block found ({error})")
@@ -1468,15 +1474,22 @@ def _same_time(a: str, b: str, seconds: int = 1) -> bool:
     return x is not None and y is not None and min((x - y) % 86400, (y - x) % 86400) <= seconds
 
 
+def _stamp(s: DataStack) -> str:
+    """The stack time for grouping: its time, or the text its time field held instead (a script, see
+    _read_base_header), so such stacks group as before and not all as one time ''."""
+    return s.time or s.header.get("time_field", "")
+
+
 def _one_scan(a: DataStack, b: DataStack) -> bool:
     """Stack times close enough for one scan: a second; up to 30 s when the channel loop shows the two are channels
     of one scan (the same loop and count, other indices): ImSpector writes the stacks of a large scan one after
     the other (two channels of 1 GB were stamped 3 s apart), while a repeat of such a scan takes far longer."""
-    if _same_time(a.time, b.time):
+    ta, tb = _stamp(a), _stamp(b)
+    if _same_time(ta, tb):
         return True
     la, lb = _channel_loop(a), _channel_loop(b)
     return (la is not None and lb is not None and la[0] == lb[0] and la[2] == lb[2] and la[1] != lb[1]
-            and _same_time(a.time, b.time, 30))
+            and _same_time(ta, tb, 30))
 
 
 def _split_position(s: DataStack) -> tuple:
@@ -1522,9 +1535,10 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
     stamp (up to a second, 30 s for the channels of one scan by its channel loop:
     :func:`_one_scan`), geometry and mosaic tile, different detectors, identical
     settings snapshot.
-    'geometry': merge whenever geometry matches and the time stamps are equal, or are
-    those of the channels of one scan (other detectors, :func:`_one_scan` with every
-    member; a series of one detector a second apart stays apart).  'none': never.
+    'geometry': merge whenever geometry matches and the time stamps are those of one
+    scan as in 'auto' (also with equal settings or detectors), but never a stack of a
+    member's detector at another stamp (a series of one detector a second apart stays
+    apart; equal stamps, e.g. copies, merge).  'none': never.
     Returns the groups and notes about stacks that looked similar but were
     kept apart.
     """
@@ -1535,11 +1549,10 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
         if mode != "none" and "C" not in s.axes:
             for members in groups:
                 first = members[0]
+                same_time = any(_one_scan(m, s) for m in members)
                 if mode == "geometry":   # no detector check below: a series of one detector must not chain up
-                    same_time = all(m.time == s.time or (_detector(m) != _detector(s) and _one_scan(m, s))
-                                    for m in members)
-                else:
-                    same_time = any(_one_scan(m, s) for m in members)
+                    same_time = same_time and not any(_detector(m) == _detector(s) and _stamp(m) != _stamp(s)
+                                                      for m in members)
                 if (not same_time or _geometry(first) != _geometry(s)
                         or _split_position(first) != _split_position(s)):
                     continue  # another time or geometry, or another tile of a mosaic
@@ -1784,11 +1797,11 @@ def export(path: str, outdir: str | None = None, imagej: bool = False, group: st
         written = []
         for gi, members in enumerate(groups, 1):
             s = members[0]
+            when = [_safe(s.time.replace(":", ""))] if s.time else []   # no 'stack' filler for a stack without time
             if len(members) > 1:
-                parts = [f"S{gi:02d}", _safe(s.source), _safe(s.time.replace(":", "")), f"{len(members)}ch"]
+                parts = [f"S{gi:02d}", _safe(s.source), *when, f"{len(members)}ch"]
             else:
-                parts = [f"S{gi:02d}", _safe(s.channel_id.split(":")[0] or s.source),
-                         _safe(s.time.replace(":", ""))]
+                parts = [f"S{gi:02d}", _safe(s.channel_id.split(":")[0] or s.source), *when]
             base = os.path.join(folder, "_".join(parts))
             rec = None
             if not timestamps_only:
@@ -1857,7 +1870,8 @@ def main(argv=None) -> int:
     ap.add_argument("--group", choices=["auto", "geometry", "none"], default="auto",
                     help="merging of stacks into multi-channel files: 'auto' (default) merges only "
                     "channels acquired together (same time, geometry and settings, different "
-                    "detectors); 'geometry' merges any stacks with equal time stamp and geometry; "
+                    "detectors); 'geometry' merges stacks of equal geometry acquired together, also with "
+                    "other settings or one detector's copies (equal time stamp); "
                     "'none' writes one file per stack")
     ap.add_argument("--compress", choices=["zlib", "lzw", "zstd"], default=None,
                     help="lossless compression (default: none)")

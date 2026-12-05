@@ -9,21 +9,35 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   macOS and Linux): 0.8.3 removed whatever was at the path after a failed write. Now the file is opened first; a
   file that cannot be opened stays, and only a file that was opened and then failed is removed.
 - **Export all stacks writes the fused channels of a mosaic into one file whenever it writes their tiles so**: by
-  the same rule (a second apart, up to 30 s for the channels of one scan by its channel loop). 0.8.3 used a 1 s
-  check for the fused mosaics, so a mosaic whose channels were stamped 2-30 s apart got one file per channel
-  while each tile file held all channels.
+  the same rule (a second apart, up to 30 s for the channels of one scan by its channel loop, the same settings).
+  0.8.3 used a 1 s check for the fused mosaics, so a mosaic whose channels were stamped 2-30 s apart got one file
+  per channel while each tile file held all channels.
 - Export all stacks: channels with an unknown axis declared z or t on one channel only are written as files of their
   own (0.8.3 grouped them and then wrote neither). `msr_reader --group geometry` no longer chains a series of one
-  detector a second apart into one file: equal time stamps merge, as documented, and the channels of one scan as
-  in the default mode.
-- Composite: when the channels are grouped anew (another channel stitched or placed otherwise), one channel stays
-  ticked (the 2D view could go black while 3D and Save showed one channel); a channel that joins the composite
-  again gets a colour no other channel has.
+  detector a second apart into one file; it still merges the channels of one scan stamped a second apart (or up
+  to 30 s by the channel loop), also with other settings, and one detector's copies with equal time stamps.
+- **Save TIFF asks before it replaces a file the dialog did not ask about.** The extension follows the type
+  (.ome.tif or .tif): choosing *ImageJ TIFF* for the proposed `….ome.tif` wrote `….tif` and replaced a file of that
+  name without a question (already so in 0.8.2). *No* goes back to the dialog.
+- Composite: when the channels are grouped anew (another channel stitched or placed otherwise), the channel shown
+  stands in for the ticked ones left out (the 2D view could go black while 3D and Save showed one channel), and
+  goes again when they are back; a channel that joins the composite again gets a free colour, the others keep
+  theirs, and a colour picked for one channel moves only the one that had it.
 - Mosaic tab: *Apply to all channels* is greyed out while a registration runs (its click was ignored); *Place P_6
   like P_1* keeps the orientation a third channel was given on its own (the notice offers it as a layout of its
   own).
-- The file list is as wide as the labels of a mosaic tile need in the system's font (322 px with the macOS font;
-  at the former 270 px the second line, shape and time, was cut in the middle on macOS).
+- The file list starts as wide as the labels of a mosaic tile need in the system's font (322 px with the macOS
+  font, 281 px with Windows at 100 %, 290 px at 125 % or more; at the former 270 px the second line, shape and
+  time, was cut in the middle on macOS and on Windows from 125 %). A window narrower than about 1330 px (1440 on
+  macOS) still squeezes it: the image area and the Display tab keep their minimum widths.
+- **Export all stacks writes the AO measurements of 2023/24 again.** In these files (one Camera or PMT stack,
+  header read by the structure scan) the stack's time field holds the Python script that ran: it went into the
+  export file name, which became too long to write, so no image was written; in the file list the label ran to
+  200-500 lines. A time field that is not a time stamp is now kept in the stack's header (metadata.json) and not
+  used as the time.
+- Export all stacks says when files could not be written: a warning instead of the information box, with the
+  number of failed files (the reasons under Show Details). A fused mosaic that cannot be written no longer stops
+  the ones after it.
 
 ## v0.8.3 (2026-12-05): mosaics of ImSpector Pro 7.2.5, the channels of a tile together, notices for mosaics and stitching
 

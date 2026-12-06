@@ -5,7 +5,8 @@
 msr_volume_view.py -- the OpenGL widget of the 3D view: GPU ray casting, interaction and overlays.
 
 The ray caster of msr_volume.render_cpu as a GLSL fragment shader: one full-screen
-triangle, every pixel marches its own ray through one 3D texture per channel.  After
+triangle, every pixel marches its own ray through one 3D texture per channel (a channel
+larger than the driver's 3D texture size as bricks in one texture, msr_volume.BrickLayout).  After
 the OpenCL kernel of the Fiji plugin 3Dscript (B. Schmid et al., "3Dscript: animating
 3D/4D microscopy data using a natural-language-based syntax", Nature Methods
 16:278-280, 2019; https://github.com/bene51/3Dscript): like 3Dscript the shader source
@@ -42,8 +43,9 @@ from PyQt5.QtCore import Qt
 
 from msr_volume import (ALGORITHMS, PROJECTIONS, DEFAULT_BUDGET, DEFAULT_MAX_DIM, LIGHT_EPS, MAX_CHANNELS, PRESETS, PREVIEW_MODES,
                         ROT_SPEED, SATURATED, SHADOW_BIAS, SHADOW_OFFSET, SHADOW_T_MIN, TF_EPS, WHEEL_STEP,
-                        ZOOM_RANGE, CROP_KEEP_RTOL, Camera, CropBox, CropOverlay,
-                        ChannelSettings, RenderSettings, ScaleBarGeometry, Volume, axes_tripod, box_edges,
+                        ZOOM_RANGE, CROP_KEEP_RTOL, BrickLayout, Camera, CropBox, CropOverlay,
+                        ChannelSettings, RenderSettings, ScaleBarGeometry, Volume, atlas_blocks, axes_tripod,
+                        box_edges, brick_layout,
                         channel_gradient, channel_range, crop_align, crop_face_drag, crop_from_tex, crop_move, crop_overlay, crop_tilt,
                         light_setup, load_volume, ranges_shared, ray_setup,
                         rendered_channels, scalebar_geometry, scalebar_suffix, set_gradient_cancel, shadow_casters,
@@ -232,10 +234,35 @@ bool slab(vec3 u0, vec3 du, vec3 lo, vec3 hi, out float s0, out float s1) {
 }
 """
 _FAR = 1e30   # "no clipping" for the near / far uniforms
+_BRICK_UNIFORMS = ("size", "stride", "istride", "last", "mul", "grid", "slot", "iatlas")
+
+
+def _brick_source(prefix: str, name: str) -> str:
+    """GLSL of vec3 *name*(vec3 p): texture coordinates of a bricked channel -> those of its texture, the atlas
+    (msr_volume.BrickLayout; atlas_coords is the same in numpy).  The layout is in the uniforms *prefix*size
+    etc. (_brick_uniforms).  Linear filtering in the atlas reads what it would read in the channel: x is clamped
+    to the voxel centres (clamp to edge), and a brick holds the voxel it shares with the next, so it serves
+    every x below it.  The brick and slot numbers are small integers, exact in float."""
+    u = prefix
+    return f"""uniform vec3 {u}size;                // voxels of the channel (x, y, z)
+uniform vec3 {u}stride, {u}istride;  // voxels from one brick to the next, and 1 / that
+uniform vec3 {u}last, {u}mul;        // bricks per axis - 1; (1, bricks in x, bricks in x * y)
+uniform vec4 {u}grid;                // slots per atlas row, per atlas layer, 1 / both
+uniform vec3 {u}slot, {u}iatlas;     // voxels of a slot; 1 / voxels of the atlas
+vec3 {name}(vec3 p) {{
+    vec3 x = clamp(p * {u}size - 0.5, vec3(0.0), {u}size - 1.0);
+    vec3 b = min(floor(x * {u}istride), {u}last);
+    float k = dot(b, {u}mul);
+    float layer = floor((k + 0.5) * {u}grid.w);
+    float r = k - layer * {u}grid.y;
+    float row = floor((r + 0.5) * {u}grid.z);
+    return (vec3(r - row * {u}grid.x, row, layer) * {u}slot - b * {u}stride + x + 0.5) * {u}iatlas;
+}}"""
 
 
 def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: bool = False,
-                    lit: tuple[bool, ...] = (), shadow: bool = False, cropped: bool = False) -> str:
+                    lit: tuple[bool, ...] = (), shadow: bool = False, cropped: bool = False,
+                    bricks: tuple[bool, bool] = (False, False)) -> str:
     """GLSL of the ray caster for *n* rendered channels and *algorithm* (per-channel code unrolled).
 
     *ranged*: the channels have boxes or near / far ranges of their own (msr_volume.channel_range),
@@ -244,14 +271,19 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
     after the loop ko * colour + (kd max(0, L.N) + ks max(0, H.N)^shininess) * tint); *shadow*: the
     light terms times the ray's opacity-weighted mean of the shadow texture (msr_volume.light_volume).
     Not for the projections (PROJECTIONS).  *cropped*: every ray is trimmed to the crop box (u_crop maps
-    texture coordinates to the box, [-1, 1]^3: msr_volume.crop_from_tex).  Without lighting and crop box
-    the source is that of v0.7.1.
+    texture coordinates to the box, [-1, 1]^3: msr_volume.crop_from_tex).  *bricks*: (the volume textures,
+    the gradient textures) are atlases of bricks (msr_volume.BrickLayout): every sample reads them at
+    vbrick(p) (gbrick for the gradients), one address for all channels, which share their shape.  Without
+    lighting, crop box and bricks the source is that of v0.7.1.
     """
     mip, combined = algorithm in PROJECTIONS, algorithm == "combined"
     minip, mean = algorithm == "minip", algorithm == "mean"
     lit = tuple(bool(x) for x in lit)[:n] if not mip else ()
     lit = lit + (False,) * (n - len(lit)) if any(lit) else tuple(False for _ in range(n))
     shadow = bool(shadow and any(lit))
+    bricked, gbricked = bool(bricks[0] and n), bool(bricks[1] and any(lit))
+    vp = "pa" if bricked else "p"                                          # where the volumes are read
+    gp = "gbrick(p * u_gtex)" if gbricked else "p * u_gtex"                # ... and the gradients
     ch = range(n)
     src = [_FRAG_HEAD.replace("{version}", version).replace("{n}", str(n)).replace("{algorithm}", algorithm)
            .replace("{maxch}", str(MAX_CHANNELS))]
@@ -276,6 +308,10 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
                        "uniform vec3 u_shcells, u_shoff; // shadow cells per µm; SHADOW_OFFSET / grid")
     if cropped:
         src.append("uniform mat4 u_crop;             // texture -> crop box coordinates ([-1, 1]^3)")
+    if bricked:
+        src.append(_brick_source("u_b", "vbrick"))
+    if gbricked:
+        src.append(_brick_source("u_gb", "gbrick"))
     src.append(_FRAG_FUNCS.replace("{maxch}", str(MAX_CHANNELS)))
     src.append("void main() {")
     if n == 0:
@@ -332,17 +368,17 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
     src.append("""    for (int k = 0; k < u_maxsteps; ++k) {
         float s = s0 + (float(k) + 0.5) * u_step;
         if (s >= s1) break;
-        vec3 p = u0 + s * du;""")
+        vec3 p = u0 + s * du;""" + ("\n        vec3 pa = vbrick(p);" if bricked else ""))
     for c in ch:
         inside = f"s >= r0{c} && s < r1{c}" if ranged else ""
         if mean:
             src.append(f"""        {f'if ({inside}) ' if inside else ''}{{
-            vsum{c} += textureLod(u_vol{c}, p, 0.0).r;
+            vsum{c} += textureLod(u_vol{c}, {vp}, 0.0).r;
             nsum{c} += 1.0;
         }}""")
         elif mip:   # compare the clamped ramp (t^gamma is monotonic); the first extremum wins
             src.append(f"""        {f'if ({inside}) ' if inside else ''}{{
-            float v = textureLod(u_vol{c}, p, 0.0).r;
+            float v = textureLod(u_vol{c}, {vp}, 0.0).r;
             float t = clamp((v - u_cmin{c}) * u_cscale{c}, 0.0, 1.0);
             if (t {'<' if minip else '>'} best{c}) {{ best{c} = t; vbest{c} = v; }}
         }}""")
@@ -352,7 +388,7 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
             if lit[c]:   # the normal of the sample (msr_volume.render_cpu), weighted like its colour
                 light = f"""
             if (tmp > 0.0) {{
-                vec3 g = (textureLod(u_grad{c}, p * u_gtex, 0.0).xyz * 255.0 - 128.0) / 127.0 * u_gscale;
+                vec3 g = (textureLod(u_grad{c}, {gp}, 0.0).xyz * 255.0 - 128.0) / 127.0 * u_gscale;
                 float gn = length(g);
                 vec3 n = gn > {LIGHT_EPS} ? g / gn : vec3(0.0);
                 N{c} += tmp * n;""" + (f"""
@@ -361,7 +397,7 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
                 shade{c} += tmp * (1.0 - u_shadowk * (1.0 - textureLod(u_shadow, p - off, 0.0).r));""" if shadow else "") + """
             }"""
             src.append(f"""        if (alpha{c} < {SATURATED}{f' && {inside}' if inside else ''}) {{
-            float v = textureLod(u_vol{c}, p, 0.0).r;
+            float v = textureLod(u_vol{c}, {vp}, 0.0).r;
             float rc = pow(clamp((v - u_cmin{c}) * u_cscale{c}, 0.0, 1.0), u_cgamma{c});
             float ra = pow(clamp((v - u_amin{c}) * u_ascale{c}, 0.0, 1.0), u_agamma{c});
             ra = 1.0 - pow(1.0 - ra, u_alphacorr);
@@ -420,20 +456,21 @@ def fragment_source(n: int, algorithm: str, version: str = GLSL_330, ranged: boo
 def _uniform_names(n: int) -> list[str]:
     names = ["u_M", "u_size", "u_origin", "u_step", "u_alphacorr", "u_maxsteps", "u_bg", "u_dalpha", "u_lut",
              "u_tex", "u_viewport", "u_L", "u_H", "u_gscale", "u_gtex", "u_shadow", "u_shadowk", "u_shcells", "u_shoff",
-             "u_crop"]
+             "u_crop"] + [f"{u}{k}" for u in ("u_b", "u_gb") for k in _BRICK_UNIFORMS]
     for c in range(n):
         names += [f"u_{k}{c}" for k in ("vol", "cmin", "cscale", "cgamma", "amin", "ascale", "agamma", "weight",
                                         "lo", "hi", "clip", "grad", "ko", "kd", "ks", "shine", "tint")]
     return names
 
 
-def shadow_source(n: int, version: str = GLSL_330, cropped: bool = False) -> str:
+def shadow_source(n: int, version: str = GLSL_330, cropped: bool = False, bricked: bool = False) -> str:
     """GLSL of the shadow pass (msr_volume.light_volume) for *n* casting channels.
 
     Draws an atlas of the shadow volume's z slices (tiles of u_grid.x x u_grid.y, u_cols per row); each
     fragment is a cell centre q and marches towards the light: samples q + (bias + n + 0.5) * u_step
     inside the volume box, each channel adds weight * its opacity ramp inside its box, T *= 1 - min(sum, 1).
-    *cropped*: only samples inside the crop box (u_crop, as in fragment_source) cast shadows.
+    *cropped*: only samples inside the crop box (u_crop, as in fragment_source) cast shadows.  *bricked*: the
+    volume textures are atlases of bricks, read at vbrick(p) (fragment_source).
     """
     src = [f"""{version}
 // shadow pass of msr_volume: {n} casting channel(s)
@@ -452,6 +489,8 @@ uniform vec4 u_depth;     // model depth of a texture point: dot(xyz, p) + w (ne
                    f"uniform float u_amin{c}, u_ascale{c}, u_agamma{c}, u_weight{c};\n"
                    f"uniform vec3 u_lo{c}, u_hi{c};\n"
                    f"uniform vec2 u_dclip{c};        // its near and far depth (model µm)")
+    if bricked:
+        src.append(_brick_source("u_b", "vbrick"))
     src.append("\nbool slab" + _FRAG_FUNCS.split("bool slab", 1)[1])     # slab() only (no lookup table here)
     src.append(f"""void main() {{
     vec2 f = floor(gl_FragCoord.xy);
@@ -476,10 +515,12 @@ uniform vec4 u_depth;     // model depth of a texture point: dot(xyz, p) + w (ne
             float asum = 0.0;""")
     if cropped:
         src.append("""            if (any(greaterThan(abs((u_crop * vec4(p, 1.0)).xyz), vec3(1.0)))) continue;""")
+    if bricked:
+        src.append("""            vec3 pa = vbrick(p);""")
     for c in range(n):
         src.append(f"""            if (all(greaterThanEqual(p, u_lo{c})) && all(lessThanEqual(p, u_hi{c}))
                     && dep >= u_dclip{c}.x && dep < u_dclip{c}.y) {{
-                float v = textureLod(u_vol{c}, p, 0.0).r;
+                float v = textureLod(u_vol{c}, {'pa' if bricked else 'p'}, 0.0).r;
                 float ra = pow(clamp((v - u_amin{c}) * u_ascale{c}, 0.0, 1.0), u_agamma{c});
                 asum += u_weight{c} * (1.0 - pow(1.0 - ra, u_acorr));
             }}""")
@@ -494,6 +535,7 @@ uniform vec4 u_depth;     // model depth of a texture point: dot(xyz, p) + w (ne
 
 def _shadow_uniform_names(n: int) -> list[str]:
     names = ["u_grid", "u_cols", "u_step", "u_zf", "u_acorr", "u_maxsteps", "u_depth", "u_crop"]
+    names += [f"u_b{k}" for k in _BRICK_UNIFORMS]
     for c in range(n):
         names += [f"u_{k}{c}" for k in ("vol", "amin", "ascale", "agamma", "weight", "lo", "hi", "dclip")]
     return names
@@ -544,6 +586,20 @@ def _set_data(gl, tex: QtGui.QOpenGLTexture, pixel_format, pixel_type, data: np.
         gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 4)   # GL's default, which Qt's own uploads expect
 
 
+def _set_bricks(gl, tex: QtGui.QOpenGLTexture, pixel_format, pixel_type, data: np.ndarray,
+                layout: BrickLayout) -> None:
+    """Upload *data* into the atlas *tex* of *layout*: msr_volume.atlas_blocks, each C-contiguous block of whole
+    slot planes through the sub-region tex.setData (rows tightly packed, as _set_data)."""
+    gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
+    try:
+        for (x, y, z), block in atlas_blocks(data, layout):
+            d, h, w = block.shape[:3]
+            tex.setData(int(x), int(y), int(z), int(w), int(h), int(d), pixel_format, pixel_type,
+                        sip.voidptr(block.ctypes.data, block.nbytes))
+    finally:
+        gl.glPixelStorei(GL_UNPACK_ALIGNMENT, 4)
+
+
 def _error_text(exc: BaseException) -> str:
     """An exception as "Type: message" (the type alone when the message is empty, e.g. a bare MemoryError)."""
     text = str(exc).strip()
@@ -582,14 +638,17 @@ class GLRenderer:
         self._vbo = None
         self._glsl = GLSL_330
         self._textures: list[QtGui.QOpenGLTexture] = []
+        self._layouts: list[BrickLayout] = []   # per volume texture: one brick, or the bricks of its atlas
+        self._tex_bytes: list[int] = []         # ... and its bytes on the graphics card
         self._uploaded: list[np.ndarray] = []
         self._lut = None
         self._lut_data = None
         self._flush_fbo = None            # 1 x 1 target of _flush_deletes
         self.max_units = 16               # GL_MAX_TEXTURE_IMAGE_UNITS, after initialize()
         self.max_tex2d = 4096             # GL_MAX_TEXTURE_SIZE, after initialize()
-        # lighting: gradient textures per volume channel, the shadow volume (prepare) and its atlas
-        self._grads: dict[int, tuple[np.ndarray, QtGui.QOpenGLTexture]] = {}
+        # lighting: gradient textures per volume channel (array, texture, layout, bytes), the shadow volume
+        # (prepare) and its atlas
+        self._grads: dict[int, tuple[np.ndarray, QtGui.QOpenGLTexture, BrickLayout, int]] = {}
         self._shadow_progs: dict[tuple, tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]] = {}
         self._shadow_tex = None
         self._shadow_fbo = None
@@ -663,7 +722,8 @@ class GLRenderer:
         return None
 
     def max_texture_size(self) -> int:
-        """Largest 3D texture side of the driver (DEFAULT_MAX_DIM before initialize)."""
+        """Largest 3D texture side of the driver (DEFAULT_MAX_DIM before initialize).  Larger channels are drawn
+        as bricks in one texture of at most this size per side (msr_volume.brick_layout)."""
         return self.max_3d
 
     def shared_memory(self) -> bool:
@@ -695,10 +755,9 @@ class GLRenderer:
         return None, None, ""
 
     def gpu_bytes(self) -> int:
-        """Bytes of the volume and gradient textures on the graphics card now (the shadow volume is ≤ 8 MiB)."""
-        n = sum(int(a.nbytes) for a in self._uploaded)
-        n += sum(int(a.nbytes) for a, _t in self._grads.values())
-        return n
+        """Bytes of the volume and gradient textures on the graphics card now, bricks with their shared voxels and
+        the padding of their atlas (the shadow volume is ≤ 8 MiB)."""
+        return sum(self._tex_bytes) + sum(g[3] for g in self._grads.values())
 
     def _link(self, fragment: str, n: int,
               names: list[str] | None = None) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
@@ -712,9 +771,10 @@ class GLRenderer:
         return prog, {name: prog.uniformLocation(name) for name in (names or _uniform_names(n))}
 
     def _program(self, n: int, algorithm: str, ranged: bool = False, lit: tuple[bool, ...] = (),
-                 shadow: bool = False, cropped: bool = False) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
-        """The ray caster for *n* channels (*ranged*, *lit*, *shadow*: see fragment_source); RuntimeError
-        if the driver cannot link it.
+                 shadow: bool = False, cropped: bool = False,
+                 bricks: tuple[bool, bool] = (False, False)) -> tuple[QtGui.QOpenGLShaderProgram, dict[str, int]]:
+        """The ray caster for *n* channels (*ranged*, *lit*, *shadow*, *cropped*, *bricks*: see
+        fragment_source); RuntimeError if the driver cannot link it.
 
         The first request for *n* unlit, uncropped channels links 3Dscript's three algorithms, so a driver
         problem shows up as soon as that many channels are rendered; lit, cropped and the other projection
@@ -724,16 +784,17 @@ class GLRenderer:
         cropped = bool(cropped and n)
         lit = tuple(bool(x) for x in lit) if n and algorithm not in PROJECTIONS and any(lit) else ()
         shadow = bool(shadow and lit)
-        key = (n, algorithm if n else "", ranged, lit, shadow, cropped)
+        bricks = (bool(bricks[0] and n), bool(bricks[1] and lit))
+        key = (n, algorithm if n else "", ranged, lit, shadow, cropped, bricks)
         if key not in self._programs and key not in self._failed:
             keys = ([key] if lit or cropped or algorithm not in ALGORITHMS[:3] else
-                    ([(n, a, ranged, (), False, False) for a in ALGORITHMS[:3]] if n
-                     else [(0, "", False, (), False, False)]))
+                    ([(n, a, ranged, (), False, False, bricks) for a in ALGORITHMS[:3]] if n
+                     else [(0, "", False, (), False, False, (False, False))]))
             for k in keys:
                 if k not in self._programs and k not in self._failed:
                     try:
                         self._programs[k] = self._link(fragment_source(n, k[1], self._glsl, ranged, k[3], k[4],
-                                                                       k[5]), n)
+                                                                       k[5], k[6]), n)
                     except RuntimeError as exc:
                         self._failed[k] = str(exc)
         if key in self._failed:
@@ -752,14 +813,20 @@ class GLRenderer:
         self._grad_failed = failed   # recorded for these arrays (compute_lighting before the upload): kept
         try:
             for a in arrays:
-                self._textures.append(self._texture3d(a))
+                tex, layout, nbytes = self._texture3d(a)
+                self._textures.append(tex)
+                self._layouts.append(layout)
+                self._tex_bytes.append(nbytes)
         except Exception:
             self.release_volume()
             raise
         self._uploaded = arrays
 
-    def _texture3d(self, data: np.ndarray) -> QtGui.QOpenGLTexture:
-        """A linear, clamped 3D texture of (Z, Y, X) data, or of (Z, Y, X, 4) uint8 as RGBA8 (gradients)."""
+    def _texture3d(self, data: np.ndarray) -> tuple[QtGui.QOpenGLTexture, BrickLayout, int]:
+        """(texture, layout, bytes): a linear, clamped 3D texture of (Z, Y, X) data, or of (Z, Y, X, 4) uint8 as
+        RGBA8 (gradients).  Data larger than the driver's 3D texture size (max_3d) per side go into one texture
+        as bricks (msr_volume.brick_layout): the texture is their atlas, read through vbrick (fragment_source);
+        data that fit are uploaded as before."""
         gl = self.gl
         if data.ndim == 4:
             data = np.ascontiguousarray(data, dtype=np.uint8)
@@ -770,23 +837,55 @@ class GLRenderer:
             data = np.ascontiguousarray(data)
             (fmt, ptype), pfmt = _TEX_FORMATS[data.dtype], QtGui.QOpenGLTexture.Red
         d, h, w = data.shape[:3]
+        layout = brick_layout((d, h, w), self.max_3d)
+        if layout is None:
+            raise RuntimeError(f"a {w} x {h} x {d} volume does not fit in a 3D texture of at most {self.max_3d} "
+                               "voxels per side, not even as bricks")
+        ad, ah, aw = layout.atlas_shape
         for _ in range(16):          # clear stale errors so the check below is about this upload
             if not gl.glGetError():
                 break
         tex = QtGui.QOpenGLTexture(QtGui.QOpenGLTexture.Target3D)
-        tex.setFormat(fmt)
-        tex.setSize(w, h, d)
-        tex.setMipLevels(1)
-        tex.allocateStorage(pfmt, ptype)
-        _set_data(gl, tex, pfmt, ptype, data)
-        tex.setMinMagFilters(QtGui.QOpenGLTexture.Linear, QtGui.QOpenGLTexture.Linear)
-        tex.setWrapMode(QtGui.QOpenGLTexture.ClampToEdge)
-        err = gl.glGetError()
+        err = 0
+        try:   # an exception (MemoryError of a block of bricks): deleted now, while this context is current
+            tex.setFormat(fmt)
+            tex.setSize(aw, ah, ad)
+            tex.setMipLevels(1)
+            tex.allocateStorage(pfmt, ptype)
+            if layout.single:
+                _set_data(gl, tex, pfmt, ptype, data)
+            elif tex.isStorageAllocated():
+                err = gl.glGetError()        # a failed allocation: no uploads of bricks into it
+                if not err:
+                    _set_bricks(gl, tex, pfmt, ptype, data, layout)
+            tex.setMinMagFilters(QtGui.QOpenGLTexture.Linear, QtGui.QOpenGLTexture.Linear)
+            tex.setWrapMode(QtGui.QOpenGLTexture.ClampToEdge)
+        except BaseException:
+            tex.destroy()
+            self._flush_deletes()
+            raise
+        err = err or gl.glGetError()
         if err or not tex.isStorageAllocated():
             tex.destroy()
             why = " (out of graphics memory)" if err == GL_OUT_OF_MEMORY else ""
-            raise RuntimeError(f"OpenGL error 0x{err:04x} while uploading a {w} x {h} x {d} volume{why}")
-        return tex
+            bricks = "" if layout.single else f" as {layout.bricks} bricks in a {aw} x {ah} x {ad} texture"
+            raise RuntimeError(f"OpenGL error 0x{err:04x} while uploading a {w} x {h} x {d} volume{bricks}{why}")
+        return tex, layout, layout.atlas_voxels * int(data.itemsize) * (int(data.shape[3]) if data.ndim == 4 else 1)
+
+    def _brick_uniforms(self, loc: dict[str, int], prefix: str, layout: BrickLayout) -> None:
+        """The uniforms of _brick_source for *layout*."""
+        gl = self.gl
+        d, h, w = layout.shape
+        ad, ah, aw = layout.atlas_shape
+        (cx, cy, cz), (gx, gy, _gz) = layout.count, layout.grid
+        gl.glUniform3f(loc[prefix + "size"], float(w), float(h), float(d))
+        gl.glUniform3f(loc[prefix + "stride"], *[float(v) for v in layout.stride])
+        gl.glUniform3f(loc[prefix + "istride"], *[1.0 / v for v in layout.stride])
+        gl.glUniform3f(loc[prefix + "last"], float(cx - 1), float(cy - 1), float(cz - 1))
+        gl.glUniform3f(loc[prefix + "mul"], 1.0, float(cx), float(cx * cy))
+        gl.glUniform4f(loc[prefix + "grid"], float(gx), float(gx * gy), 1.0 / gx, 1.0 / (gx * gy))
+        gl.glUniform3f(loc[prefix + "slot"], *[float(v) for v in layout.slot])
+        gl.glUniform3f(loc[prefix + "iatlas"], 1.0 / aw, 1.0 / ah, 1.0 / ad)
 
     def _set_luts(self, tables: list[np.ndarray]) -> None:
         data = np.zeros((MAX_CHANNELS, 256, 4), np.uint8)
@@ -809,9 +908,9 @@ class GLRenderer:
             return False
         return not self.async_gradients or vc.gradient is not None
 
-    def _gradient(self, volume: Volume, i: int) -> QtGui.QOpenGLTexture | None:
-        """The gradient texture of volume channel *i* (msr_volume.channel_gradient), uploaded once per array;
-        None if it is not ready (_gradient_ready) or could not be made (the reason: light_notice)."""
+    def _gradient(self, volume: Volume, i: int) -> tuple[QtGui.QOpenGLTexture, BrickLayout] | None:
+        """(texture, layout) of the gradients of volume channel *i* (msr_volume.channel_gradient), uploaded once
+        per array; None if they are not ready (_gradient_ready) or could not be made (the reason: light_notice)."""
         if not self._gradient_ready(volume, i):
             return None
         vc = volume.channels[i]
@@ -819,16 +918,16 @@ class GLRenderer:
             g = channel_gradient(vc)
             have = self._grads.get(i)
             if have is not None and have[0] is g:
-                return have[1]
+                return have[1], have[2]
             if have is not None:
                 have[1].destroy()
                 del self._grads[i]
-            tex = self._texture3d(g)
+            tex, layout, nbytes = self._texture3d(g)
         except Exception as exc:    # out of memory etc.: this channel is drawn unlit
             self._grad_failed[i] = (id(vc.data), _gradient_note(i, _error_text(exc)))
             return None
-        self._grads[i] = (g, tex)
-        return tex
+        self._grads[i] = (g, tex, layout, nbytes)
+        return tex, layout
 
     def _light_frame(self, channels: list[ChannelSettings], settings: RenderSettings, camera: Camera,
                      volume: Volume | None, active: list[int]):
@@ -976,13 +1075,15 @@ class GLRenderer:
             fbo = self._shadow_fbo = QtGui.QOpenGLFramebufferObject(aw, ah, fmt)
         n = len(casters)
         cm = crop_from_tex(volume, crop_box)
-        pk = (n, cm is not None)
+        layout = self._layouts[casters[0][0]] if casters else None
+        bricked = layout is not None and not layout.single
+        pk = (n, cm is not None, bricked)
         if pk in self._shadow_link_failed:
             raise RuntimeError(self._shadow_link_failed[pk])
         if pk not in self._shadow_progs:
             cold = True
             try:
-                self._shadow_progs[pk] = self._link(shadow_source(n, self._glsl, cm is not None), n,
+                self._shadow_progs[pk] = self._link(shadow_source(n, self._glsl, cm is not None, bricked), n,
                                                     _shadow_uniform_names(n))
             except RuntimeError as exc:
                 self._shadow_link_failed[pk] = str(exc)
@@ -1003,6 +1104,8 @@ class GLRenderer:
             gl.glUniform4f(loc["u_depth"], *[float(v) for v in sh.depth])
             if cm is not None:
                 prog.setUniformValue(loc["u_crop"], QtGui.QMatrix4x4(*[float(v) for v in cm.ravel()]))
+            if bricked:
+                self._brick_uniforms(loc, "u_b", layout)
             for j, (i, lo, hi, near, far) in enumerate(casters):
                 cs, vs = channels[i], volume.channels[i].value_scale
                 self._textures[i].bind(j)
@@ -1069,16 +1172,21 @@ class GLRenderer:
             self._set_luts([channels[i].lut_table() for i in active])
             for j, i in enumerate(active):
                 if lit and lit[j]:
-                    tex = self._gradient(volume, i)
-                    if tex is not None:
-                        grads[j] = tex
+                    got = self._gradient(volume, i)
+                    if got is not None:
+                        grads[j] = got
         lit = tuple(j in grads for j in range(len(active))) if grads else ()   # a failed upload: unlit
+        # bricks: the channels (and their gradients) share their shape, so their layout
+        layout = self._layouts[active[0]] if active else None
+        glayout = next(iter(grads.values()))[1] if grads else None
+        bricks = (layout is not None and not layout.single, glayout is not None and not glayout.single)
         use_shadow = bool(grads and shadow is not None and self._shadow_tex is not None
                           and self._shadow_key is not None
                           and (self._shadow_key == shadow[0]
                                or (self._shadow_stale and self._shadow_key[0] == shadow[0][0])))
         cm = crop_from_tex(volume, settings.crop_box) if active else None
-        prog, loc = self._program(len(active), algorithm, not ranges_shared(ranges), lit, use_shadow, cm is not None)
+        prog, loc = self._program(len(active), algorithm, not ranges_shared(ranges), lit, use_shadow, cm is not None,
+                                  bricks)
         prog.bind()
         try:
             bg = [float(min(max(c, 0.0), 1.0)) for c in settings.background[:3]]
@@ -1090,6 +1198,10 @@ class GLRenderer:
                 prog.setUniformValue(loc["u_M"], QtGui.QMatrix4x4(*[float(v) for v in rs.tex_from_pixel.ravel()]))
                 if cm is not None:
                     prog.setUniformValue(loc["u_crop"], QtGui.QMatrix4x4(*[float(v) for v in cm.ravel()]))
+                if bricks[0]:
+                    self._brick_uniforms(loc, "u_b", layout)
+                if bricks[1]:
+                    self._brick_uniforms(loc, "u_gb", glayout)
                 gl.glUniform2f(loc["u_size"], float(w), float(h))
                 gl.glUniform2f(loc["u_origin"], 0.0, 0.0)
                 gl.glUniform1f(loc["u_step"], float(rs.step))
@@ -1130,7 +1242,7 @@ class GLRenderer:
                             gl.glUniform3f(loc["u_shoff"], *[float(SHADOW_OFFSET / n) for n in
                                                              (sh.shape[2], sh.shape[1], sh.shape[0])])
                         unit += 1
-                    for j, tex in grads.items():
+                    for j, (tex, _layout) in grads.items():
                         cs = channels[active[j]]
                         ko, kd, ks, shin = cs.light_coefficients()
                         tex.bind(unit)
@@ -1200,11 +1312,12 @@ class GLRenderer:
         deleted = bool(self._textures or self._grads or self._shadow_tex is not None)
         for t in self._textures:
             t.destroy()
-        for _, t in self._grads.values():
-            t.destroy()
+        for g in self._grads.values():
+            g[1].destroy()
         if self._shadow_tex is not None:
             self._shadow_tex.destroy()
         self._textures, self._uploaded, self._grads, self._shadow_tex = [], [], {}, None
+        self._layouts, self._tex_bytes = [], []
         self._shadow_key, self._shadow_stale, self._shadow_failed, self._grad_failed = None, False, None, {}
         self.shadow_error = None
         if deleted:
@@ -2463,10 +2576,11 @@ class VolumeLoadThread(QtCore.QThread):
 
     def __init__(self, sources: list, index: tuple, *, max_dim: int = DEFAULT_MAX_DIM, budget: int = DEFAULT_BUDGET,
                  factor: tuple[int, int, int] | None = None, key=None, reverse_z: bool = False,
-                 limit_bytes: int | None = None, limit_why: str = "", parent=None):
+                 limit_bytes: int | None = None, limit_why: str = "", bricks: bool = False, parent=None):
         super().__init__(parent)
         self.sources, self.index = list(sources), tuple(index)
         self.max_dim, self.budget, self.factor = max_dim, budget, factor
+        self.bricks = bool(bricks)     # channels larger than max_dim per side as bricks (msr_volume.load_volume)
         self.limit_bytes, self.limit_why = limit_bytes, limit_why   # memory limit (msr_volume.memory_limit)
         self.reverse_z = bool(reverse_z)   # planes last to first (Flip upward scans)
         self.key = key                 # the caller's identifier of this load
@@ -2486,7 +2600,8 @@ class VolumeLoadThread(QtCore.QThread):
         try:
             volume = load_volume(self.sources, self.index, max_dim=self.max_dim, budget=self.budget,
                                  factor=self.factor, progress=self._progress, cancelled=lambda: self._cancel,
-                                 reverse_z=self.reverse_z, limit_bytes=self.limit_bytes, limit_why=self.limit_why)
+                                 reverse_z=self.reverse_z, limit_bytes=self.limit_bytes, limit_why=self.limit_why,
+                                 bricks=self.bricks)
             self.done.emit(None if self._cancel else volume)
         except InterruptedError:
             self.done.emit(None)

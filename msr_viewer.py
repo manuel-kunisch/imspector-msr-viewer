@@ -42,21 +42,23 @@ from PyQt5.QtCore import Qt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msr_formats as mf  # noqa: E402
 import msr_mosaic as mm  # noqa: E402
+import msr_process as mp  # noqa: E402
 import msr_reader as mr  # noqa: E402
+import msr_roi  # noqa: E402  (numpy only; its plot window imports pyqtgraph when first opened)
 import msr_stitch as ms  # noqa: E402
 import msr_tiff as mt  # noqa: E402
 import msr_video as mv  # noqa: E402
-from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, PROJECTION_LABELS, PROJECTION_MODES,  # noqa: E402
-                         CROP_EDIT_STYLE, CropRect, ElidedLabel, ImageView, IntensityMapper, composite_rgb, crop_plane,
-                         numpy_to_qimage, paint_overlays, render_rgb, rgb_to_qimage, z_projection)
+from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, CROP_EDIT_STYLE, ROI_EDIT_STYLE,  # noqa: E402
+                         CropRect, ElidedLabel, ImageView, IntensityMapper, binned_crop_shape, composite_rgb,
+                         crop_binned, crop_plane, numpy_to_qimage, paint_overlays, render_rgb, rgb_to_qimage)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.8.1"
+__version__ = "0.8.4"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
 KEEP_VOLUME_BYTES = 2 ** 30        # a 3D volume up to this size stays loaded while 3D is off
-PROJECTION_CACHE = 16              # Z projections kept (frames over T, composite channels) ...
+PROJECTION_CACHE = 96              # processed 2D frames kept (projections, running means, binned frames) ...
 PROJECTION_CACHE_BYTES = 512 * 2 ** 20   # ... and their memory at most
 
 
@@ -81,12 +83,18 @@ def _histogram(frame: np.ndarray, x0: float, x1: float, bins: int = 256):
         if c.size > int(x1) + 1:
             return None
         return c.reshape(bins, -1).sum(1)
-    c, _ = np.histogram(frame, bins=bins, range=(x0, x1))
+    if np.issubdtype(frame.dtype, np.integer) and frame.size and frame.max() > x1:
+        return None   # e.g. sums of a binned or projected frame: np.histogram would leave them out silently
+    with np.errstate(invalid="ignore"):
+        c, _ = np.histogram(frame[np.isfinite(frame)] if frame.dtype.kind == "f" else frame, bins=bins,
+                            range=(x0, x1))
     return c
 
 
 def _percentiles(values: np.ndarray, lo_pct: float = 0.1, hi_pct: float = 99.9) -> tuple[float, float]:
     lo, hi = (float(v) for v in np.percentile(values, [lo_pct, hi_pct]))
+    if np.issubdtype(np.asarray(values).dtype, np.integer):
+        lo, hi = float(math.floor(lo)), float(math.ceil(hi))     # whole counts (Min / Max show no decimals)
     if hi <= lo:
         hi = lo + 1.0
     return lo, hi
@@ -101,6 +109,12 @@ class DisplayState:
     x1: float
     auto: tuple
     imspector: tuple | None
+    gamma: float = 1.0                # display gamma: the range is shown as t ** gamma
+    gain: float = 1.0                 # the frames' values per value of the stack (sum binning / projections)
+                                      # that lo, hi, x0, x1, auto and imspector are scaled to
+    sd: bool = False                  # lo / hi are levels of a standard deviation projection (another quantity)
+    other: tuple | None = None        # the levels of the other kind (values while sd, else SD), per stack value
+    needs_auto: bool = False          # lo / hi to be set from the next frame shown (the first SD frame)
 
 
 def _initial_state(arr: np.ndarray, stack: mr.DataStack) -> DisplayState:
@@ -148,15 +162,106 @@ def _stack_label(pos: int, s: mr.DataStack) -> str:
     series = getattr(s, "series_label", "")   # files of other formats with several image series
     if series:
         return f"S{pos + 1}  {series}" + (f" · {s.channel_id}" if s.channel_id else "")
-    return f"S{pos + 1}  {s.channel_id.split(':')[0] or s.source}"
+    label = f"S{pos + 1}  {s.channel_id.split(':')[0] or s.source}"
+    channel = mm.channel_name(s)   # 'P_1', '450/50': the channel name ImSpector puts in the source
+    tile = _tile_key(s)
+    # short: a tile sits two levels deep in the file list (S10  PMT 450/50 · x1 y1 just fits its default width)
+    return label + (f" {channel}" if channel else "") + (f" · x{tile[0]} y{tile[1]}" if tile else "")
+
+
+def _tile_key(s) -> tuple | None:
+    """(x, y) index of a mosaic tile of an .msr file, None for any other stack."""
+    if not isinstance(s, mr.DataStack) or getattr(s, "virtual", False):
+        return None
+    idx = mm._tile_index(s)
+    return (idx[0], idx[2]) if idx else None
+
+
+def _tile_order(mosaics: list) -> list[int]:
+    """Stack positions of the tiles of *mosaics*, row by row and column by column, the channels of a tile together
+    (in the order of the mosaics)."""
+    families: list[list] = []   # mosaics of the same tiles (the channels of one scan); others are not interleaved
+    for m in mosaics:
+        f = next((f for f in families if f[0].same_grid(m)), None)
+        families.append([m]) if f is None else f.append(m)
+    return [t.pos for f in families
+            for _, _, _, t in sorted((t.iy, t.ix, k, t) for k, m in enumerate(f) for t in m.tiles)]
+
+
+def _grids(mosaics: list) -> str:
+    return " and ".join(f"{nx} × {ny}" for nx, ny in sorted({(m.nx, m.ny) for m in mosaics}))
+
+
+def _mosaic_channels(mosaics: list) -> bool:
+    """Several mosaics of one grid from different detectors: the channels of one mosaic scan."""
+    return (len(mosaics) > 1 and len({(m.nx, m.ny) for m in mosaics}) == 1
+            and len({m.detector_key for m in mosaics}) == len(mosaics))
+
+
+def _mosaic_notice(name: str, mosaics: list) -> str:
+    """Status line for a file with mosaics: grid, channels, where the tiles are."""
+    names = ", ".join(m.channel or m.detector for m in mosaics)
+    channels = _mosaic_channels(mosaics)
+    what = (f", {len(mosaics)} channels ({names})" if channels else
+            f", {len(mosaics)} mosaics ({names})" if len(mosaics) > 1 else f" ({names})")
+    n = sum(len(m.tiles) for m in mosaics)
+    return (f"{name}: mosaic of {_grids(mosaics)} tiles{what}, shown fused at the stage positions. "
+            f"The {n} single tiles are under 'Tiles'; the Mosaic tab stitches them"
+            + ("; Composite (C) shows the channels together." if channels else "."))
+
+
+def _tiles_label(mosaics: list) -> str:
+    n = sum(len(m.tiles) for m in mosaics)
+    more = (f", {len(mosaics)} channels" if _mosaic_channels(mosaics) else
+            f", {len(mosaics)} mosaics" if len(mosaics) > 1 else "")
+    return f"Tiles  ({n} stacks: {_grids(mosaics)}{more})"
 
 
 def _file_part(pos: int, s: mr.DataStack) -> str:
-    """Stack name for file names: 'S3_PMT' or 'mosaic_PMT_0_4_stitched'."""
+    """Stack name for file names: 'S3_PMT', 'mosaic_P_1_stitched' or 'mosaic_PMT_0_4_stage' (no channel name)."""
     if isinstance(s, mm.MosaicStack):
         m = s.mosaic
-        return f"mosaic_{mr._safe(m.detector)}_{'stitched' if m.layout == 'aligned' else 'stage'}"
+        return f"mosaic_{mr._safe(m.channel or m.detector)}_{'stitched' if m.layout == 'aligned' else 'stage'}"
     return f"S{pos + 1}_{mr._safe(s.channel_id.split(':')[0] or s.source)}"
+
+
+def _file_part_many(stacks: list) -> str:
+    """File name part for (pos, stack) pairs written together: one as _file_part; several mosaics
+    'mosaic_P_1_P_6_stitched', other stacks 'S1_S2_PMT'."""
+    if len(stacks) == 1:
+        return _file_part(*stacks[0])
+    if all(isinstance(s, mm.MosaicStack) for _, s in stacks):
+        first = stacks[0][1].mosaic
+        return ("mosaic_" + "_".join(mr._safe(s.mosaic.channel or s.mosaic.detector) for _, s in stacks)
+                + ("_stitched" if first.layout == "aligned" else "_stage"))
+    device = stacks[0][1].channel_id.split(":")[0] or stacks[0][1].source
+    return "_".join(f"S{p + 1}" for p, _ in stacks) + f"_{mr._safe(device)}"
+
+
+def _mosaic_export_groups(stacks: list) -> list[list[tuple]]:
+    """Export all stacks: the fused mosaics of *stacks* ((pos, stack) pairs) in groups written as one multi-channel
+    file each: the channels of one acquisition, placed and fused alike (same tiles and placement, blending, axes,
+    shape and type, other detectors), their first tiles stamped as one scan by the rule that merges the tiles
+    themselves (msr_reader.group_stacks: msr_reader._one_scan with a mosaic of the group, a second, 30 s for the
+    channels of one scan by its channel loop) and with the settings snapshot of the group's first (two quick scans
+    of the same grid with other settings stay apart, as their tiles do)."""
+    groups: list[list[tuple]] = []
+    for i, s in stacks:
+        if not isinstance(s, mm.MosaicStack):
+            continue
+        m = s.mosaic
+
+        def alike(t, s=s, m=m) -> bool:   # t: the group's first; the same settings snapshot, as group_stacks asks
+            return (t.mosaic.same_grid(m) and t.mosaic.same_placement(m) and t.mosaic.blend == m.blend
+                    and t.axes == s.axes and tuple(t.shape) == tuple(s.shape) and t.dtype == s.dtype
+                    and t.mosaic.first.properties == m.first.properties)
+        g = next((g for g in groups if alike(g[0][1]) and all(t.mosaic.detector_key != m.detector_key for _, t in g)
+                  and any(mr._one_scan(t.mosaic.first, m.first) for _, t in g)), None)
+        if g is None:
+            groups.append([(i, s)])
+        else:
+            g.append((i, s))
+    return groups
 
 
 def _frozen(s: mr.DataStack) -> mr.DataStack:
@@ -175,6 +280,10 @@ def _add_mosaics(msr) -> list:
         return []
     for m in mosaics:
         msr.stacks.append(m.stack)
+    modes = sorted({s.meta.get("Measurement Mode", "") for s in msr.stacks if not s.virtual} - {""})
+    if not mosaics and any("mosaic" in mode.lower() for mode in modes):
+        msr._warn(f"measurement mode {', '.join(modes)}, but its tiles were not recognised (no loop indices or "
+                  f"tile names): the stacks are shown one by one, not as a mosaic")
     return mosaics
 
 
@@ -353,6 +462,7 @@ class HistogramWidget(QtWidgets.QWidget):
         self._x0, self._x1 = 0.0, 1.0
         self._lo, self._hi = 0.0, 1.0
         self._lut = "Gray"
+        self._gamma = 1.0
         self._drag = None
         self.setToolTip("Drag the yellow lines to set the display range")
 
@@ -367,6 +477,10 @@ class HistogramWidget(QtWidgets.QWidget):
 
     def set_lut(self, name: str) -> None:
         self._lut = name
+        self.update()
+
+    def set_gamma(self, gamma: float) -> None:
+        self._gamma = float(gamma)
         self.update()
 
     def _plot_rect(self) -> QtCore.QRectF:
@@ -403,10 +517,21 @@ class HistogramWidget(QtWidgets.QWidget):
         width = max(1, int(r.width()))
         values = self._x0 + (np.arange(width) + 0.5) / width * (self._x1 - self._x0)
         t = np.clip((values - self._lo) / max(self._hi - self._lo, 1e-12), 0, 1)
+        if self._gamma != 1.0:
+            t = t ** self._gamma
         rgb = LUTS[self._lut][(t * 255 + 0.5).astype(int)].astype(np.uint32)
         line = np.ascontiguousarray((0xFF << 24) | (rgb[:, 0] << 16) | (rgb[:, 1] << 8) | rgb[:, 2])
         img = QtGui.QImage(line.data, width, 1, 4 * width, QtGui.QImage.Format_RGB32)
         p.drawImage(QtCore.QRectF(r.left(), r.bottom() + 6, r.width(), 10), img)
+        if self._gamma != 1.0 and xh - xl > 2:   # the display curve t ** gamma between Min and Max
+            n = max(2, int(xh - xl))
+            u = np.linspace(0.0, 1.0, n)
+            curve = QtGui.QPolygonF([QtCore.QPointF(xl + a * (xh - xl), r.bottom() - (a ** self._gamma) * r.height())
+                                     for a in u])
+            p.setRenderHint(QtGui.QPainter.Antialiasing)
+            p.setPen(QtGui.QPen(QtGui.QColor(255, 196, 0, 170), 1.2))
+            p.drawPolyline(curve)
+            p.setRenderHint(QtGui.QPainter.Antialiasing, False)
         pen = QtGui.QPen(QtGui.QColor(255, 196, 0), 2)
         p.setPen(pen)
         for x in (xl, xh):
@@ -479,6 +604,18 @@ class DisplayPanel(QtWidgets.QWidget):
             sb.setKeyboardTracking(False)
             rng.addWidget(QtWidgets.QLabel(label))
             rng.addWidget(sb, 1)
+        self.gamma = QtWidgets.QDoubleSpinBox()
+        self.gamma.setRange(0.1, 5.0)
+        self.gamma.setDecimals(2)
+        self.gamma.setSingleStep(0.05)
+        self.gamma.setValue(1.0)
+        self.gamma.setKeyboardTracking(False)
+        self.gamma.setToolTip("Display gamma: the range Min – Max is shown as t ^ gamma (t from 0 to 1), as the 3D "
+                              "view's gamma.\nBelow 1 brightens dim parts next to bright ones, above 1 darkens "
+                              "them, 1 is linear.\nOnly the display (and PNG, Copy, video) changes, not the values; "
+                              "say so when you publish an image with gamma ≠ 1.")
+        rng.addWidget(QtWidgets.QLabel("Gamma"))
+        rng.addWidget(self.gamma)
         lay.addLayout(rng)
         buttons = QtWidgets.QHBoxLayout()
         self.b_auto = QtWidgets.QPushButton("Auto")
@@ -499,6 +636,7 @@ class DisplayPanel(QtWidgets.QWidget):
         self.lut.currentTextChanged.connect(self._on_lut)
         self.lo.valueChanged.connect(self._on_spin)
         self.hi.valueChanged.connect(self._on_spin)
+        self.gamma.valueChanged.connect(self._on_gamma)
         self.hist.rangeEdited.connect(self._on_hist)
         self.b_auto.clicked.connect(self.autoRequested)
         self.b_ims.clicked.connect(lambda: self._apply(self._state.imspector) if self._state else None)
@@ -507,8 +645,6 @@ class DisplayPanel(QtWidgets.QWidget):
     def set_state(self, st: DisplayState, integer: bool) -> None:
         self._state = st
         self._integer = integer
-        for sb in (self.lo, self.hi):
-            sb.setDecimals(0 if integer else 4)
         self.b_ims.setEnabled(st.imspector is not None)
         self.hint.setText("HiLo shows values at/below Min in blue and at/above Max in red.")
         self._refresh()
@@ -518,15 +654,22 @@ class DisplayPanel(QtWidgets.QWidget):
 
     def _refresh(self) -> None:
         st = self._state
-        for w in (self.lut, self.lo, self.hi):
+        for w in (self.lut, self.lo, self.hi, self.gamma):
             w.blockSignals(True)
+        # decimals with signals blocked (setDecimals rounds the old value and would apply it to the state); a
+        # fractional level shows its decimals also on an integer frame, so what is shown is what is used
+        dec = 0 if self._integer and float(st.lo).is_integer() and float(st.hi).is_integer() else 4
+        for sb in (self.lo, self.hi):
+            sb.setDecimals(dec)
         self.lut.setCurrentText(st.lut)
         self.lo.setValue(st.lo)
         self.hi.setValue(st.hi)
-        for w in (self.lut, self.lo, self.hi):
+        self.gamma.setValue(st.gamma)
+        for w in (self.lut, self.lo, self.hi, self.gamma):
             w.blockSignals(False)
         self.hist.set_range(st.lo, st.hi)
         self.hist.set_lut(st.lut)
+        self.hist.set_gamma(st.gamma)
 
     def _apply(self, rng) -> None:
         if not rng or self._state is None:
@@ -547,6 +690,12 @@ class DisplayPanel(QtWidgets.QWidget):
     def _on_spin(self) -> None:
         if self._state is not None:
             self._apply((self.lo.value(), self.hi.value()))
+
+    def _on_gamma(self, g: float) -> None:
+        if self._state is not None:
+            self._state.gamma = float(g)
+            self.hist.set_gamma(g)
+            self.changed.emit()
 
     def _on_hist(self, lo: float, hi: float) -> None:
         if self._integer:
@@ -700,6 +849,12 @@ class InfoPanel(QtWidgets.QTreeWidget):
                 top.addChild(child)
         self.expandAll()
 
+    def event(self, ev) -> bool:
+        if ev.type() == QtCore.QEvent.ShortcutOverride and ev.matches(QtGui.QKeySequence.Copy):
+            ev.accept()   # Ctrl+C copies the selected rows here, not the view (Edit ▸ Copy view)
+            return True
+        return super().event(ev)
+
     def keyPressEvent(self, ev) -> None:
         if ev.matches(QtGui.QKeySequence.Copy):
             lines = [f"{it.text(0)}\t{it.text(1)}".rstrip() for it in self.selectedItems()]
@@ -708,7 +863,28 @@ class InfoPanel(QtWidgets.QTreeWidget):
             super().keyPressEvent(ev)
 
 
+class _ItemViewCopyKeys(QtCore.QObject):
+    """Ctrl+C in a list or table (any QAbstractItemView but *skip*, the file list) goes to that list, not to the
+    window-wide Copy view shortcut: the list copies its own cell or rows."""
+
+    def __init__(self, skip=None, parent=None):
+        super().__init__(parent)
+        self.skip = skip
+
+    def eventFilter(self, obj, ev) -> bool:
+        if (ev.type() == QtCore.QEvent.ShortcutOverride and isinstance(obj, QtWidgets.QAbstractItemView)
+                and obj is not self.skip and ev.matches(QtGui.QKeySequence.Copy)):
+            ev.accept()
+        return False
+
+
 class CopyTableView(QtWidgets.QTableView):
+    def event(self, ev) -> bool:
+        if ev.type() == QtCore.QEvent.ShortcutOverride and ev.matches(QtGui.QKeySequence.Copy):
+            ev.accept()
+            return True
+        return super().event(ev)
+
     def keyPressEvent(self, ev) -> None:
         if ev.matches(QtGui.QKeySequence.Copy):
             rows: dict[int, dict[int, str]] = {}
@@ -838,6 +1014,50 @@ class SettingsPanel(QtWidgets.QWidget):
                            + "   ·   Ctrl+C copies selected rows")
 
 
+class _WindowSpin(QtWidgets.QSpinBox):
+    """Planes of a projection: "all" (value 1, or the maximum) or k >= 2."""
+
+    def __init__(self, unit: str, parent=None):
+        super().__init__(parent)
+        self._unit = unit
+        self.setRange(1, 2)
+        self.setValue(1)
+        self.setKeyboardTracking(False)
+        self.setAccelerated(True)
+        self.setMinimumWidth(96)
+
+    def textFromValue(self, v: int) -> str:
+        return f"all {self._unit}" if v <= 1 or v >= self.maximum() else f"{v} {self._unit}"
+
+    def valueFromText(self, text: str) -> int:
+        digits = re.sub(r"[^0-9]", "", text)
+        return int(digits) if digits else 1
+
+    def validate(self, text, pos):
+        return (QtGui.QValidator.Acceptable, text, pos)
+
+
+class _BinSpin(QtWidgets.QSpinBox):
+    """Bin factor: "off" (1) or "f × f"."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setRange(1, mp.MAX_BIN)
+        self.setValue(1)
+        self.setKeyboardTracking(False)
+        self.setMinimumWidth(78)
+
+    def textFromValue(self, v: int) -> str:
+        return "off" if v <= 1 else f"{v} × {v}"
+
+    def valueFromText(self, text: str) -> int:
+        digits = re.findall(r"[0-9]+", text)
+        return int(digits[0]) if digits else 1
+
+    def validate(self, text, pos):
+        return (QtGui.QValidator.Acceptable, text, pos)
+
+
 class FrameControls(QtWidgets.QWidget):
     """One slider per non-image axis (T, Z, ...), with playback on T.
 
@@ -848,7 +1068,7 @@ class FrameControls(QtWidgets.QWidget):
     """
 
     indexChanged = QtCore.pyqtSignal()
-    projectionChanged = QtCore.pyqtSignal(str)     # "" (one plane), "max", "min" or "mean" over Z
+    projectionChanged = QtCore.pyqtSignal()        # the projection or window of the Z or T row changed
     calibrateRequested = QtCore.pyqtSignal()       # the link next to an unknown axis (Q): Tools ▸ Calibration
 
     def __init__(self, parent=None):
@@ -891,16 +1111,34 @@ class FrameControls(QtWidgets.QWidget):
         self.speed.setSuffix(" ×")
         self.speed.setToolTip("Speed in real-time mode: 1 = as recorded, 0.25 = four times slower")
         self.speed.valueChanged.connect(self._restart_if_playing)
-        self.projection = QtWidgets.QComboBox()
-        for mode in PROJECTION_MODES:
-            self.projection.addItem("Z plane" if not mode else f"{PROJECTION_LABELS[mode]} projection", mode)
-        self.projection.setToolTip("Plane: the Z plane of the slider.\n"
-                                   "Maximum / minimum / mean projection: the brightest / darkest / mean value of "
-                                   "every pixel over all Z planes\n(per channel; contrast, LUT, composite and "
-                                   "exports as usual)")
-        self.projection.currentIndexChanged.connect(
-            lambda _: self.projectionChanged.emit(self.projection.currentData() or ""))
-        self.projection.hide()
+        # a projection over the Z planes or the T frames (all, or a window of k around the slider): kept from stack
+        # to stack, shown on the Z and T rows
+        self.proj: dict[str, dict] = {}
+        for letter, what, whats in (("Z", "Z plane", "planes"), ("T", "T frame", "frames")):
+            combo = QtWidgets.QComboBox()
+            combo.addItem(what, "")
+            for mode in mp.PROJECTIONS:
+                combo.addItem(f"{'SD' if mode == 'sd' else mp.PROJECTION_NAMES[mode]} projection", mode)
+            one = "plane" if letter == "Z" else "frame"
+            combo.setToolTip(f"{what}: the {one} of the slider.\n"
+                             f"Projection: per pixel the maximum, minimum, mean, sum or standard deviation over the "
+                             f"{whats}\n(all of them, or the window of {whats} next to it; per channel; contrast, "
+                             f"LUT, composite and exports as usual).\n"
+                             + ("A window of Z planes is a thick slab around the plane of the slider."
+                                if letter == "Z" else
+                                "A mean over a window of frames is a running average: the movie keeps its frames "
+                                "and timing, with less noise."))
+            win = _WindowSpin(whats)
+            win.setToolTip(f"How many {whats} the projection takes: all, or k {whats} around the {one} of the "
+                           f"slider\n(k {whats} also at the ends of the stack: there the window is shifted inwards)")
+            combo.currentIndexChanged.connect(self._projection_edited)
+            win.valueChanged.connect(lambda v, letter=letter: self._window_edited(letter))
+            win.valueChanged.connect(self._projection_edited)
+            combo.hide()
+            win.hide()
+            self.proj[letter] = {"combo": combo, "window": win}
+        self._windows = {"Z": 0, "T": 0}             # the window chosen per axis (0 = all), whatever n allows
+        self.projection = self.proj["Z"]["combo"]   # the Z row's list (tests and older code)
         self.hide()
 
     @property
@@ -918,9 +1156,11 @@ class FrameControls(QtWidgets.QWidget):
                 self.grid.removeWidget(w)
                 w.hide()  # deleteLater only acts once control returns to the event loop
                 w.deleteLater()
-        for w in (self.play_btn, self.mode, self.fps, self.speed, self.projection):
+        proj_widgets = [w for d in self.proj.values() for w in (d["combo"], d["window"])]
+        for w in [self.play_btn, self.mode, self.fps, self.speed] + proj_widgets:
             self.grid.removeWidget(w)
-        self.projection.hide()
+        for w in proj_widgets:
+            w.hide()
         self.rows, self.stack = [], stack
         for i, (letter, n) in enumerate(zip(axes, shape)):
             label = QtWidgets.QLabel(f"<b>{letter}</b>")
@@ -951,9 +1191,17 @@ class FrameControls(QtWidgets.QWidget):
                     x.setAcceptDrops(False)  # let file drops reach the main window
             self.rows.append({"letter": letter, "n": n, "label": label, "slider": slider, "spin": spin,
                               "info": info, "link": link})
-            if letter == "Z" and n > 1:
-                self.grid.addWidget(self.projection, i, 7)
-                self.projection.show()
+            if letter in self.proj and n > 1:
+                d = self.proj[letter]
+                k = self._windows.get(letter, 0)
+                with QtCore.QSignalBlocker(d["window"]):
+                    d["window"].setMaximum(n)
+                    d["window"].setValue(k if 2 <= k < n else 1)
+                self.grid.addWidget(d["combo"], i, 7)
+                self.grid.addWidget(d["window"], i, 8)
+                d["combo"].show()
+                d["window"].show()
+                d["window"].setEnabled(bool(d["combo"].currentData()) and d["combo"].isEnabled())
         self._times = None
         if self.rows:
             self.play_row = next((i for i, r in enumerate(self.rows) if r["letter"] == "T"), 0)
@@ -981,9 +1229,45 @@ class FrameControls(QtWidgets.QWidget):
 
     def projection_mode(self) -> str:
         """The Z projection chosen ("" for one plane) when the stack has a Z row of several planes, else ""."""
-        if not any(r["letter"] == "Z" and r["n"] > 1 for r in self.rows):
-            return ""
-        return self.projection.currentData() or ""
+        return self.projection_of("Z")[0]
+
+    def projection_of(self, letter: str) -> tuple[str, int]:
+        """(mode, window) chosen on the row of axis *letter* (Z or T): mode "" for one plane, window 0 for all
+        planes; ("", 0) when the stack has no such row of several planes."""
+        d = self.proj.get(letter)
+        row = next((r for r in self.rows if r["letter"] == letter), None)
+        if d is None or row is None or row["n"] < 2:
+            return "", 0
+        mode = d["combo"].currentData() or ""
+        k = d["window"].value()
+        return mode, (0 if not mode or k <= 1 or k >= row["n"] else k)
+
+    def projection_widgets(self, letter: str) -> tuple:
+        return self.proj[letter]["combo"], self.proj[letter]["window"]
+
+    def _window_edited(self, letter: str) -> None:
+        """The user set the window of row *letter*: kept for stacks with more planes too (0 = all)."""
+        w = self.proj[letter]["window"]
+        v, m = w.value(), w.maximum()
+        self._windows[letter] = v if 2 <= v < m else 0
+
+    def _projection_edited(self, *_) -> None:
+        for d in self.proj.values():
+            d["window"].setEnabled(bool(d["combo"].currentData()) and d["combo"].isEnabled())
+        self._update_info()
+        self.projectionChanged.emit()
+
+    def row_index(self, letter: str) -> int | None:
+        return next((i for i, r in enumerate(self.rows) if r["letter"] == letter), None)
+
+    def step_other(self, delta: int) -> None:
+        """Up / Down in the view: step the slider that playback does not move (Z when T plays)."""
+        others = [i for i, r in enumerate(self.rows) if i != self.play_row and r["slider"].isEnabled()]
+        if not others:
+            return
+        i = next((i for i in others if self.rows[i]["letter"] == "Z"), others[0])
+        r = self.rows[i]
+        r["slider"].setValue(min(max(r["slider"].value() + delta, 0), r["n"] - 1))
 
     def set_axis_enabled(self, letter: str, on: bool, why: str | None = None) -> None:
         """Enable or disable the row of axis *letter* (the 3D view or a projection shows every Z plane at once)."""
@@ -1113,6 +1397,10 @@ class FrameControls(QtWidgets.QWidget):
                 text = f"z = {v * s.step('Z'):.3g} {unit}"
             elif r["letter"] == "Q" and r.get("link"):   # short: the info column is 120 px wide
                 text = f"<a href='calibrate' style='color: {NOTICE_COLOR};'>{r['link']}</a>"
+            mode, k = self.projection_of(r["letter"]) if r["letter"] in self.proj else ("", 0)
+            if mode and k and self.proj[r["letter"]]["combo"].isEnabled():   # (off in 3D)
+                a, b = mp.window_bounds(v, r["n"], k)
+                text = f"{text}  ({a + 1}–{b})" if text else f"{a + 1}–{b}"
             r["info"].setText(text)
 
 
@@ -1149,15 +1437,18 @@ class OverviewPage(QtWidgets.QWidget):
         self.list.itemActivated.connect(lambda it: self.stackActivated.emit(it.data(Qt.UserRole)))
         lay.addWidget(self.list, 1)
 
-    def show_file(self, msr: mr.MSRFile, thumbs: dict[int, QtGui.QPixmap]) -> None:
+    def show_file(self, msr: mr.MSRFile, thumbs: dict[int, QtGui.QPixmap], order: list[int] | None = None,
+                  what: str = "") -> None:
+        """*order*: the stacks to show, in this order (default: all, in file order); *what* names them."""
         ws = ", ".join(ps.get("propset_label", "") for ps in msr.property_sets if ps.get("propset_label"))
         self.title.setText(os.path.basename(msr.path))
         self.title.setToolTip(msr.path)
         kind = f"{msr.kind} · " if isinstance(msr, mt.ImportedFile) else ""
-        self.subtitle.setText(f"{kind}{len(msr.stacks)} stacks{' · workspace ' + ws if ws else ''} · "
+        self.subtitle.setText(f"{kind}{what or f'{len(msr.stacks)} stacks'}{' · workspace ' + ws if ws else ''} · "
                               "click a stack to open it")
         self.list.clear()
-        for pos, s in enumerate(msr.stacks):
+        for pos in (range(len(msr.stacks)) if order is None else order):
+            s = msr.stacks[pos]
             px = s.pixel_size[0]
             extra = " · ".join(x for x in (s.time, f"{px:.3g} µm/px" if px else "") if x)
             it = QtWidgets.QListWidgetItem(QtGui.QIcon(thumbs[pos]), f"{_stack_label(pos, s)}\n{_shape_text(s)}  "
@@ -1270,7 +1561,8 @@ def _same_scan(a: mr.DataStack, b: mr.DataStack) -> bool:
     axes and shape, the same recorded calibration and, where known, the same acquisition time.  Another
     scan of the same size (an overview and a zoom) differs in its recorded lengths or time; another tile
     of a mosaic in its stage position."""
-    if a.axes != b.axes or a.shape != b.shape or (a.time and b.time and a.time != b.time):
+    sa, sb = mr._stamp(a), mr._stamp(b)
+    if a.axes != b.axes or a.shape != b.shape or (sa and sb and sa != sb):
         return False
     ta, tb = mm._tile_index(a), mm._tile_index(b)
     if ta is not None and tb is not None and (ta[0], ta[2]) != (tb[0], tb[2]):
@@ -1551,6 +1843,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.qsettings = QtCore.QSettings("MSRViewer", "MSRViewer")
         self.files: dict[str, mr.MSRFile] = {}
         self.file_items: dict[str, QtWidgets.QTreeWidgetItem] = {}
+        self.stack_items: dict[str, dict[int, QtWidgets.QTreeWidgetItem]] = {}  # file key -> stack -> its item
         self.thumbs: dict[str, dict[int, QtGui.QPixmap]] = {}
         self.states: dict[tuple, DisplayState] = {}
         self.cur_key: tuple | None = None
@@ -1561,7 +1854,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self.tasks: set[Task] = set()
         self.psf = None  # msr_psf.PSFPanel, created when first switched on
         self.comp_colors: dict[tuple, QtGui.QColor] = {}   # composite colour and on / off per (file, stack)
+        self._comp_picked: set[tuple] = set()               # ... the colours the user picked (kept as they are)
+        self._comp_last: frozenset = frozenset()            # ... the members of the composite coloured last
         self.comp_on: dict[tuple, bool] = {}
+        self._comp_stand_in: set[tuple] = set()   # ticked only because a group made anew had none ticked
         self._comp_arrays: dict[tuple, np.ndarray] = {}
         self._comp_mappers: dict[tuple, IntensityMapper] = {}
         self.linescan_windows: list = []
@@ -1608,6 +1904,18 @@ class MainWindow(QtWidgets.QMainWindow):
         # (stack key, array id, shape, index without Z, mode) -> (weak reference to the array, projected frame);
         # least recently used first
         self._proj_cache: dict = {}
+        self._bin = 1                            # 2D binning: bin factor (1 = off) and method, the same for every
+        self._bin_mode = "mean"                  # stack, not kept between sessions
+        self.trace_window = None                 # msr_roi.TraceWindow (intensity over T / Z), opened on demand
+        self.fft_window = None                   # msr_fft.FFTWindow (power spectrum of the 2D frame)
+        self.ortho = None                        # msr_ortho.OrthoViews around the view (created on first use)
+        self._ortho_pos: tuple | None = None     # crosshair (x, y) in pixels of the stack
+        self._trace_letter = "T"                 # the axis it plots over (the last request's)
+        self._trace_wanted = "T"                 # the axis the user chose
+        self._trace_key = None                   # what its last request was (not repeated)
+        self._trace_file = None                  # the file its last request reads
+        self._roi_last: CropRect | None = None   # the measure rectangle when switched off, and its image size
+        self._roi_size: tuple | None = None
         self._anim_saved: tuple | None = None    # (volume, load key) of the 3D view while an animation replaced it
         self._anim_t: int | None = None          # time point the animation put into the 3D view
         self._build_ui()
@@ -1636,7 +1944,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self.view = ImageView()
         self.view.mouseMoved.connect(self._on_mouse)
         self.view.mouseLeft.connect(lambda: self.pixel_label.setText(""))
-        self.view.zoomChanged.connect(lambda z: self.zoom_label.setText(f"{z * 100:.0f} %"))
+        self.view.zoomChanged.connect(lambda z: self._update_zoom_label())
         self.frames = FrameControls()
         self.frames.indexChanged.connect(self._index_changed)
         self.frames.projectionChanged.connect(self._projection_changed)
@@ -1645,9 +1953,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._q_told: set = set()   # (file, stack) keys whose unknown axis the status bar has explained
         self.view.cropChanged.connect(self._crop_2d_to_widgets)
         self.view.cropEditChanged.connect(self._crop_2d_to_widgets)
+        self.view.roiChanged.connect(lambda settled: self._roi_changed(settled))
+        self.view.cropChanged.connect(lambda settled: settled and self._fft_feed())
+        self.view.clicked.connect(self._ortho_clicked)
+        self.view.roiEditChanged.connect(self._roi_to_widgets)
         self.view.stepRequested.connect(self.frames.step)
         self.view.jumpRequested.connect(self.frames.jump)
         self.view.playRequested.connect(self.frames.toggle_play)
+        self.view.stepOtherRequested.connect(self.frames.step_other)
         self.view_stack = QtWidgets.QStackedWidget()   # the 2D view, and the 3D view once it is used
         self.view_stack.addWidget(self.view)
         self.viewer_page = QtWidgets.QWidget()
@@ -1689,9 +2002,13 @@ class MainWindow(QtWidgets.QMainWindow):
         dl.setContentsMargins(0, 0, 0, 0)
         dl.addWidget(self.composite)
         dl.addWidget(self.display, 1)
+        dl.addWidget(self._build_binning_2d())
         dl.addWidget(self._build_crop_2d())
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(display_tab, "Display")
+        self.measure_tab = self._build_measure_tab()
+        self.tabs.addTab(self.measure_tab, "Measure")
+        self.tabs.currentChanged.connect(lambda _: self._update_stats_soon())
         self.tabs.addTab(self.info, "Info")
         self.tabs.addTab(self.settings_panel, "Settings")
 
@@ -1700,7 +2017,8 @@ class MainWindow(QtWidgets.QMainWindow):
         splitter.addWidget(self.center)
         splitter.addWidget(self.tabs)
         splitter.setStretchFactor(1, 1)
-        splitter.setSizes([270, 820, 390])
+        tree_w = self._tree_width()
+        splitter.setSizes([tree_w, 820 - (tree_w - 270), 390])
         splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
 
@@ -1716,6 +2034,18 @@ class MainWindow(QtWidgets.QMainWindow):
         sb.addPermanentWidget(self.busy)
         sb.addPermanentWidget(self.zoom_label)
         self.overlay = DropOverlay(self)
+
+    def _tree_width(self) -> int:
+        """Default width of the file list: the second line of a 3D tile's label ('124 × 1024 × 1024  ·  15:49:52',
+        up to 3-digit planes and 4-digit sides, in the widest digits) two levels deep beside its 40 px thumbnail and
+        the scroll bar of the expanded Tiles group, in the list's font.  Labels one level up (the fused mosaics)
+        have 20 px more.  Fusion on every platform: the same margins, only the font differs; the macOS system font
+        is wider than Segoe UI 9 pt, and these lines were cut at the former fixed 270 px."""
+        t = self.tree
+        line = t.fontMetrics().horizontalAdvance("000 × 0000 × 0000  ·  00:00:00")
+        icon = t.iconSize().width() + 14   # thumbnail + the item's margins (12-13 px in Fusion)
+        scroll = t.style().pixelMetric(QtWidgets.QStyle.PM_ScrollBarExtent, None, t)
+        return max(270, 2 * t.frameWidth() + 3 * t.indentation() + icon + line + scroll)
 
     def _build_actions(self) -> None:
         st = self.style()
@@ -1743,6 +2073,17 @@ class MainWindow(QtWidgets.QMainWindow):
                                 tip="Save the displayed stack as OME-TIFF or ImageJ TIFF")
         self.a_save_png = act("Save view as &PNG…", self.save_png, "Ctrl+Shift+S",
                               tip="Current frame with LUT (and scale bar) at full resolution")
+        self.a_copy = act("&Copy view", self.copy_view, QtGui.QKeySequence.Copy,
+                          tip="The 2D frame as Save PNG writes it (or the 3D view) to the clipboard (Ctrl+C)")
+        # Ctrl+C copies the view from anywhere in the window, except where a list or table has the focus: there it
+        # copies the list's own selection (PSF results, statistics, channel tables), as it did before
+        self._copy_keys = _ItemViewCopyKeys(self.tree)
+        QtWidgets.QApplication.instance().installEventFilter(self._copy_keys)
+        self.a_stamp = act("Time / z &stamp on PNG and Copy", self._toggle_stamp,
+                           tip="Write the frame's time (t = … s) or z position on saved and copied 2D images, as "
+                               "the video does")
+        self.a_stamp.setCheckable(True)
+        self.a_stamp.setChecked(self.qsettings.value("png_stamp", True) in (True, "true", "1", 1))
         self.a_export_ts = act("Export frame &times as text…", self.export_timestamps, "Ctrl+T",
                                tip="Acquisition time of every frame of the current stack, one value (s) per line")
         self.a_video = act("Export &video (MP4)…", self.export_video, "Ctrl+Shift+V",
@@ -1756,8 +2097,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_composite = QtWidgets.QAction(_composite_icon(), "&Composite", self)
         self.a_composite.setCheckable(True)
         self.a_composite.setShortcut(QtGui.QKeySequence("C"))
-        self.a_composite.setToolTip("Merge the channels of the file that have the same size, each with its own colour "
-                                    "and levels (C), in 2D and 3D.\nThe arrow ▾ chooses the channels.")
+        self._composite_tip = ("Merge the channels of the file that have the same size, each with its own colour "
+                               "and levels (C), in 2D and 3D.\nThe arrow ▾ chooses the channels.")
+        self.a_composite.setToolTip(self._composite_tip)
         self.a_composite.setStatusTip("Merge the channels of the file that have the same size (C), in 2D and 3D; "
                                       "the arrow chooses the channels")
         self.a_composite.toggled.connect(self._toggle_composite)
@@ -1780,8 +2122,54 @@ class MainWindow(QtWidgets.QMainWindow):
                             tip="Show only a rectangle of the 2D image (move, resize and tilt it); exports write "
                                 "only the rectangle")
         self.a_crop2d.setCheckable(True)
+        self.a_roi = act("&Measure rectangle", lambda on: self.roi_on.setChecked(on), "M",
+                         tip="A rectangle for statistics (Measure tab): mean, SD, min, max, sum, area, saturated "
+                             "pixels; it does not cut the view or exports (M)")
+        self.a_roi.setCheckable(True)
+        self.a_ortho = act("&Orthogonal views", self.toggle_ortho, "O",
+                           tip="XZ and YZ slices next to the image at the crosshair (a click in the image moves it); "
+                               "XT / YT for a timelapse without Z (O)")
+        self.a_ortho.setCheckable(True)
+        self.a_fft = act("&FFT (power spectrum)", self.toggle_fft, "Ctrl+Shift+F",
+                         tip="Power spectrum of the 2D frame (or the crop rectangle) in a window of its own that "
+                             "follows the frame: spatial frequency, period and angle under the cursor")
+        self.a_fft.setCheckable(True)
+        self.a_trace = act("&Intensity over T / Z…", lambda: self.open_trace(None), "Ctrl+Shift+I",
+                           tip="Mean of the measure rectangle (or the frame) in every T frame (or Z plane): a plot "
+                               "with ΔF/F0 and CSV, in a window of its own")
         self.a_turntable = act("&360° video of the 3D view…", self.open_turntable,
                                tip="One full turn of the 3D view as it is now, as an MP4 video, PNG images or a TIFF")
+        # binning of the 2D view: View ▸ Binning, and the Binning group of the Display tab
+        self.bin_menu = QtWidgets.QMenu("&Binning", self)
+        self.bin_menu.setToolTipsVisible(True)
+        group = QtWidgets.QActionGroup(self)
+        self.bin_actions = []
+        for f in (1, 2, 3, 4, 8, 16):
+            a = QtWidgets.QAction("Off" if f == 1 else f"{f} × {f}", self, checkable=True)
+            a.setData(f)
+            a.setActionGroup(group)
+            a.triggered.connect(lambda _=False, f=f: self.bin_spin.setValue(f))
+            self.bin_menu.addAction(a)
+            self.bin_actions.append(a)
+        self.bin_menu.addSeparator()
+        self.a_bin_coarser = act("&Coarser binning", lambda: self._step_bin(1), "Ctrl+B",
+                                 tip="One more pixel per bin side (Ctrl+B)")
+        self.a_bin_finer = act("&Finer binning", lambda: self._step_bin(-1), "Ctrl+Shift+B",
+                               tip="One pixel less per bin side (Ctrl+Shift+B)")
+        self.bin_menu.addAction(self.a_bin_coarser)
+        self.bin_menu.addAction(self.a_bin_finer)
+        self.bin_menu.addSeparator()
+        group = QtWidgets.QActionGroup(self)
+        self.bin_mode_actions = []
+        for mode in mp.BIN_MODES:
+            a = QtWidgets.QAction(mp.BIN_NAMES[mode], self, checkable=True)
+            a.setData(mode)
+            a.setActionGroup(group)
+            a.triggered.connect(lambda _=False, m=mode: self.bin_mode_box.setCurrentIndex(
+                self.bin_mode_box.findData(m)))
+            self.bin_menu.addAction(a)
+            self.bin_mode_actions.append(a)
+        self._sync_bin_menu()
         self.a_play = act("&Play / pause", self.frames.toggle_play, "P")
         self.a_prev = act("Previous frame", lambda: self.frames.step(-1), ",")
         self.a_next = act("Next frame", lambda: self.frames.step(1), ".")
@@ -1811,15 +2199,20 @@ class MainWindow(QtWidgets.QMainWindow):
         mb = self.menuBar()
         m = mb.addMenu("&File")
         for a in (self.a_open, None, self.a_export, self.a_export_ij, self.a_save_stack, self.a_save_png,
-                  self.a_video, self.a_export_ts, None, self.a_close, self.a_quit):
+                  self.a_copy, self.a_stamp, self.a_video, self.a_export_ts, None, self.a_close, self.a_quit):
             m.addSeparator() if a is None else m.addAction(a)
         m = mb.addMenu("&View")
-        for a in (self.a_fit, self.a_1to1, self.a_scalebar, self.a_crop2d, self.a_composite, self.comp_menu.menuAction(),
+        for a in (self.a_fit, self.a_1to1, self.a_scalebar, self.a_crop2d, self.a_roi, self.a_ortho,
+                  self.bin_menu.menuAction(),
+                  self.a_composite, self.comp_menu.menuAction(),
                   self.a_volume, self.a_animation, self.a_turntable, None, self.a_play, self.a_prev, self.a_next):
             m.addSeparator() if a is None else m.addAction(a)
+        self.view_menu = m
         self.tools_menu = mb.addMenu("&Tools")
         self.tools_menu.addAction(self.a_psf)
         self.tools_menu.addAction(self.a_linescan)
+        self.tools_menu.addAction(self.a_trace)
+        self.tools_menu.addAction(self.a_fft)
         self.tools_menu.addSeparator()
         self.tools_menu.addAction(self.a_calibrate)
         m = mb.addMenu("&Help")
@@ -1830,7 +2223,9 @@ class MainWindow(QtWidgets.QMainWindow):
         tb.setObjectName("main_toolbar")
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        for a in (self.a_open, self.a_export, self.a_video, None, self.a_fit, self.a_1to1, self.a_scalebar,
+        self.a_save_stack.setIconText("Save TIFF…")   # short in the toolbar; the menu keeps the full text
+        for a in (self.a_open, self.a_save_stack, self.a_export, self.a_video, None, self.a_fit, self.a_1to1,
+                  self.a_scalebar,
                   self.a_composite, self.a_volume, None, self.a_psf, self.a_linescan):
             tb.addSeparator() if a is None else tb.addAction(a)
         comp_button = tb.widgetForAction(self.a_composite)   # click: Composite on / off; arrow: its channels
@@ -1860,7 +2255,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 files += found
             elif os.path.isfile(mr._fs_path(p)):
                 files.append(p)
-        errors, last = [], None
+        errors, last, notices = [], None, []
         QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             for f in files:
@@ -1879,6 +2274,11 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.files[key] = msr
                 self.mosaics[key] = _add_mosaics(msr)
                 last = self._add_file_item(key, msr)
+                if self.mosaics[key]:
+                    notices.append(_mosaic_notice(os.path.basename(f), self.mosaics[key]))
+                elif any(w.startswith("measurement mode") for w in msr.warnings):
+                    notices.append(f"{os.path.basename(f)}: recorded as a mosaic, but its tiles were not recognised "
+                                   f"(see the file's warnings)")
                 self.qsettings.setValue("last_dir", os.path.dirname(os.path.abspath(f)))
         finally:
             QtWidgets.QApplication.restoreOverrideCursor()
@@ -1886,8 +2286,13 @@ class MainWindow(QtWidgets.QMainWindow):
             key = last.data(0, Qt.UserRole)[1]
             stacks = self.files[key].stacks
             first = next((i for i, s in enumerate(stacks) if isinstance(s, mm.MosaicStack)), 0)  # a mosaic first
-            self.tree.setCurrentItem(last.child(first) if last.childCount() else last)
+            self.tree.setCurrentItem(self.stack_items[key].get(first) or last)
             self._focus_view()
+        if notices:   # after the selection: showing the stack may write its own status line
+            self._open_notice = "   ".join(notices)
+            self.statusBar().showMessage(self._open_notice, 20000)
+        elif files and self.statusBar().currentMessage() == getattr(self, "_open_notice", None):
+            self.statusBar().clearMessage()   # the notice of the file opened before
         if errors:
             QtWidgets.QMessageBox.warning(self, APP_NAME, "Could not open:\n\n" + "\n\n".join(errors))
         self._update_actions()
@@ -1903,6 +2308,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if msr.warnings:
             top.setIcon(0, self.style().standardIcon(QtWidgets.QStyle.SP_MessageBoxWarning))
         self.thumbs[key] = {}
+        items = self.stack_items[key] = {}
         for pos, s in enumerate(msr.stacks):
             try:
                 thumb = _thumbnail(s)
@@ -1915,7 +2321,24 @@ class MainWindow(QtWidgets.QMainWindow):
             child.setIcon(0, QtGui.QIcon(thumb))
             child.setData(0, Qt.UserRole, ("stack", key, pos))
             child.setToolTip(0, _stack_tooltip(s))
-            top.addChild(child)
+            items[pos] = child
+        # the mosaics first; their tiles in a group of their own (collapsed), not as a long list of single stacks,
+        # tile by tile with the channels of a tile together
+        mosaics = self.mosaics.get(key, [])
+        tiles = _tile_order(mosaics)
+        tile_set = set(tiles)
+        group = None
+        for pos in sorted(items, key=lambda p: (not isinstance(msr.stacks[p], mm.MosaicStack), p)):
+            if pos not in tile_set:
+                top.addChild(items[pos])
+            elif group is None:
+                group = QtWidgets.QTreeWidgetItem([_tiles_label(mosaics)])
+                group.setData(0, Qt.UserRole, ("tiles", key))
+                group.setToolTip(0, "The single tiles of the mosaics above, as recorded: tile by tile (x column, "
+                                    "y row), the channels of a tile together")
+                top.addChild(group)
+                for p in tiles:
+                    group.addChild(items[p])
         self.tree.addTopLevelItem(top)
         top.setExpanded(True)
         self.file_items[key] = top
@@ -1953,6 +2376,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._stop_registration()
         self._release_volume_of(key)  # before the file closes: loaders read from it
+        self._release_tools(key)
         if self.cur_key and self.cur_key[0] == key:
             self.frames.stop()
             self.frames.configure(self.files[key].stacks[0], "", ())
@@ -1966,7 +2390,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self.mosaic_panel.set_mosaic(None)
         self.mosaics.pop(key, None)
         self._update_outlines()
-        item = self.file_items.pop(key)
+        item = self.file_items[key]
+        # the file's own row current first: removing it then moves the selection to the next file (Qt sends no
+        # signal when a stack or the Tiles group of the file is current, and the closed file would stay on screen)
+        self.tree.setCurrentItem(item)
+        del self.file_items[key]
+        self.stack_items.pop(key, None)
         self.tree.takeTopLevelItem(self.tree.indexOfTopLevelItem(item))
         self.thumbs.pop(key, None)
         for d in (self.states, self._comp_arrays, self._comp_mappers):
@@ -1987,14 +2416,52 @@ class MainWindow(QtWidgets.QMainWindow):
             self.info.clear()
             self.settings_panel.set_sources([], {})
             self.setWindowTitle(APP_NAME)
+        self._update_bin_info()
         self._update_actions()
+
+    def _release_tools(self, key: str | None = None) -> None:
+        """Before file *key* closes (None: every file, the main window closes): the intensity plot, the FFT window
+        and the orthogonal views stop reading it and drop what they hold of it."""
+        current = key is None or (self.cur_key is not None and self.cur_key[0] == key)
+        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            # every worker stops and is waited for (an older job may still read the file closing, even when the
+            # current stack is of another file); each stops within one plane read
+            if self.trace_window is not None:
+                self.trace_window.cancel()          # also a request waiting for the running one
+                msr_roi.wait_trace_threads()        # the window keeps its last curves
+                self._trace_key = None
+            if self.fft_window is not None:
+                self.fft_window.stop()
+            if self.ortho is not None:
+                self.ortho.shutdown()
+                self._ortho_key = None
+        finally:
+            QtWidgets.QApplication.restoreOverrideCursor()
+        if current:
+            if self.fft_window is not None:
+                self.fft_window.set_frame(None, (None, None), "µm", "")
+            if self.ortho is not None:
+                self.ortho.clear()
+                self.view.set_crosshair(None)
+        else:   # the current stack's tools carry on
+            QtCore.QTimer.singleShot(0, self._restart_tools)
+
+    def _restart_tools(self) -> None:
+        """After another file closed: the intensity plot, the FFT and the orthogonal views of the current stack
+        compute again (their jobs were stopped while the file closed)."""
+        self._request_trace()
+        if self.fft_window is not None:
+            self.fft_window.refresh()
+        self._request_ortho(force=True)
 
     # -- selection ---------------------------------------------------------------
 
     def _select_stack(self, pos: int) -> None:
         key = self._current_file_key()
-        if key is not None and pos < self.file_items[key].childCount():
-            self.tree.setCurrentItem(self.file_items[key].child(pos))
+        item = self.stack_items.get(key, {}).get(pos)
+        if item is not None:
+            self.tree.setCurrentItem(item)
             self._focus_view()
 
     def _on_tree_current(self, cur, prev) -> None:
@@ -2002,16 +2469,27 @@ class MainWindow(QtWidgets.QMainWindow):
             self.center.setCurrentWidget(self.welcome)
         else:
             data = cur.data(0, Qt.UserRole)
-            if data[0] == "file":
-                self._show_file(data[1])
+            if data[0] in ("file", "tiles"):
+                self._show_file(data[1], tiles=data[0] == "tiles")
             else:
                 self._show_stack(data[1], data[2])
         self._update_actions()
 
-    def _show_file(self, key: str) -> None:
+    def _show_file(self, key: str, tiles: bool = False) -> None:
+        """The file's overview, in the order of the tree (mosaics first); *tiles*: only the tiles of its mosaics."""
         msr = self.files[key]
         self.frames.stop()
-        self.overview.show_file(msr, self.thumbs[key])
+        mosaics = self.mosaics.get(key, [])
+        if tiles and mosaics:
+            order = _tile_order(mosaics)
+            self.overview.show_file(msr, self.thumbs[key], order, f"{len(order)} tiles of the {_grids(mosaics)} "
+                                    f"mosaic{'s' if len(mosaics) > 1 else ''}")
+        else:   # as the tree: the mosaics, the other stacks, then the tiles tile by tile
+            tiles = _tile_order(mosaics)
+            order = ([p for p, t in enumerate(msr.stacks) if isinstance(t, mm.MosaicStack)]
+                     + [p for p, t in enumerate(msr.stacks) if not isinstance(t, mm.MosaicStack) and p not in tiles]
+                     + tiles)
+            self.overview.show_file(msr, self.thumbs[key], order)
         self.center.setCurrentWidget(self.overview)
         self.info.show_sections(self._file_sections(msr))
         self.settings_panel.set_sources(self._setting_sources(msr, None), msr.labels)
@@ -2033,17 +2511,17 @@ class MainWindow(QtWidgets.QMainWindow):
             self.frames.stop()
             self.arr = s.asarray()
             self.cur_key = (key, pos)
-            st = self.states.get(self.cur_key)
-            if st is None:
-                st = self.states[self.cur_key] = _initial_state(self.arr, s)
             self.frames.configure(s, s.axes[:-2], self.arr.shape[:-2])
             if same:
                 self.frames.set_index(index)
             self._sync_z_row()
+            st = self._member_state(self.cur_key)   # after the rows: their projections set the levels' gain
             self.view.pixel_size = s.pixel_size[0]
             self.view.unit = s.units[0] if s.units and s.units[0] else "µm"
-            self.display.set_state(st, np.issubdtype(self.arr.dtype, np.integer))
+            self.display.set_state(st, self._frame_integer())
             self._render_frame(reset=not same, new_stack=True)
+            self._update_bin_info()
+            self._request_trace()
             why = unknown_axis_text(s)
             if why and (key, pos) not in self._q_told:
                 # why there is a Q slider (and no 3D view), and where to change that: once per stack, as the
@@ -2062,6 +2540,10 @@ class MainWindow(QtWidgets.QMainWindow):
         ident = f"{_stack_label(pos, s)} · {s.channel_id}" if s.channel_id else _stack_label(pos, s)
         self.setWindowTitle(f"{ident} — {os.path.basename(msr.path)} — {APP_NAME}")
         self._update_volume()
+        # back from the overview to the same stack (nothing rendered): the tools that follow the frame again
+        self._update_bin_info()
+        self._processing_changed()
+        self._fft_feed()
 
     # -- rendering ------------------------------------------------------------------
 
@@ -2070,10 +2552,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._render_frame()
         if self._volume_shown():
             self._update_volume()
+        self._request_trace()
 
     def _display_changed(self) -> None:
         """LUT or levels of the current stack edited in the Display tab."""
         self._render_frame(histogram=False)
+        if self.ortho is not None and self.a_ortho.isChecked():
+            self.ortho.rerender()
         self._sync_volume_looks()
         self._sync_volume_levels()
 
@@ -2082,17 +2567,28 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         idx = self.frames.index()
         self.frame = self._frame_of(self.cur_key, self.arr, idx)
-        st = self.states[self.cur_key]
+        st = self._member_state(self.cur_key)
+        if self._auto_if_needed(st, self.frame):
+            self.display.set_state(st, self._frame_integer())
         members = self._composite_members()
         if members:
             img = rgb_to_qimage(self._composite_rgb(members, idx))
             self.composite.set_levels(self.cur_key[1], st.lo, st.hi)
         else:
-            img = numpy_to_qimage(self.mapper.map(self.frame, st.lo, st.hi), COLOR_TABLES[st.lut])
-        self.view.set_pixmap(QtGui.QPixmap.fromImage(img), reset)
+            img = numpy_to_qimage(self.mapper.map(self.frame, st.lo, st.hi, st.gamma), COLOR_TABLES[st.lut])
+        h, w = self.arr.shape[-2:]
+        # a binned frame is shown scaled up by its bin factor: the scene stays in pixels of the stack, so the crop
+        # rectangle, the measure rectangle, tile outlines, PSF marks, the scale bar and the zoom stay as they are
+        self.view.set_pixmap(QtGui.QPixmap.fromImage(img), reset, scale=self._bin_factor(), size=(w, h))
+        self._update_zoom_label()
         if self.view.image_size() != self._crop2d_size:
             self._crop_2d_new_image()
+        if self.view.image_size() != self._roi_size:
+            self._roi_new_image()
         self._psf_feed(new_stack=reset if new_stack is None else new_stack)
+        self._update_stats_soon()
+        self._fft_feed()
+        self._ortho_frame_rendered()
         if histogram:
             if self.frames.playing and self._hist_skip > 0:
                 self._hist_skip -= 1
@@ -2100,7 +2596,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._hist_skip = 5
                 counts = _histogram(self.frame, st.x0, st.x1)
                 if counts is None:
-                    st.x1 = float(2 ** int(math.ceil(math.log2(float(self.frame.max()) + 1))) - 1)
+                    m = float(self.frame.max())
+                    st.x1 = float(2 ** int(math.ceil(math.log2(m + 1))) - 1) if m >= 0 else m
                     counts = _histogram(self.frame, st.x0, st.x1)
                     self._sync_volume_axes()
                 self.display.set_histogram(counts, st.x0, st.x1)
@@ -2117,60 +2614,760 @@ class MainWindow(QtWidgets.QMainWindow):
         """The Z projection of the 2D view ("" = one plane)."""
         return self.frames.projection_mode()
 
-    def _projected(self, key: tuple, arr, idx: tuple) -> tuple[str, int] | None:
-        """(mode, z axis) when the 2D frame of stack *key* at *idx* is a Z projection, else None. Not while the
-        3D view is shown: the 2D view is hidden then (it is drawn again on leaving 3D)."""
-        mode, z = self._projection(), self._z_index(key)
-        if not mode or z is None or z >= len(idx) or arr.shape[z] < 2 or self._volume_shown():
-            return None
-        return mode, z
+    def _spec(self, key: tuple | None = None, raw: bool = False) -> mp.FrameSpec:
+        """How the 2D frame of stack *key* (default: the current one) is made: the projections chosen on the Z and
+        T rows (Z innermost: a running mean over T of Z projections), then the binning; *raw*: without binning.
+        While the 3D view is shown the hidden 2D view shows the plane as stored (it is drawn again on leaving 3D)."""
+        key = key or self.cur_key
+        if key is None or key[0] not in self.files or self._volume_shown():
+            return mp.FrameSpec()
+        s = self.files[key[0]].stacks[key[1]]
+        axes, shape = s.axes[:-2], tuple(s.shape[:-2])
+        projs = []
+        for letter in ("Z", "T"):
+            mode, window = self.frames.projection_of(letter)
+            if mode and letter in axes and shape[axes.index(letter)] > 1:
+                projs.append(mp.Projection(axes.index(letter), mode, window))
+        return mp.FrameSpec(tuple(projs), 1 if raw else self._bin, self._bin_mode)
 
-    def _frame_of(self, key: tuple, arr, idx: tuple) -> np.ndarray:
-        """The 2D frame of stack *key* at *idx*: that plane, or its Z projection (cached: playback over T and the
-        composite's channels compute each one once)."""
-        proj = self._projected(key, arr, idx)
-        if proj is None:
+    def _bin_factor(self, key: tuple | None = None) -> int:
+        """The bin factor of the 2D frame of stack *key* (default: the current one): 1 when binning is off, never
+        more than the image's smaller side."""
+        key = key or self.cur_key
+        if key is None or key[0] not in self.files:
+            return 1
+        h, w = self.files[key[0]].stacks[key[1]].shape[-2:]
+        return mp.effective_bin(self._spec(key).bin, h, w)
+
+    def _frame_integer(self, key: tuple | None = None) -> bool:
+        """The 2D frame of stack *key* has integer values (not a mean, SD or mean bin)."""
+        key = key or self.cur_key
+        if key is None or key[0] not in self.files:
+            return True
+        return bool(np.issubdtype(self._spec(key).output_dtype(self._member_array(key).dtype), np.integer))
+
+    def _projected(self, key: tuple, arr, idx: tuple) -> bool:
+        """The 2D frame of stack *key* is not the plane as stored (a projection, a running mean or binned)."""
+        return not self._spec(key).plain
+
+    def _frame_of(self, key: tuple, arr, idx: tuple, raw: bool = False) -> np.ndarray:
+        """The 2D frame of stack *key* at *idx*: that plane, or its projections over Z / T, binned (cached:
+        playback over T and the composite's channels compute each one once; a running mean reuses the projections
+        of the frames it shares with the last one).  *raw*: without binning (the PSF analysis, statistics)."""
+        spec = self._spec(key, raw)
+        if spec.plain:
             return np.asarray(arr[idx] if idx else arr)
-        mode, z = proj
-        rest = tuple(v for i, v in enumerate(idx) if i != z)
-        ck = (key, id(arr), arr.shape, rest, mode)
+        slow = any(p.window <= 0 or p.window > 8 for p in spec.projections)
+
+        def inner(k: tuple, compute):
+            return self._cached_frame(key, arr, k, compute)
+
+        return self._cached_frame(key, arr, (mp.neutral_index(idx, spec), spec),
+                                  lambda: mp.make_frame(arr, idx, spec, cache=inner), slow)
+
+    def _cached_frame(self, key: tuple, arr, sub: tuple, compute, slow: bool = False) -> np.ndarray:
+        """A processed frame of stack *key* from the cache, or compute() kept there.  *sub*: (index with the axes
+        projected over all planes neutral, spec or inner projections)."""
+        ck = (key, id(arr), arr.shape) + sub
         hit = self._proj_cache.pop(ck, None)
         if hit is not None and hit[0]() is arr:   # the same array (an id can be reused by a new mosaic plan)
             self._proj_cache[ck] = hit             # most recently used
             return hit[1]
-        QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
+        if slow:
+            QtWidgets.QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            frame = z_projection(arr, idx, z, mode)
+            frame = compute()
         finally:
-            QtWidgets.QApplication.restoreOverrideCursor()
+            if slow:
+                QtWidgets.QApplication.restoreOverrideCursor()
         try:
             ref = weakref.ref(arr)
         except TypeError:   # an array type without weak references: not cached
             return frame
-        # least recently used out first, but never a frame of the same index and mode (the other channels of the
-        # composite being drawn): those stay even beyond the cap, or each channel would push out the next one
+        # least recently used out first, but never a frame of the same index and processing (the other channels of
+        # the composite being drawn): those stay even beyond the cap, or each channel would push out the next one
         total = sum(f.nbytes for _, f in self._proj_cache.values())
         for old in list(self._proj_cache):
             if len(self._proj_cache) < PROJECTION_CACHE and total + frame.nbytes <= PROJECTION_CACHE_BYTES:
                 break
-            if old[3:] != (rest, mode):
+            if old[3:] != sub:
                 total -= self._proj_cache.pop(old)[1].nbytes
         self._proj_cache[ck] = (ref, frame)
         return frame
 
-    def _projection_changed(self, mode: str) -> None:
+    def _projection_changed(self) -> None:
+        """A projection or its window changed on the Z or T row."""
         self._sync_z_row()
+        self._sync_display_state()    # gains and level kinds (values / SD) follow in _member_state
         self._render_frame()
         self._update_actions()
+        self._processing_changed()
 
     def _sync_z_row(self) -> None:
-        """The Z slider is off while the 3D view or a projection shows every plane."""
+        """The Z and T sliders are off while a projection over all their planes is shown, and Z also while the 3D
+        view shows every plane (where no projection applies; the T slider picks the 3D view's time point)."""
         volume = self._volume_shown()
-        mode = self._projection()
-        self.frames.projection.setEnabled(not volume)
-        self.frames.set_axis_enabled("Z", not volume and not mode,
-                                     None if volume else f"The {PROJECTION_LABELS.get(mode, '').lower()} projection "
-                                                         "uses every Z plane")
+        for letter in ("Z", "T"):
+            combo, win = self.frames.projection_widgets(letter)
+            combo.setEnabled(not volume)
+            win.setEnabled(not volume and bool(combo.currentData()))
+            mode, window = self.frames.projection_of(letter)
+            every = bool(mode) and window == 0
+            name = mp.PROJECTION_NAMES.get(mode, "").lower()
+            if letter == "Z":
+                self.frames.set_axis_enabled("Z", not volume and not every,
+                                             None if volume else f"The {name} projection uses every Z plane")
+            else:
+                self.frames.set_axis_enabled("T", volume or not every, f"The {name} projection uses every frame")
+        self.frames._update_info()
+
+    def _sync_display_state(self) -> None:
+        """The Display tab after the levels' gain may have changed (sum binning or projection on or off)."""
+        if self.cur_key is None or self.cur_key[0] not in self.files or self.arr is None:
+            return
+        self.display.set_state(self._member_state(self.cur_key), self._frame_integer())
+        self._update_composite_panel()
+
+    def _processing_changed(self) -> None:
+        """Projections or binning changed: the tools that show the 2D frame follow (FFT, orthogonal views,
+        statistics)."""
+        self._update_zoom_label()
+        self._update_stats_soon()
+        self._request_trace()
+        self._request_ortho()
+
+    def _update_zoom_label(self) -> None:
+        """Zoom, and what the 2D frame is when it is not the plane as stored (e.g. "max Z · bin 2 × 2")."""
+        text = f"{self.view.zoom() * 100:.0f} %"
+        if self.cur_key is not None and self.cur_key[0] in self.files and self.arr is not None:
+            s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+            spec = self._spec()
+            if self._bin_factor() != spec.bin:
+                spec = mp.FrameSpec(spec.projections, self._bin_factor(), spec.bin_mode)
+            desc = mp.describe(spec, s.axes[:-2], tuple(s.shape[:-2]), self.frames.index())
+            if desc:
+                text = f"{desc}  ·  {text}"
+        self.zoom_label.setText(text)
+
+    # -- 2D binning ------------------------------------------------------------------------
+
+    def _build_binning_2d(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Binning")
+        lay = QtWidgets.QHBoxLayout(box)
+        self.bin_spin = _BinSpin()
+        self.bin_spin.setToolTip("Bin f × f pixels of the 2D view into one (off, 2 × 2 … 16 × 16): less noise and a "
+                                 "smaller image, live while playing.\nCtrl+B coarser, Ctrl+Shift+B finer. The same "
+                                 "for every channel; rows and columns that do not fill a bin are left out.\n"
+                                 "The view, Save PNG, Copy and the video show the binned frame; Save TIFF writes the "
+                                 "stack as recorded;\nthe PSF analysis and the measure rectangle measure the stack's "
+                                 "own pixels.")
+        self.bin_mode_box = QtWidgets.QComboBox()
+        for mode in mp.BIN_MODES:
+            self.bin_mode_box.addItem(mp.BIN_NAMES[mode], mode)
+        self.bin_mode_box.setItemData(0, "The mean of the f × f pixels: values as in the stack, less noise",
+                                      Qt.ToolTipRole)
+        self.bin_mode_box.setItemData(1, "Their sum: counts add up (photon counting); Min / Max and the histogram "
+                                         "scale with it, so the image keeps its brightness", Qt.ToolTipRole)
+        self.bin_mode_box.setItemData(2, "The brightest of them: small bright structures stay", Qt.ToolTipRole)
+        self.bin_mode_box.setToolTip("How the f × f pixels of a bin are combined (mean, sum or maximum)")
+        self.bin_info = ElidedLabel()
+        self.bin_info.setStyleSheet("color: #9a9a9a;")
+        self.bin_spin.valueChanged.connect(self._binning_changed)
+        self.bin_mode_box.currentIndexChanged.connect(self._binning_changed)
+        lay.addWidget(self.bin_spin)
+        lay.addWidget(self.bin_mode_box)
+        lay.addWidget(self.bin_info, 1)
+        return box
+
+    def _binning_changed(self, *_) -> None:
+        self._bin = int(self.bin_spin.value())
+        self._bin_mode = self.bin_mode_box.currentData() or "mean"
+        self._sync_bin_menu()
+        if self.cur_key is not None and self.arr is not None and self.center.currentWidget() is self.viewer_page:
+            self._sync_display_state()
+            self._render_frame()
+        self._update_bin_info()
+        self._update_actions()
+        self._processing_changed()
+
+    def _step_bin(self, delta: int) -> None:
+        if self.bin_spin.isEnabled():
+            self.bin_spin.setValue(min(max(self.bin_spin.value() + delta, 1), mp.MAX_BIN))
+
+    def _update_bin_info(self) -> None:
+        """'→ 512 × 512 px of 0.83 µm': the binned frame's size and pixel size."""
+        text = ""
+        if (self.cur_key is not None and self.cur_key[0] in self.files and self._bin > 1
+                and self.center.currentWidget() is self.viewer_page):
+            s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+            h, w = s.shape[-2:]
+            f = mp.effective_bin(self._bin, h, w)
+            text = f"→ {w // f} × {h // f} px"
+            px = s.pixel_size[0]
+            if px:
+                unit = s.units[0] if s.units and s.units[0] else "µm"
+                text += f" of {px * f:.3g} {unit}"
+            if f != self._bin:
+                text += f" (bin {f}: the image is smaller)"
+        self.bin_info.setText(text)
+        self.bin_info.setToolTip(text)
+
+    def _sync_bin_menu(self) -> None:
+        for a in self.bin_actions:              # only triggered is connected, which setChecked does not emit
+            a.setChecked(a.data() == self._bin)
+        for a in self.bin_mode_actions:
+            a.setChecked(a.data() == self._bin_mode)
+
+    # -- measure rectangle and statistics ------------------------------------------------------------
+
+    def _build_measure_tab(self) -> QtWidgets.QWidget:
+        tab = QtWidgets.QWidget()
+        lay = QtWidgets.QVBoxLayout(tab)
+        box = QtWidgets.QGroupBox("Measure rectangle")
+        bl = QtWidgets.QVBoxLayout(box)
+        top = QtWidgets.QHBoxLayout()
+        self.roi_on = QtWidgets.QCheckBox("Measure rectangle")
+        self.roi_on.setToolTip("A rectangle (move, resize and tilt it) whose statistics the table shows; without it "
+                               "the table shows the whole frame.\nIt does not cut the view or exports (that is the "
+                               "Crop rectangle of the Display tab). M switches it on and off.")
+        self.roi_on.toggled.connect(self._roi_on)
+        self.roi_edit_btn = QtWidgets.QToolButton()
+        self.roi_edit_btn.setText("Edit in view")
+        self.roi_edit_btn.setCheckable(True)
+        self.roi_edit_btn.setStyleSheet(ROI_EDIT_STYLE)
+        self.roi_edit_btn.setToolTip("Show the rectangle's handles in the view:\n"
+                                     "• square handles: resize · round handle: tilt (Shift: 15° steps)\n"
+                                     "• drag inside: move · drag outside: move the image as usual\n"
+                                     "Ctrl+Z undoes a change, Esc leaves editing")
+        self.roi_edit_btn.toggled.connect(lambda on: (self.view.set_roi_edit(on), self.view.setFocus()))
+        top.addWidget(self.roi_on)
+        top.addStretch(1)
+        top.addWidget(self.roi_edit_btn)
+        bl.addLayout(top)
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(4)
+        self.roi_fields = {}
+        specs = (("cx", "Centre x", "px"), ("cy", "y", "px"), ("w", "Width", "px"), ("h", "Height", "px"),
+                 ("angle", "Tilt", "°"))
+        for n, (key, label, unit) in enumerate(specs):
+            sb = QtWidgets.QDoubleSpinBox()
+            sb.setDecimals(1)
+            sb.setRange(-180.0, 180.0) if key == "angle" else sb.setRange(-1e6, 1e6)
+            if key in ("w", "h"):
+                sb.setMinimum(1.0)
+            sb.setSuffix(f" {unit}")
+            sb.setKeyboardTracking(False)
+            sb.setSingleStep(5.0 if key == "angle" else 1.0)
+            sb.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            sb.valueChanged.connect(self._roi_fields_edited)
+            self.roi_fields[key] = sb
+            row, col = (n // 2, (n % 2) * 2) if key != "angle" else (2, 0)
+            grid.addWidget(QtWidgets.QLabel(label), row, col)
+            grid.addWidget(sb, row, col + 1)
+        bl.addLayout(grid)
+        brow = QtWidgets.QHBoxLayout()
+        self.roi_undo = QtWidgets.QToolButton()
+        self.roi_undo.setText("Undo")
+        self.roi_undo.setToolTip("Back to the rectangle before the last change (Ctrl+Z in the view)")
+        self.roi_undo.clicked.connect(lambda: self.view.undo_roi())
+        self.roi_untilt = QtWidgets.QToolButton()
+        self.roi_untilt.setText("No tilt")
+        self.roi_untilt.setToolTip("Remove the tilt (centre and size stay)")
+        self.roi_untilt.clicked.connect(lambda: self.view.roi and self.view.set_roi(self.view.roi.replaced(angle=0.0)))
+        self.roi_from_crop = QtWidgets.QToolButton()
+        self.roi_from_crop.setText("Like the crop")
+        self.roi_from_crop.setToolTip("The measure rectangle where the crop rectangle is")
+        self.roi_from_crop.clicked.connect(lambda: self.view.crop and self.view.set_roi(self.view.crop))
+        for b in (self.roi_undo, self.roi_untilt, self.roi_from_crop):
+            b.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            brow.addWidget(b)
+        bl.addLayout(brow)
+        lay.addWidget(box)
+
+        sbox = QtWidgets.QGroupBox("Statistics")
+        sl = QtWidgets.QVBoxLayout(sbox)
+        self.stats_table = msr_roi.StatsTable()
+        self.stats_table.setToolTip("Statistics of the measure rectangle (or the whole frame) in the frame as shown "
+                                    "but in the stack's own pixels:\nprojections and running means as on screen, "
+                                    "binning not (the PSF analysis measures those pixels too).\nSD is the sample "
+                                    "standard deviation (n − 1), as ImageJ; Saturated counts pixels at the data "
+                                    "type's full scale (not for means and sums).\nOne column per channel of the "
+                                    "composite.")
+        sl.addWidget(self.stats_table, 1)
+        self.stats_note = QtWidgets.QLabel()
+        self.stats_note.setWordWrap(True)
+        self.stats_note.setStyleSheet("color: #9a9a9a;")
+        sl.addWidget(self.stats_note)
+        row = QtWidgets.QHBoxLayout()
+        self.stats_copy = QtWidgets.QPushButton("Copy")
+        self.stats_copy.setToolTip("The table as tab-separated text (one line per channel) to the clipboard")
+        self.stats_copy.clicked.connect(self._copy_stats)
+        self.trace_t = QtWidgets.QPushButton("Plot over T…")
+        self.trace_t.setToolTip("Mean of the rectangle (or frame) in every T frame: a plot with ΔF/F0 and CSV "
+                                "(Ctrl+Shift+I); the line follows the T slider, a click moves it")
+        self.trace_t.clicked.connect(lambda: self.open_trace("T"))
+        self.trace_z = QtWidgets.QPushButton("Plot over Z…")
+        self.trace_z.setToolTip("Mean of the rectangle (or frame) in every Z plane: e.g. the signal's fall with depth")
+        self.trace_z.clicked.connect(lambda: self.open_trace("Z"))
+        for b in (self.stats_copy, self.trace_t, self.trace_z):
+            row.addWidget(b)
+        sl.addLayout(row)
+        lay.addWidget(sbox, 1)
+        self._stats_rows: list = []
+        self._stats_timer = QtCore.QTimer(self)
+        self._stats_timer.setSingleShot(True)
+        self._stats_timer.setInterval(60)        # during playback at most ~16 updates per second
+        self._stats_timer.timeout.connect(self._update_stats)
+        self._roi_to_widgets()
+        return tab
+
+    def _default_roi(self) -> CropRect | None:
+        """A new measure rectangle: the last one for an image of this size, else a quarter of the image, centred."""
+        w, h = self.view.image_size()
+        if not w or not h:
+            return None
+        if self._roi_last is not None and self._roi_size == (w, h):
+            return self._roi_last
+        return CropRect(w / 2.0, h / 2.0, max(1.0, w / 2.0), max(1.0, h / 2.0), 0.0)
+
+    def _roi_on(self, on: bool) -> None:
+        if on:
+            self.view.set_roi(self._default_roi())
+            self._roi_size = self.view.image_size()
+            self.view.set_roi_edit(True)
+        else:
+            self._roi_last = self.view.roi
+            self.view.set_roi(None)
+        self._sync_roi_action()
+
+    def _roi_fields_edited(self, *_) -> None:
+        if self.view.roi is None:
+            return
+        v = {k: sb.value() for k, sb in self.roi_fields.items()}
+        self.view.set_roi(self.view.roi.replaced(**v))
+
+    def _roi_to_widgets(self, *_) -> None:
+        rect = self.view.roi
+        shown = rect if rect is not None else self._default_roi()
+        with QtCore.QSignalBlocker(self.roi_on), QtCore.QSignalBlocker(self.roi_edit_btn):
+            self.roi_on.setChecked(rect is not None)
+            self.roi_edit_btn.setChecked(self.view.roi_edit)
+        for k, sb in self.roi_fields.items():
+            sb.setEnabled(rect is not None)
+            if shown is not None:
+                with QtCore.QSignalBlocker(sb):
+                    sb.setValue(getattr(shown, k))
+        self.roi_edit_btn.setEnabled(rect is not None)
+        self.roi_undo.setEnabled(bool(self.view.roi_history))
+        self.roi_untilt.setEnabled(rect is not None and rect.tilted())
+        self.roi_from_crop.setEnabled(self.view.crop is not None)
+        self._sync_roi_action()
+
+    def _sync_roi_action(self) -> None:
+        a = getattr(self, "a_roi", None)
+        if a is not None:
+            with QtCore.QSignalBlocker(a):
+                a.setChecked(self.view.roi is not None)
+
+    def _roi_changed(self, settled: bool) -> None:
+        self._roi_to_widgets()
+        self._update_stats_soon()
+        if settled:
+            self._request_trace()
+
+    def _roi_new_image(self) -> None:
+        """Another image size: the measure rectangle starts over (centred quarter)."""
+        size = self.view.image_size()
+        if self._roi_size == size:
+            return
+        self._roi_size = size
+        self._roi_last = None
+        self.view.roi_history.clear()
+        if self.view.roi is not None:
+            self.view.set_roi(self._default_roi(), record=False)
+        self._roi_to_widgets()
+
+    def _stats_wanted(self) -> bool:
+        return self.tabs.currentWidget() is self.measure_tab or self.view.roi is not None
+
+    def _update_stats_soon(self) -> None:
+        if self._stats_wanted() and not self._stats_timer.isActive():
+            self._stats_timer.start()
+
+    def _measured_members(self) -> list[tuple]:
+        """The stacks the statistics and the intensity plot measure: the ticked channels of the composite, else the
+        current stack."""
+        members = [k for k in self._composite_members() if self.comp_on.get(k, True)]
+        return members or ([self.cur_key] if self.cur_key is not None else [])
+
+    def _member_name(self, k: tuple) -> str:
+        """Short name of a channel for table columns and plot legends: "S2 PMT" (detectors are often all "PMT")."""
+        s = self.files[k[0]].stacks[k[1]]
+        name = s.channel_id.split(":")[0] or s.source
+        return f"S{k[1] + 1} {name}" if name else f"S{k[1] + 1}"
+
+    def _update_stats(self) -> None:
+        """The Measure tab's table: statistics of the measure rectangle (or the whole frame) per channel."""
+        showing = (self.cur_key is not None and self.arr is not None and self.cur_key[0] in self.files
+                   and self.center.currentWidget() is self.viewer_page and not self._volume_shown())
+        if not showing:
+            self.stats_table.set_stats([])
+            self.stats_note.setText("Statistics of the 2D view." if self._volume_shown() else "")
+            self._stats_rows = []
+            self.view.roi_label = ""
+            return
+        idx, rect = self.frames.index(), self.view.roi
+        rows, members = [], self._measured_members()
+        for k in members:
+            arr = self._member_array(k)
+            s = self.files[k[0]].stacks[k[1]]
+            spec = self._spec(k, raw=True)
+            # saturation means the data type's full scale: in the plane as stored or a maximum / minimum of planes
+            sat = msr_roi.frame_saturation(arr.dtype, spec)
+            px, py = s.pixel_size
+            area = px * py if px and py else None
+            if spec.projections and self._bin_factor(k) > 1 and rect is not None:
+                # the unbinned projection is not at hand (the view shows the binned one): project only the box
+                st = msr_roi.region_stats_at(arr, idx, rect, spec, sat, area)
+            else:
+                st = msr_roi.region_stats(self._frame_of(k, arr, idx, raw=True), rect, sat, area)
+            rows.append((self._member_name(k), st))
+        self._stats_rows = rows
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        unit = s.units[0] if s.units and s.units[0] else "µm"
+        integer = bool(np.issubdtype(self._spec(raw=True).output_dtype(self.arr.dtype), np.integer))
+        self.stats_table.set_stats(rows, unit, integer)
+        where = (f"Rectangle {rect.w:.0f} × {rect.h:.0f} px" + (f", tilted {rect.angle:.1f}°" if rect.tilted() else "")
+                 if rect is not None else "Whole frame")
+        desc = mp.describe(self._spec(raw=True), s.axes[:-2], tuple(s.shape[:-2]), idx)
+        note = where + (f" · {desc}" if desc else "")
+        if self._bin_factor() > 1:
+            note += " · unbinned pixels"
+        self.stats_note.setText(note)
+        label = msr_roi.stats_label(rows[0][1]) if rect is not None and len(rows) == 1 else ""
+        if label != self.view.roi_label:
+            self.view.roi_label = label
+            self.view.viewport().update()
+
+    def _copy_stats(self) -> None:
+        if not self._stats_rows:
+            return
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]] if self.cur_key else None
+        unit = s.units[0] if s is not None and s.units and s.units[0] else "µm"
+        QtWidgets.QApplication.clipboard().setText(msr_roi.stats_tsv(self._stats_rows, unit))
+        self.statusBar().showMessage("Copied the statistics to the clipboard", 4000)
+
+    # -- FFT ------------------------------------------------------------------------------------------------
+
+    def toggle_fft(self, on: bool) -> None:
+        """Tools ▸ FFT: the power spectrum window, following the 2D frame."""
+        if on:
+            if self.fft_window is None:
+                import msr_fft
+                win = msr_fft.FFTWindow(self.qsettings)
+                win.closed.connect(self._fft_closed)
+                win.stepRequested.connect(self.frames.step)
+                win.unbinnedChanged.connect(lambda _: self._fft_feed())
+                self.fft_window = win
+            self.fft_window.show()
+            self.fft_window.raise_()
+            self._fft_feed()
+        elif self.fft_window is not None:
+            win, self.fft_window = self.fft_window, None
+            win.close()
+        self._update_actions()
+
+    def _fft_closed(self) -> None:
+        self.fft_window = None
+        with QtCore.QSignalBlocker(self.a_fft):
+            self.a_fft.setChecked(False)
+        self._update_actions()
+
+    def _fft_feed(self) -> None:
+        """The FFT window gets the 2D frame of the current channel as shown (or its unbinned pixels), cut to the
+        crop rectangle; it computes the newest frame it gets when it is free."""
+        win = self.fft_window
+        if win is None:
+            return
+        f = self._bin_factor()
+        win.set_unbinned_available(f > 1)
+        if (self.frame is None or self.cur_key is None or self.arr is None or self._volume_shown()
+                or self.center.currentWidget() is not self.viewer_page):
+            win.set_frame(None, (None, None), "µm", "")
+            return
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        unbinned = f > 1 and win.unbinned()
+        win.set_guide_bin(f if unbinned else 1)
+        if unbinned:
+            frame = crop_plane(self._frame_of(self.cur_key, self.arr, self.frames.index(), raw=True), self.view.crop)
+            f = 1
+        else:
+            frame = self._cropped(self.frame)
+        px, py = s.pixel_size
+        notes = []
+        if f > 1:
+            notes.append(f"bin {f} × {f}")
+        elif unbinned:
+            notes.append("unbinned pixels")
+        if self.view.crop is not None:
+            notes.append("crop rectangle" + (" (straightened)" if self.view.crop.tilted() else ""))
+        desc = mp.describe(self._spec(raw=True), s.axes[:-2], tuple(s.shape[:-2]), self.frames.index())
+        if desc:
+            notes.append(desc)
+        unit = s.units[0] if s.units and s.units[0] else "µm"
+        title = f"{_stack_label(self.cur_key[1], s)} — {os.path.basename(self.files[self.cur_key[0]].path)}"
+        win.set_frame(frame, (px * f if px else None, py * f if py else None), unit, title, " · ".join(notes))
+
+    # -- orthogonal views ----------------------------------------------------------------------------------
+
+    def toggle_ortho(self, on: bool) -> None:
+        """View ▸ Orthogonal views: XZ below and YZ beside the image at the crosshair (XT / YT without Z)."""
+        if on and self.ortho is None:
+            import msr_ortho
+            vl = self.viewer_page.layout()
+            i = vl.indexOf(self.view_stack)
+            vl.removeWidget(self.view_stack)
+            self.ortho = msr_ortho.OrthoViews(self.view_stack)
+            vl.insertWidget(i, self.ortho, 1)
+            self.ortho.set_settings(self.qsettings)
+            self.ortho.set_renderer(self._render_slices)
+            self.ortho.picked.connect(self._ortho_picked)
+            self.ortho.hovered.connect(self._ortho_hovered)
+            self.ortho.failed.connect(self._ortho_failed)
+            self.ortho.follow(self.view)
+            for w in [self.ortho] + self.ortho.findChildren(QtWidgets.QWidget):
+                w.setAcceptDrops(False)
+        if self.ortho is None:
+            return
+        self.ortho.set_active(on)
+        if on:
+            w, h = self.view.image_size()
+            if self._ortho_pos is None or not (0 <= self._ortho_pos[0] < w and 0 <= self._ortho_pos[1] < h):
+                self._ortho_pos = (w / 2.0, h / 2.0)
+            self._request_ortho(force=True)
+        else:
+            self.view.set_crosshair(None)
+        self._update_actions()
+
+    def _ortho_depth(self) -> tuple | None:
+        """(depth axis index, its letter) of the current stack for the orthogonal views, or None."""
+        import msr_ortho
+        if self.cur_key is None or self.cur_key[0] not in self.files:
+            return None
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        axis = msr_ortho.depth_axis(s.axes[:-2], tuple(s.shape[:-2]))
+        return None if axis is None else (axis, s.axes[axis])
+
+    def _request_ortho(self, force: bool = False) -> None:
+        """New slices for the orthogonal views: the crosshair, the other sliders or the processing changed."""
+        if self.ortho is None or not self.a_ortho.isChecked():
+            return
+        depth = self._ortho_depth()
+        showing = (depth is not None and self.arr is not None and not self._volume_shown()
+                   and self.center.currentWidget() is self.viewer_page)
+        if not showing or self._ortho_pos is None:
+            self.view.set_crosshair(None)
+            self._ortho_key = None
+            self.ortho.clear()
+            return
+        axis, letter = depth
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        h, w = s.shape[-2:]
+        if not (0 <= self._ortho_pos[0] < w and 0 <= self._ortho_pos[1] < h):   # a smaller stack than before
+            self._ortho_pos = (w / 2.0, h / 2.0)
+        self._ortho_axis = axis
+        idx = self.frames.index()
+        x, y = self._ortho_pos
+        members = [k for k in self._composite_members() if self.comp_on.get(k, True)] or [self.cur_key]
+        jobs = [(self._member_array(k), idx, axis, x, y, self._spec(k)) for k in members]
+        key = (tuple(members), tuple(v for i, v in enumerate(idx) if i != axis), int(x), int(y), self._spec(),
+               self._layout_versions.get(id(getattr(s, "mosaic", None)), 0))
+        self.view.set_crosshair((x, y))
+        if not force and key == getattr(self, "_ortho_key", None):
+            self.ortho.set_position(x, y, idx[axis])
+            self.ortho.rerender()     # levels, LUT, gamma or colours may have changed (cheap: two slices)
+            return
+        self._ortho_key = key
+        px = s.pixel_size[0]
+        step = s.step(letter)
+        aspect = step / px if letter == "Z" and step and px else None
+        unit = ((s.axis_info(letter) or {}).get("unit") or ("µm" if letter == "Z" else "s"))
+        self._ortho_members = members
+        self.ortho.request(jobs, aspect, self._bin_factor(), (x, y, idx[axis]),
+                           {"axis": letter, "unit": unit, "step": step or 0, "n": s.shape[axis]})
+
+    def _ortho_frame_rendered(self) -> None:
+        """After a 2D frame: the slices follow when another slider than the depth axis moved (or what they show
+        changed), else only their crosshair lines move."""
+        if self.ortho is not None and self.a_ortho.isChecked():
+            self._request_ortho()
+
+    def _render_slices(self, frames: list) -> QtGui.QImage:
+        """Orthogonal slices (one per channel of the composite, else of the current stack) -> image, with the
+        levels, LUT, gamma and colours of the 2D view."""
+        members = getattr(self, "_ortho_members", None) or [self.cur_key]
+        axis = getattr(self, "_ortho_axis", None)
+
+        def levels(k: tuple, frame: np.ndarray) -> tuple[float, float]:
+            # the slices are never projected over their own axis: a sum's gain or SD levels of it do not apply
+            spec = self._spec(k)
+            sliced = spec.without_axis(axis) if axis is not None else spec
+            if (axis is not None and spec.projection_on(axis) is not None
+                    and any(p.mode == "sd" for p in sliced.projections)):
+                # an SD over another axis, of single planes here but of projections in the view: another quantity
+                import msr_ortho
+                return msr_ortho.auto_range(frame)
+            return self._levels_for(k, sliced)
+
+        if len(frames) > 1:
+            layers, mappers = [], []
+            all_members = self._composite_members() or members
+            cols = self._member_colors(all_members)   # once, not once per channel
+            for i, (k, fr) in enumerate(zip(members, frames)):
+                st = self._member_state(k)
+                # the slices may come from a composite that changed since (computed in another thread)
+                c = cols.get(k) or self.comp_colors.get(k) or QtGui.QColor(COMPOSITE_COLORS[i % len(COMPOSITE_COLORS)])
+                layers.append((fr,) + levels(k, fr) + (c.getRgb()[:3], st.gamma))
+                mappers.append(IntensityMapper())
+            return rgb_to_qimage(composite_rgb(layers, mappers))
+        st = self._member_state(members[0])
+        lo, hi = levels(members[0], frames[0])
+        return numpy_to_qimage(IntensityMapper().map(frames[0], lo, hi, st.gamma), COLOR_TABLES[st.lut])
+
+    def _ortho_clicked(self, x: float, y: float) -> None:
+        """A click in the 2D image moves the crosshair of the orthogonal views."""
+        if self.ortho is None or not self.a_ortho.isChecked():
+            return
+        w, h = self.view.image_size()
+        self._ortho_pos = (min(max(x, 0.0), w - 1e-3), min(max(y, 0.0), h - 1e-3))
+        self._request_ortho()
+
+    def _ortho_picked(self, x: float, y: float, k: int) -> None:
+        """A click in a slice: the crosshair there, and the depth slider to its plane."""
+        if self._ortho_pos is None:
+            return
+        ox, oy = self._ortho_pos
+        self._ortho_pos = (ox if math.isnan(x) else x, oy if math.isnan(y) else y)
+        depth = self._ortho_depth()
+        if depth is not None and k >= 0:
+            r = self.frames.row_index(depth[1])
+            if r is not None and self.frames.rows[r]["slider"].isEnabled():
+                self.frames.rows[r]["slider"].setValue(int(k))   # renders, and requests the slices
+        self._request_ortho()
+
+    def _ortho_failed(self, message: str) -> None:
+        """A slice load failed: say so, and try again with the next frame or crosshair move."""
+        self._ortho_key = None
+        self.statusBar().showMessage(f"Orthogonal views: {message}", 8000)
+
+    def _ortho_hovered(self, x: float, y: float, k: int) -> None:
+        depth = self._ortho_depth()
+        if depth is None:
+            return
+        parts = []
+        if not math.isnan(x):
+            parts.append(f"x {int(x)}")
+        if not math.isnan(y):
+            parts.append(f"y {int(y)}")
+        if k >= 0:
+            parts.append(f"{depth[1]} {k + 1}")
+        self.pixel_label.setText("   ".join(parts))
+
+    # -- intensity over T / Z -------------------------------------------------------------------------------
+
+    def open_trace(self, letter: str | None = None) -> None:
+        """Intensity over T (or Z) of the measure rectangle, or the whole frame, in a window of its own."""
+        if self.cur_key is None or self.arr is None or self.center.currentWidget() is not self.viewer_page:
+            return
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        axes, shape = s.axes[:-2], tuple(s.shape[:-2])
+        usable = [a for a in ("T", "Z") if a in axes and shape[axes.index(a)] > 1]
+        if letter is None or letter not in usable:
+            letter = usable[0] if usable else None
+        if letter is None:
+            self.statusBar().showMessage("The stack has no T frames or Z planes to plot over", 5000)
+            return
+        if self.trace_window is None:
+            try:
+                win = msr_roi.TraceWindow(self.qsettings)
+            except ImportError as exc:
+                QtWidgets.QMessageBox.warning(self, APP_NAME, "The intensity plot needs pyqtgraph:\n\n"
+                                              f"    pip install pyqtgraph\n\n({exc})")
+                return
+            win.seekRequested.connect(self._trace_seek)
+            win.closed.connect(self._trace_closed)
+            self.trace_window = win
+        self._trace_letter = self._trace_wanted = letter
+        self._trace_key = None
+        self._request_trace()
+        self.trace_window.show()
+        self.trace_window.raise_()
+        self.trace_window.activateWindow()
+
+    def _trace_closed(self) -> None:
+        self.trace_window = None
+        self._trace_key = None
+
+    def _request_trace(self) -> None:
+        """(Re)compute the intensity plot when what it shows changed: stack, channels, rectangle, the other
+        sliders, projections."""
+        win = self.trace_window
+        if win is None or self.cur_key is None or self.arr is None or self.cur_key[0] not in self.files:
+            return
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        axes, shape = s.axes[:-2], tuple(s.shape[:-2])
+        usable = [a for a in ("T", "Z") if a in axes and shape[axes.index(a)] > 1]
+        if not usable:
+            return
+        self._trace_letter = self._trace_wanted if self._trace_wanted in usable else usable[0]
+        axis = axes.index(self._trace_letter)
+        n = shape[axis]
+        idx = self.frames.index()
+        rest = tuple(v for i, v in enumerate(idx) if i != axis)
+        members = self._measured_members()
+        rect = self.view.roi
+        spec = self._spec(raw=True).without_axis(axis)
+        cols = self._member_colors(members) if len(members) > 1 else {}   # once, not once per channel
+        key = (tuple(members), rest, rect, spec, self._trace_letter, tuple(c.name() for c in cols.values()))
+        if key == self._trace_key:
+            win.set_current(idx[axis])
+            return
+        self._trace_key = key
+        if self._trace_letter == "T":
+            ts = mv.frame_times(s, "T", n)
+            x, label = ((np.asarray(ts, float) - float(ts[0]), "t (s)") if ts is not None
+                        else (np.arange(1, n + 1, dtype=float), "frame"))
+        else:
+            dz = s.step("Z")
+            unit = (s.axis_info("Z") or {}).get("unit") or "µm"
+            x, label = ((np.arange(n, dtype=float) * dz, f"z ({unit})") if dz
+                        else (np.arange(1, n + 1, dtype=float), "plane"))
+        jobs = []
+        for k in members:
+            color = cols[k].name() if len(members) > 1 else "#e8e8e8"
+            jobs.append({"name": self._member_name(k), "color": color, "arr": self._member_array(k), "idx": idx,
+                         "axis": axis, "rect": rect, "spec": spec})
+        msr = self.files[self.cur_key[0]]
+        where = (f"rectangle {rect.w:.0f} × {rect.h:.0f} px at ({rect.cx:.1f}, {rect.cy:.1f})"
+                 + (f", tilt {rect.angle:.1f}°" if rect.tilted() else "") if rect is not None else "whole frame")
+        title = f"{os.path.basename(msr.path)} · {_stack_label(self.cur_key[1], s)} · {where}"
+        desc = mp.describe(spec, axes, shape, idx)
+        meta = [f"file: {msr.path}", f"stack: {_stack_label(self.cur_key[1], s)}", f"region: {where}"]
+        every = {p.axis for p in spec.projections if p.window <= 0}    # projected over all planes: no index
+        others = [f"{a} {v + 1}" for i, (a, v) in enumerate(zip(axes, idx)) if i != axis and i not in every]
+        if others:
+            meta.append("at " + ", ".join(others))
+        if desc:
+            meta.append(f"frames: {desc}")
+        self._trace_file = self.cur_key[0]
+        win.request(jobs, x, label, title, meta=meta)
+        win.set_current(idx[axis])
+
+    def _trace_seek(self, i: int) -> None:
+        """A click in the intensity plot: the slider of its axis to that frame."""
+        r = self.frames.row_index(self._trace_letter)
+        if r is not None and self.frames.rows[r]["slider"].isEnabled():
+            self.frames.rows[r]["slider"].setValue(int(i))
 
     # -- 2D crop rectangle ---------------------------------------------------------------
 
@@ -2278,6 +3475,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self.crop2d_undo.setEnabled(bool(self.view.crop_history))
         self.crop2d_untilt.setEnabled(rect is not None and rect.tilted())
         self.crop2d_reset.setEnabled(rect is not None)
+        if getattr(self, "roi_from_crop", None) is not None:
+            self.roi_from_crop.setEnabled(rect is not None)
         self._sync_crop_action()
 
     def _sync_crop_action(self) -> None:
@@ -2302,7 +3501,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._crop_2d_to_widgets()
 
     def _cropped(self, frame: np.ndarray) -> np.ndarray:
-        return crop_plane(frame, self.view.crop)
+        """*frame* (a 2D frame of the current stack as shown, binned or not) cut to the crop rectangle."""
+        crop = self.view.crop
+        if crop is None or self.arr is None:
+            return crop_plane(frame, crop)
+        h, w = self.arr.shape[-2:]
+        f = mp.effective_bin(self._bin, h, w) if frame.shape[-2:] != (h, w) else 1
+        return crop_binned(frame, crop, f, w, h)
 
     def _auto_contrast(self) -> None:
         if self.frame is None or self.cur_key is None:
@@ -2316,29 +3521,44 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.frame is None or self.cur_key is None:
             return
         ix, iy = int(math.floor(x)), int(math.floor(y))
-        h, w = self.frame.shape
-        if not (0 <= ix < w and 0 <= iy < h):
-            self.pixel_label.setText("")
+        h, w = self.arr.shape[-2:] if self.arr is not None else self.frame.shape
+        f = self._bin_factor()
+        bx, by = ix // f, iy // f      # the pixel of the (binned) frame under the cursor
+        if not (0 <= ix < w and 0 <= iy < h and by < self.frame.shape[0] and bx < self.frame.shape[1]):
+            self.pixel_label.setText("")   # outside, or in the rows and columns binning leaves out
             return
         s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
-        v = self.frame[iy, ix]
-        text = f"x {ix}   y {iy}"
+        v = self.frame[by, bx]
         px, py = s.pixel_size
+        if f > 1:
+            text = f"x {bx * f}–{bx * f + f - 1}   y {by * f}–{by * f + f - 1}"
+            cx, cy = (bx + 0.5) * f, (by + 0.5) * f
+        else:
+            text = f"x {ix}   y {iy}"
+            cx, cy = ix + 0.5, iy + 0.5
         if px and py:
-            text += f"   ({(ix + 0.5) * px:.2f}, {(iy + 0.5) * py:.2f} µm)"
+            text += f"   ({cx * px:.2f}, {cy * py:.2f} µm)"
         members = self._composite_members()
+        idx = self.frames.index()
         if members:  # every channel of the composite
-            stacks, idx, parts = self.files[self.cur_key[0]].stacks, self.frames.index(), []
+            stacks, parts = self.files[self.cur_key[0]].stacks, []
             for k in members:
                 if self.comp_on.get(k, True):
                     arr = self._member_array(k)
-                    c = (self._frame_of(k, arr, idx)[iy, ix] if self._projected(k, arr, idx) is not None
+                    c = (self._frame_of(k, arr, idx)[by, bx] if self._projected(k, arr, idx)
                          else arr[idx + (iy, ix)])
                     name = stacks[k[1]].channel_id.split(":")[0] or stacks[k[1]].source
                     parts.append(f"{name} {c:.5g}" if isinstance(c, np.floating) else f"{name} {c}")
             text += "   " + "  ·  ".join(parts)
         else:
             text += f"   value {v:.5g}" if isinstance(v, np.floating) else f"   value {v}"
+        if f > 1:   # what a value of the frame is: the bin, and the pixel of the stack under the cursor
+            text += f"  ({f} × {f} {self._bin_mode}"
+            if not members:
+                raw = self._frame_of(self.cur_key, self.arr, idx, raw=True)[iy, ix]
+                text += f"; pixel {raw:.5g})" if isinstance(raw, np.floating) else f"; pixel {raw})"
+            else:
+                text += ")"
         if isinstance(self.arr, mm.MosaicArray):
             tiles = self.arr.coverage(iy, ix, self.frames.index())
             m = self.arr.mosaic
@@ -2369,15 +3589,51 @@ class MainWindow(QtWidgets.QMainWindow):
     # -- composite --------------------------------------------------------------------
 
     def _composite_candidates(self) -> list[tuple]:
-        """(file, stack) keys that can be merged with the current stack: same file, axes and shape (TIFF and other
-        formats: also the same image series, as the series of a file are separate acquisitions)."""
+        """(file, stack) keys that can be merged with the current stack: same file, axes and shape; of a mosaic
+        tile only the channels of the same tile, not the other tiles; of TIFF and other formats only the stacks of
+        the same acquisition (the series of a file are separate acquisitions)."""
         if self.cur_key is None or self.cur_key[0] not in self.files:
             return []
         key, pos = self.cur_key
         stacks = self.files[key].stacks
         s = stacks[pos]
-        return [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
-                and _acquisition(t) == _acquisition(s)]
+        tile = _tile_key(s)
+        left_out = self._mosaics_placed_otherwise()
+        cands = [(key, i) for i, t in enumerate(stacks) if t.axes == s.axes and t.shape == s.shape
+                 and _tile_key(t) == tile and not (isinstance(t, mm.MosaicStack) and t.mosaic in left_out)
+                 and _acquisition(t) == _acquisition(s)]
+        # one channel stays ticked, also in a group made anew (another channel stitched or placed otherwise, the
+        # ticked ones left out): else 2D would show nothing while 3D and Save fall back to the stack shown.  The
+        # channel shown stands in, alone; when a channel the user ticked is in the group again, the user's choice
+        # comes back
+        if len(cands) > 1:
+            on = [k for k in cands if self.comp_on.get(k, True)]
+            if any(k not in self._comp_stand_in for k in on):   # a channel the user ticked is in the group
+                for k in on:
+                    if k in self._comp_stand_in:
+                        self.comp_on[k] = False
+                        self._comp_stand_in.discard(k)
+            else:   # none ticked, or only stand-ins: the channel shown stands in
+                for k in on:
+                    if k != self.cur_key:
+                        self.comp_on[k] = False
+                        self._comp_stand_in.discard(k)
+                self.comp_on[self.cur_key] = True
+                self._comp_stand_in.add(self.cur_key)
+        return cands
+
+    def _mosaics_placed_otherwise(self) -> list:
+        """The other channels of the mosaic shown (same tiles) whose tiles are placed otherwise (one stitched, the
+        other not, or stitched apart): their fused images do not line up, so Composite leaves them out, also when
+        their sizes happen to match."""
+        if self.cur_key is None or self.cur_key[0] not in self.files:
+            return []
+        key, pos = self.cur_key
+        s = self.files[key].stacks[pos]
+        if not isinstance(s, mm.MosaicStack):
+            return []
+        m = s.mosaic
+        return [o for o in self.mosaics.get(key, []) if o is not m and o.same_grid(m) and not o.same_placement(m)]
 
     def _composite_members(self) -> list[tuple]:
         """The merged stacks while Composite is on and there is more than one, else []."""
@@ -2389,27 +3645,136 @@ class MainWindow(QtWidgets.QMainWindow):
     def _member_array(self, k: tuple) -> np.ndarray:
         if k == self.cur_key and self.arr is not None:
             return self.arr
-        if k not in self._comp_arrays:
-            self._comp_arrays[k] = self.files[k[0]].stacks[k[1]].asarray()
-        return self._comp_arrays[k]
+        arr = self._comp_arrays.get(k)
+        # a fused mosaic whose layout has changed since (the Mosaic tab copies a layout to several channels first and
+        # tells the viewer then, one by one): planned anew, else its old size breaks the composite
+        if arr is None or (isinstance(arr, mm.MosaicArray) and arr.version != arr.mosaic.version):
+            arr = self._comp_arrays[k] = self.files[k[0]].stacks[k[1]].asarray()
+        return arr
 
     def _member_state(self, k: tuple) -> DisplayState:
+        """The display state of stack *k*, its levels scaled to the 2D frame's values (see _sync_gain)."""
         if k not in self.states:
             self.states[k] = _initial_state(self._member_array(k), self.files[k[0]].stacks[k[1]])
-        return self.states[k]
+        st = self.states[k]
+        self._sync_gain(k, st)
+        return st
+
+    def _sync_gain(self, k: tuple, st: DisplayState) -> None:
+        """A sum (sum binning, a sum projection) makes the frame's values larger than the stack's: scale the levels
+        and the histogram range by the same factor, so the image keeps its brightness when the binning or the
+        projection changes, and Min / Max read in the frame's values.  Mean, maximum and the others keep them."""
+        if k[0] not in self.files:
+            return
+        s = self.files[k[0]].stacks[k[1]]
+        spec = self._spec(k)
+        g = float(spec.gain(tuple(s.shape[:-2]), *s.shape[-2:]))
+        if g <= 0 or st.gain <= 0:
+            return
+        r = g / st.gain
+        want_sd = any(p.mode == "sd" for p in spec.projections)
+        if want_sd != st.sd:
+            # a standard deviation is another quantity than the values: each kind keeps its own levels (per
+            # stack); the first SD frame gets levels from itself
+            mine = None if st.sd and st.needs_auto else (st.lo / st.gain, st.hi / st.gain)   # SD never shown: none
+            other, st.other, st.sd = st.other, mine, want_sd
+            if other is not None:
+                st.lo, st.hi, st.needs_auto = other[0] * g, other[1] * g, False
+            else:
+                st.lo, st.hi, st.needs_auto = st.lo * r, st.hi * r, want_sd
+        elif r != 1:
+            st.lo, st.hi = st.lo * r, st.hi * r
+        if r == 1:
+            return
+        st.x0 = st.x0 * r
+        # an integer histogram range keeps its 2^k - 1 form (4095 -> 16383 for a 2 x 2 sum, and back)
+        integer = np.issubdtype(self._member_array(k).dtype, np.integer)
+        st.x1 = (st.x1 + 1.0) * r - 1.0 if integer and st.x0 == 0 else st.x1 * r
+        st.auto = tuple(v * r for v in st.auto)
+        if st.imspector is not None:
+            st.imspector = tuple(v * r for v in st.imspector)
+        st.gain = g
+
+    @staticmethod
+    def _raw_levels(st: DisplayState) -> tuple[float, float]:
+        """Min / Max of a display state for the stack's values (the 3D view shows them), also while a standard
+        deviation projection has levels of its own."""
+        if st.sd:
+            return st.other if st.other is not None else (st.auto[0] / st.gain, st.auto[1] / st.gain)
+        return st.lo / st.gain, st.hi / st.gain
+
+    def _levels_for(self, k: tuple, spec: mp.FrameSpec) -> tuple[float, float]:
+        """Min / Max of stack *k* for frames made with *spec* instead of the view's (a video that animates a
+        projected axis, the orthogonal slices): the view's levels, scaled to that spec's sums and of its kind
+        (values or standard deviation)."""
+        st = self._member_state(k)
+        s = self.files[k[0]].stacks[k[1]]
+        g = float(spec.gain(tuple(s.shape[:-2]), *s.shape[-2:]))
+        want_sd = any(p.mode == "sd" for p in spec.projections)
+        if want_sd == st.sd:
+            raw = (st.lo / st.gain, st.hi / st.gain)
+        elif not want_sd:
+            raw = self._raw_levels(st)
+        else:
+            raw = st.other if st.other is not None else (st.lo / st.gain, st.hi / st.gain)
+        return raw[0] * g, raw[1] * g
+
+    def _auto_if_needed(self, st: DisplayState, frame: np.ndarray) -> bool:
+        """Levels from *frame* when the state waits for them (the first standard deviation frame)."""
+        if not st.needs_auto or frame is None or not frame.size:
+            return False
+        step = max(1, int(math.sqrt(frame.size / 1_000_000)))
+        sample = frame[::step, ::step]
+        if sample.dtype.kind == "f":
+            sample = sample[np.isfinite(sample)]
+        if sample.size:
+            st.lo, st.hi = _percentiles(sample)
+        st.needs_auto = False
+        return True
 
     def _member_color(self, k: tuple, members: list[tuple]) -> QtGui.QColor:
-        if k not in self.comp_colors:
-            self.comp_colors[k] = QtGui.QColor(COMPOSITE_COLORS[members.index(k) % len(COMPOSITE_COLORS)])
-        return self.comp_colors[k]
+        """The colour of channel *k* in the composite: by its place among *members* at first, and not one that
+        another member has while one is free (a channel that joins again after being placed otherwise or left out
+        takes a free colour; a colour the user picked stays)."""
+        return self._member_colors(members)[k]
+
+    def _member_colors(self, members: list[tuple]) -> dict[tuple, QtGui.QColor]:
+        """The colours of all *members* (see _member_color), without asking each member for those before it again
+        (that took 2**n steps: 1.2 s per frame for 20 channels of one size).  Three passes: the colours the user
+        picked stay; then the members of the composite shown last keep theirs, then the others theirs, where still
+        free (a channel that joins does not push the shown ones to other colours); a new or clashing member gets the
+        colour of its place, or the first free one (a first composite: red, green, blue, ... as before)."""
+        picked, stored = self._comp_picked, self.comp_colors
+        out = {m: stored[m] for m in members if m in picked and m in stored}
+        taken = {c.name() for c in out.values()}
+        last = getattr(self, "_comp_last", frozenset())
+        for m in sorted(members, key=lambda m: m not in last):    # stable: in their order within each part
+            c = stored.get(m)
+            if m not in out and c is not None and c.name() not in taken:
+                out[m] = c
+                taken.add(c.name())
+        for i, m in enumerate(members):
+            if m not in out:
+                pref = COMPOSITE_COLORS[i % len(COMPOSITE_COLORS)]
+                if QtGui.QColor(pref).name() in taken:   # more members than colours: the place's colour again
+                    pref = next((x for x in COMPOSITE_COLORS if QtGui.QColor(x).name() not in taken), pref)
+                out[m] = stored[m] = QtGui.QColor(pref)
+                taken.add(out[m].name())
+        self._comp_last = frozenset(members)
+        return out
 
     def _composite_layers(self, members: list[tuple], idx: tuple) -> tuple[list, list]:
         layers, mappers = [], []
+        cols = self._member_colors(members) if members else {}
         for k in members:
             if self.comp_on.get(k, True):
                 arr, st = self._member_array(k), self._member_state(k)
-                layers.append((self._frame_of(k, arr, idx), st.lo, st.hi,
-                               self._member_color(k, members).getRgb()[:3]))
+                frame = self._frame_of(k, arr, idx)
+                if self._auto_if_needed(st, frame):
+                    self.composite.set_levels(k[1], st.lo, st.hi)
+                    if k == self.cur_key:
+                        self.display.set_state(st, self._frame_integer())
+                layers.append((frame, st.lo, st.hi, cols[k].getRgb()[:3], st.gamma))
                 mappers.append(self._comp_mappers.setdefault(k, IntensityMapper()))
         return layers, mappers
 
@@ -2418,6 +3783,7 @@ class MainWindow(QtWidgets.QMainWindow):
         return rgb if rgb is not None else np.zeros(self.frame.shape + (3,), dtype=np.uint8)
 
     def _update_composite_panel(self) -> None:
+        self._composite_mosaic_note()
         members = self._composite_members() if self.center.currentWidget() is self.viewer_page else []
         self.composite.setVisible(bool(members))
         self.display.lut.setEnabled(not members)
@@ -2426,11 +3792,42 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         stacks = self.files[self.cur_key[0]].stacks
         rows = []
+        cols = self._member_colors(members)
         for k in members:
             st = self._member_state(k)
-            rows.append({"pos": k[1], "name": _stack_label(k[1], stacks[k[1]]), "color": self._member_color(k, members),
+            rows.append({"pos": k[1], "name": _stack_label(k[1], stacks[k[1]]), "color": cols[k],
                          "on": self.comp_on.get(k, True), "lo": st.lo, "hi": st.hi})
         self.composite.set_channels(rows, self.cur_key[1])
+
+    def _placement_text(self) -> str:
+        """Why Composite leaves out other channels of the mosaic shown, and the way to place them alike (copying
+        the stitching, never undoing it); '' when none is left out."""
+        left = self._mosaics_placed_otherwise()
+        if not left:
+            return ""
+        m = self.files[self.cur_key[0]].stacks[self.cur_key[1]].mosaic
+        name = m.channel or m.detector
+        names = ", ".join(o.channel or o.detector for o in left)
+        what = "channels" if _mosaic_channels([m] + left) else "mosaics"
+        default = tuple(m.orientation) == tuple(mm.DEFAULT_ORIENTATION)
+        # a layout of its own (stitching, an orientation set) that "Apply to all" would undo: take it instead
+        own = next((o for o in left if o.layout == "aligned" or (default and tuple(o.orientation) != tuple(m.orientation))),
+                   None)
+        how = (f"Mosaic tab ▸ Place {name} like {own.channel or own.detector}"
+               if own is not None and m.layout != "aligned" else f"Mosaic tab ▸ Apply to all {what}")
+        return (f"Composite leaves out {names}: placed otherwise than {name} ({m.placement_difference(left[0])}). "
+                f"{how} places them alike.")
+
+    def _composite_mosaic_note(self) -> None:
+        """Composite on a mosaic whose other channels are placed otherwise: the status bar says why they are not
+        merged and where to make them alike (once per state; cleared when they are alike again)."""
+        note = self._placement_text() if self.a_composite.isChecked() else ""
+        current = self.statusBar().currentMessage()
+        if note and note != getattr(self, "_comp_mosaic_note", ""):
+            self.statusBar().showMessage(note, 20000)
+        elif not note and current and current == getattr(self, "_comp_mosaic_note", ""):
+            self.statusBar().clearMessage()
+        self._comp_mosaic_note = note
 
     def _toggle_composite(self, on: bool) -> None:
         if (on and self._composite_members() and self.tabs.currentWidget() is not self.psf
@@ -2458,6 +3855,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._sync_composite_menu()
             self.statusBar().showMessage("At least one channel stays in the composite", 4000)
             return
+        self._comp_stand_in -= set(cands)   # the user picks: what is ticked now is the user's choice
         self.comp_on[k] = on
         self._sync_composite_menu()
         if not self.a_composite.isChecked():
@@ -2466,10 +3864,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_composite_panel()
         self._render_frame(histogram=False)
         self._update_volume()
+        self._update_actions()   # Save TIFF says how many channels it writes
 
     def _all_composite_channels(self) -> None:
         for k in self._composite_candidates():
             self.comp_on[k] = True
+            self._comp_stand_in.discard(k)
+        QtCore.QTimer.singleShot(0, self._update_actions)   # Save TIFF says how many channels it writes
         self._sync_composite_menu()
         if not self.a_composite.isChecked():
             self.a_composite.setChecked(True)
@@ -2490,9 +3891,10 @@ class MainWindow(QtWidgets.QMainWindow):
         head = menu.addAction("Channels in the composite (2D and 3D)")
         head.setEnabled(False)
         stacks = self.files[self.cur_key[0]].stacks
+        cols = self._member_colors(cands)
         for k in cands:
             s = stacks[k[1]]
-            a = _check_action(menu, _stack_label(k[1], s), _swatch(self._member_color(k, cands), 20, 12), k)
+            a = _check_action(menu, _stack_label(k[1], s), _swatch(cols[k], 20, 12), k)
             box = a.property("box")
             box.setToolTip(_stack_tooltip(s))
             box.toggled.connect(lambda on, k=k: self._set_composite_channel(k, on))
@@ -2505,6 +3907,7 @@ class MainWindow(QtWidgets.QMainWindow):
         """Tick marks of the composite channels menu as in comp_on; the only ticked channel cannot be unticked."""
         cands = self._composite_candidates()
         ticked = [k for k in cands if self.comp_on.get(k, True)]
+        cols = None
         for a in self.comp_menu.actions():
             k = a.data()
             box = a.property("box")
@@ -2515,7 +3918,9 @@ class MainWindow(QtWidgets.QMainWindow):
                 box.setToolTip(_stack_tooltip(self.files[k[0]].stacks[k[1]]) if ticked != [k] else
                                "The last channel of the composite stays")
                 if k in cands:
-                    box.setIcon(_swatch(self._member_color(k, cands), 20, 12))
+                    if cols is None:
+                        cols = self._member_colors(cands)
+                    box.setIcon(_swatch(cols[k], 20, 12))
             elif k == "all":
                 a.setEnabled(len(ticked) < len(cands) or not self.a_composite.isChecked())
 
@@ -2532,6 +3937,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _composite_color(self, pos: int, color: QtGui.QColor) -> None:
         self.comp_colors[(self.cur_key[0], pos)] = color
+        self._comp_picked.add((self.cur_key[0], pos))
         self._update_composite_panel()
         self._render_frame(histogram=False)
         self._sync_volume_looks()
@@ -2540,11 +3946,11 @@ class MainWindow(QtWidgets.QMainWindow):
         idx = self.frames.index()
         for k in self._composite_members():
             arr = self._member_array(k)
-            f = np.asarray(arr[idx] if idx else arr)
+            f = self._frame_of(k, arr, idx)     # the frame as shown (projection, binning)
             step = max(1, int(math.sqrt(f.size / 1_000_000)))
             st = self._member_state(k)
             st.lo, st.hi = _percentiles(f[::step, ::step])
-        self.display.set_state(self.states[self.cur_key], np.issubdtype(self.arr.dtype, np.integer))
+        self.display.set_state(self._member_state(self.cur_key), self._frame_integer())
         self._update_composite_panel()
         self._render_frame(histogram=False)
         self._sync_volume_levels()
@@ -2565,7 +3971,8 @@ class MainWindow(QtWidgets.QMainWindow):
             i = self.tabs.insertTab(1, self.mosaic_scroll, "Mosaic")
         if self.mosaic_panel.mosaic is not mosaic:
             self.mosaic_panel.set_mosaic(mosaic, self.mosaics.get(key, []), self.frames.index)
-            first = True
+        # to the front when the tab appears, not when another mosaic is picked while it is there (e.g. the other
+        # channel in the Display tab's channel table: the tab stays where the user is)
         if first and self.tabs.currentWidget() is not self.psf:
             self.tabs.setCurrentWidget(self.mosaic_scroll)
 
@@ -2582,7 +3989,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if pos is not None:
             thumb = _thumbnail(mosaic.stack)
             self.thumbs[key][pos] = thumb
-            item = self.file_items[key].child(pos)
+            item = self.stack_items[key][pos]
             item.setIcon(0, QtGui.QIcon(thumb))
             item.setText(0, f"{_stack_label(pos, mosaic.stack)}\n{_shape_text(mosaic.stack)}"
                          + (f"  ·  {mosaic.stack.time}" if mosaic.stack.time else ""))
@@ -2600,6 +4007,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._sync_z_row()
             self._update_composite_panel()
             self._render_frame(new_stack=True)
+            self._update_bin_info()       # stitching changes the mosaic's size
             self._update_outlines()
             self.info.show_sections(self._stack_sections(self.files[key], mosaic.stack, pos))
         elif pos is not None and self.cur_key == (key, pos) and self.arr is not None:
@@ -2775,15 +4183,18 @@ class MainWindow(QtWidgets.QMainWindow):
         return (tuple(ident(k) for k in keys), others, effective, reverse), keys, index, factor
 
     def _volume_factors(self, s: mr.DataStack, mode: str, keys: list) -> tuple[tuple, tuple]:
-        """(downsampling of resolution *mode*, the same after load_volume's memory cap for the channels *keys*)."""
+        """(downsampling of resolution *mode*, the same after load_volume's memory cap for the channels *keys*).
+        A channel larger than the 3D texture size is drawn as bricks (msr_volume.brick_layout): only one
+        whose bricks do not fit one texture is binned for its size, and the cap counts the bricks' overlap."""
         import msr_volume
-        factor = msr_volume.stack_factors(s, mode, self.volume_view.max_texture_size())
+        max_dim = self.volume_view.max_texture_size()
+        factor = msr_volume.stack_factors(s, mode, max_dim, bricks=True)
         zi = s.axes[:-2].find("Z")
         shape = (int(s.shape[zi]), int(s.shape[-2]), int(s.shape[-1]))
         limit, why = self._volume_limit(keys)[:2]
         stacks = [self.files[k[0]].stacks[k[1]] for k in keys if k[0] in self.files] or [s]
         per_channel, total, _text = msr_volume.volume_caps(stacks, limit, why)
-        return factor, msr_volume.cap_factors(shape, factor, len(keys), per_channel, total)[0]
+        return factor, msr_volume.cap_factors(shape, factor, len(keys), per_channel, total, max_dim=max_dim)[0]
 
     def _volume_limit(self, keys: list) -> tuple[int, str, int, dict]:
         """(bytes, why, Auto's bytes, memory status) a volume of the channels *keys* may take on the graphics card.
@@ -2891,7 +4302,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._make_room(keys, key)
         thread = msr_volume_view.VolumeLoadThread(sources, index, factor=factor, key=key,
                                                   reverse_z=bool(key[3]) if len(key) > 3 else False,
-                                                  limit_bytes=limit, limit_why=why, parent=self)
+                                                  limit_bytes=limit, limit_why=why, bricks=True,
+                                                  max_dim=self.volume_view.max_texture_size(), parent=self)
         thread.progress.connect(lambda done, total, t=thread: self._volume_progress(t, done, total))
         thread.done.connect(lambda volume, t=thread: self._volume_loaded(t, volume))
         thread.failed.connect(lambda msg, t=thread: self._volume_failed(t, msg))
@@ -3029,6 +4441,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _enter_volume(self) -> None:
         """The 3D view in place of the 2D view, its tab, and the Z slider off."""
+        before = self._spec()
         if self.view_stack.currentWidget() is not self.volume_view:
             self.view_stack.setCurrentWidget(self.volume_view)
             self._sync_scalebar_action()
@@ -3040,6 +4453,11 @@ class MainWindow(QtWidgets.QMainWindow):
             if self.psf is None or self.tabs.currentWidget() is not self.psf:
                 self.tabs.setCurrentWidget(self.volume_scroll)
         self._sync_z_row()
+        self._sync_display_state()
+        if not before.plain and self.cur_key is not None and self.arr is not None:
+            self._hist_skip = 0    # the histogram now, also during playback
+            self._render_frame()   # the hidden 2D frame as the plane (PNG of the Mosaic tab, histogram, Auto)
+        self._processing_changed()
 
     def _leave_volume(self, release: bool = False) -> None:
         """Back to the 2D view without the 3D tab, loading stopped; *release* also drops the volume.
@@ -3051,7 +4469,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._animation_volume_changing("The 3D view was switched off.")   # nobody would see the frames
         self._stop_volume_loads(wait=release)
-        if self.view_stack.currentWidget() is self.volume_view:
+        shown = self.view_stack.currentWidget() is self.volume_view
+        if shown:
             self.view_stack.setCurrentWidget(self.view)
             self._sync_scalebar_action()
             self.zoom_label.show()
@@ -3064,8 +4483,12 @@ class MainWindow(QtWidgets.QMainWindow):
             if current:
                 self.tabs.setCurrentIndex(0)  # the Display tab rather than whichever tab is next
         self._sync_z_row()
-        if self._projection() and self.cur_key is not None and self.arr is not None:
-            self._render_frame(histogram=False)   # the hidden 2D view showed the plane while 3D was on
+        if shown and self.cur_key is not None and self.arr is not None and not self._spec().plain:
+            self._sync_display_state()
+            self._hist_skip = 0
+            self._render_frame()   # the hidden 2D view showed the plane while 3D was on (histogram too)
+        if shown:
+            self._processing_changed()
         volume = self.volume_view.volume
         if release or (volume is not None and volume.nbytes > KEEP_VOLUME_BYTES):
             self._drop_volume()
@@ -3097,10 +4520,10 @@ class MainWindow(QtWidgets.QMainWindow):
         on = self.volume_view.settings.show_scalebar if self._volume_shown() else self.view.show_scalebar
         self.a_scalebar.setChecked(bool(on))
 
-    def _volume_look(self, k: tuple, members: list[tuple]) -> tuple:
+    def _volume_look(self, k: tuple, members: list[tuple], cols: dict | None = None) -> tuple:
         """(colour, lut) of a 3D channel as stack *k* looks in 2D: composite colour, or its LUT."""
         if k in members:
-            c = self._member_color(k, members)
+            c = cols[k] if cols is not None else self._member_color(k, members)
             return (c.redF(), c.greenF(), c.blueF()), None
         lut = self._member_state(k).lut
         if lut in RAMP_LUTS:
@@ -3120,10 +4543,11 @@ class MainWindow(QtWidgets.QMainWindow):
         """3D settings of the volume's channels: kept per stack while its file is open, new ones from 2D."""
         import msr_volume
         members = self._composite_members()
+        cols = self._member_colors(members) if any(vc.key in members for vc in volume.channels) else None
         out = []
         for vc in volume.channels:
             k = vc.key
-            look = self._volume_look(k, members)
+            look = self._volume_look(k, members, cols)
             cs = self._vol_channels.get(k)
             if cs is None:
                 st = self._member_state(k)
@@ -3141,10 +4565,13 @@ class MainWindow(QtWidgets.QMainWindow):
         if self.volume_view is None or not self.volume_view.channels:
             return
         members = self._composite_members()
+        cols = None
         changed = False
         for cs in self.volume_view.channels:
             if cs.key is not None and cs.key[0] in self.files:
-                changed |= self._follow_look(cs, self._volume_look(cs.key, members))
+                if cols is None and cs.key in members:
+                    cols = self._member_colors(members)
+                changed |= self._follow_look(cs, self._volume_look(cs.key, members, cols))
         if changed:
             self.volume_panel.refresh()
             self.volume_view.settings_changed()
@@ -3181,7 +4608,7 @@ class MainWindow(QtWidgets.QMainWindow):
         if not 0 <= i < len(chans) or chans[i].key is None or chans[i].key[0] not in self.files:
             return
         st = self._member_state(chans[i].key)
-        chans[i].set_window(st.lo, st.hi)
+        chans[i].set_window(*self._raw_levels(st))
         chans[i].cgamma = 1.0
         self.volume_panel.refresh()
         self.volume_view.settings_changed()
@@ -3193,9 +4620,9 @@ class MainWindow(QtWidgets.QMainWindow):
         changed = False
         for cs in self.volume_view.channels:
             if cs.key is not None and cs.key[0] in self.files:
-                st = self._member_state(cs.key)
-                if (cs.cmin, cs.cmax) != (st.lo, st.hi):
-                    cs.set_window(st.lo, st.hi)
+                lo, hi = self._raw_levels(self._member_state(cs.key))
+                if (cs.cmin, cs.cmax) != (lo, hi):
+                    cs.set_window(lo, hi)
                     changed = True
         if changed:
             self.volume_panel.refresh()
@@ -3213,9 +4640,12 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         k = chans[i].key
         st = self._member_state(k)
-        st.lo, st.hi = float(lo), float(hi)
+        if st.sd:     # the value levels, kept while the 2D view shows a standard deviation
+            st.other = (float(lo), float(hi))
+        else:
+            st.lo, st.hi = float(lo) * st.gain, float(hi) * st.gain
         if k == self.cur_key and self.arr is not None:
-            self.display.set_state(st, np.issubdtype(self.arr.dtype, np.integer))
+            self.display.set_state(st, self._frame_integer())
         if self.cur_key is not None and k[0] == self.cur_key[0]:
             self.composite.set_levels(k[1], st.lo, st.hi)
         self._render_2d_later.start()
@@ -3226,7 +4656,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         states = {cs.key: self._member_state(cs.key) for cs in self.volume_view.channels
                   if cs.key is not None and cs.key[0] in self.files}
-        self.volume_panel.set_axes({k: (st.x0, st.x1) for k, st in states.items()})
+        self.volume_panel.set_axes({k: (st.x0 / st.gain, (st.x1 + 1.0) / st.gain - 1.0 if st.x0 == 0 and st.gain != 1
+                                        else st.x1 / st.gain) for k, st in states.items()})
 
     def _sync_volume_resolution(self) -> None:
         """What Auto and Full load for the volume shown, and its mode -> the 3D tab's Resolution row."""
@@ -3757,8 +5188,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_actions()
         task.start()
 
-    def _done_box(self, text: str, details: str, folder: str) -> None:
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, APP_NAME, text, parent=self)
+    def _done_box(self, text: str, details: str, folder: str, warn: bool = False) -> None:
+        icon = QtWidgets.QMessageBox.Warning if warn else QtWidgets.QMessageBox.Information
+        box = QtWidgets.QMessageBox(icon, APP_NAME, text, parent=self)
         if details:
             box.setDetailedText(details)
         open_btn = box.addButton("Open folder", QtWidgets.QMessageBox.ActionRole)
@@ -3782,50 +5214,88 @@ class MainWindow(QtWidgets.QMainWindow):
         self.qsettings.setValue("export_dir", folder)
         path, lines = msr.path, []
         out = os.path.join(folder, mr.file_stem(path) + "_tiff")
-        mosaics = []  # the fused mosaics as they are shown now (copies fixed to this layout)
-        for i, s in enumerate(msr.stacks):
-            if isinstance(s, mm.MosaicStack):
-                name = (f"M{len(mosaics) + 1:02d}_{_file_part(i, s)}_{s.mosaic.blend}"
-                        + (".tif" if imagej else ".ome.tif"))
-                mosaics.append((name, _frozen(s)))
+        # the fused mosaics as they are shown now (copies fixed to this layout); the channels of one mosaic placed
+        # alike (same tiles and placement, other detectors) go into one multi-channel file, as their tiles do
+        groups = _mosaic_export_groups(list(enumerate(msr.stacks)))
+        mosaics = [(f"M{n:02d}_{_file_part_many(g)}_{g[0][1].mosaic.blend}" + (".tif" if imagej else ".ome.tif"),
+                    [_frozen(s) for _, s in g]) for n, g in enumerate(groups, 1)]
 
         def work():
             written = mr.export(path, folder, imagej=imagej, log=lines.append, msr=msr)  # no second inflate
-            for name, s in mosaics:
-                rec = mr.export_group(msr, [s], os.path.join(out, name), imagej=imagej)
-                lines.append(f"  -> {name}  ({s.mosaic.title}, {s.meta.get('Mosaic layout')}) "
+            for name, stacks in mosaics:
+                try:   # as mr.export does for the tiles: one file that cannot be written does not stop the rest
+                    rec = mr.export_group(msr, stacks, os.path.join(out, name), imagej=imagej)
+                except (ValueError, OSError) as exc:
+                    lines.append(f"  ERROR {name}: {exc}")
+                    continue
+                titles = ", ".join(s.mosaic.title for s in stacks)
+                lines.append(f"  -> {name}  ({titles}, {stacks[0].meta.get('Mosaic layout')}) "
                              f"axes={rec['axes']} shape={'x'.join(map(str, rec['shape']))}")
                 written.append(rec)
             return written
 
         def done(written):
-            self._done_box(f"Exported {len(written)} image file(s) + metadata.json to\n{out}", "\n".join(lines), out)
+            failed = sum(line.lstrip().startswith("ERROR") for line in lines)
+            text = f"Exported {len(written)} image file(s) + metadata.json to\n{out}"
+            if failed:   # the reasons are in the details; the box must not read as a success
+                text += f"\n\n{failed} file(s) could not be written: see Show Details."
+            self._done_box(text, "\n".join(lines), out, warn=bool(failed))
 
         self._run_task(work, done, "Export")
 
+    def _saved_channels(self) -> list[tuple]:
+        """What Save TIFF writes: while Composite is on, its ticked channels (as shown: a stitched mosaic composite
+        as one multi-channel file), else the stack shown."""
+        if self.cur_key is None:
+            return []
+        stack = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        if "C" in stack.axes:   # channels of its own: no further channel axis in one file
+            return [self.cur_key]
+        members = [k for k in self._composite_members() if self.comp_on.get(k, True)]
+        return members or [self.cur_key]   # one ticked: that one, as the view shows it (also when not the current)
+
     def save_stack(self) -> None:
+        """File ▸ Save current stack (Ctrl+S), the toolbar's Save TIFF and the Mosaic tab's Save TIFF: the stack shown,
+        or the channels of the composite in one multi-channel file while Composite is on."""
         if self.cur_key is None or self.center.currentWidget() is not self.viewer_page:
             return
         msr = self.files[self.cur_key[0]]
-        pos = self.cur_key[1]
-        s = msr.stacks[pos]
+        keys = self._saved_channels()
+        stacks = [msr.stacks[p] for _, p in keys]
+        s = stacks[0]
+        # what is shown at the click, fixed now: a registration that ends while the dialog is open must not change it
+        frozen = [_frozen(t) for t in stacks]
         stem = mr.file_stem(msr.path)
-        name = f"{stem}_{_file_part(pos, s)}.ome.tif"
+        name = f"{stem}_{_file_part_many([(p, msr.stacks[p]) for _, p in keys])}.ome.tif"
         start = os.path.join(self.qsettings.value("export_dir", os.path.dirname(msr.path)), name)
-        title = "Save mosaic" if isinstance(s, mm.MosaicStack) else "Save stack"
-        path, flt = QtWidgets.QFileDialog.getSaveFileName(self, title, start,
-                                                          "OME-TIFF (*.ome.tif);;ImageJ TIFF (*.tif)")
-        if not path:
-            return
-        imagej = flt.startswith("ImageJ")
-        base = re.sub(r"(\.ome)?\.tiff?$", "", path, flags=re.I)
-        path = base + (".tif" if imagej else ".ome.tif")
+        title = (f"Save composite ({len(stacks)} channels)" if len(stacks) > 1 else
+                 "Save mosaic" if isinstance(s, mm.MosaicStack) else "Save stack")
+        filters, flt = "OME-TIFF (*.ome.tif);;ImageJ TIFF (*.tif)", ""
+        while True:
+            path, flt = QtWidgets.QFileDialog.getSaveFileName(self, title, start, filters, flt)
+            if not path:
+                return
+            imagej = flt.startswith("ImageJ")
+            chosen = path   # the name the dialog checked for overwriting
+            path = re.sub(r"(\.ome)?\.tiff?$", "", path, flags=re.I) + (".tif" if imagej else ".ome.tif")
+            fs, fs_chosen = mr._fs_path(path), mr._fs_path(chosen)
+            if not os.path.exists(fs) or (os.path.exists(fs_chosen) and os.path.samefile(fs, fs_chosen)):
+                break
+            # the extension that goes with the type names another file than the one the dialog asked about
+            if QtWidgets.QMessageBox.warning(
+                    self, title, f"{os.path.basename(path)} already exists.\nDo you want to replace it?",
+                    QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No,
+                    QtWidgets.QMessageBox.No) == QtWidgets.QMessageBox.Yes:
+                break
+            start = path   # No: back to the dialog, at that name, as the dialog's own question does
         self.qsettings.setValue("export_dir", os.path.dirname(path))
-        frozen = _frozen(s)
-        self._run_task(lambda: mr.export_group(msr, [frozen], path, imagej=imagej),
-                       lambda rec: self._done_box(f"Saved {os.path.basename(path)}\naxes {rec['axes']}, "
-                                                  f"shape {' × '.join(map(str, rec['shape']))}", "",
-                                                  os.path.dirname(path)), "Saving")
+        names = ", ".join(_stack_label(p, msr.stacks[p]) for _, p in keys)
+        self._run_task(lambda: mr.export_group(msr, frozen, path, imagej=imagej),
+                       lambda rec: self._done_box(
+                           f"Saved {os.path.basename(path)}\n"
+                           + (f"{len(frozen)} channels: {names}\n" if len(frozen) > 1 else "")
+                           + f"axes {rec['axes']}, shape {' × '.join(map(str, rec['shape']))}", "",
+                           os.path.dirname(path)), "Saving")
 
     def save_png(self) -> None:
         """Save view as PNG: the 3D view while it is shown, else the 2D frame."""
@@ -3834,26 +5304,94 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._save_2d_png()
 
+    def _image_2d(self) -> QtGui.QImage | None:
+        """The current 2D frame (or composite) as shown, at full resolution of the (binned) frame: LUT, levels, gamma,
+        cut to the crop rectangle, with the scale bar and (File ▸ Time / z stamp) the frame's time or z position.
+        What Save view as PNG writes and Copy view puts on the clipboard."""
+        if self.frame is None or self.cur_key is None or self.arr is None:
+            return None
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        st = self._member_state(self.cur_key)
+        members = self._composite_members()
+        if members:     # the composite as shown, each channel cut to the crop rectangle
+            layers, mappers = self._composite_layers(members, self.frames.index())
+            rgb = composite_rgb([(self._cropped(layer[0]),) + tuple(layer[1:]) for layer in layers], mappers)
+            img = rgb_to_qimage(rgb if rgb is not None else np.zeros(self._cropped(self.frame).shape + (3,), np.uint8))
+        else:
+            img = rgb_to_qimage(render_rgb(self._cropped(self.frame), st.lo, st.hi, st.lut, self.mapper, st.gamma))
+        px = s.pixel_size[0]
+        stamp = self._frame_stamp() if self.a_stamp.isChecked() else ""
+        return paint_overlays(img, px * self._bin_factor() if px else None, self.view.unit, self.view.show_scalebar,
+                              stamp or None)
+
+    def _frame_stamp(self) -> str:
+        """The current frame's position for a saved image: "t = 12.345 s   z = 3.2 µm", a window as a range,
+        a projection over all planes as e.g. "max Z" ("" for a single image)."""
+        if self.cur_key is None or self.cur_key[0] not in self.files:
+            return ""
+        s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
+        spec, idx, parts = self._spec(), self.frames.index(), []
+        for i, (a, n) in enumerate(zip(s.axes[:-2], s.shape[:-2])):
+            if n < 2 or a not in "TZ" or i >= len(idx):
+                continue
+            p = spec.projection_on(i)
+            if p is not None and p.window <= 0:
+                parts.append(f"{mp.PROJECTION_SHORT[p.mode]} {a}")
+                continue
+            lo, hi = mp.window_bounds(idx[i], n, p.window) if p is not None else (idx[i], idx[i] + 1)
+            if a == "T":
+                ts = mv.frame_times(s, "T", n)
+                if ts is None:
+                    parts.append(f"T {lo + 1}" if hi - lo == 1 else f"T {lo + 1}–{hi}")
+                elif hi - lo == 1:
+                    parts.append(f"t = {ts[lo] - ts[0]:.3f} s")
+                else:
+                    parts.append(f"t = {ts[lo] - ts[0]:.3f}–{ts[hi - 1] - ts[0]:.3f} s")
+            else:
+                dz = s.step("Z")
+                unit = (s.axis_info("Z") or {}).get("unit") or "µm"
+                if not dz:
+                    parts.append(f"Z {lo + 1}" if hi - lo == 1 else f"Z {lo + 1}–{hi}")
+                elif hi - lo == 1:
+                    parts.append(f"z = {lo * dz:.3g} {unit}")
+                else:
+                    parts.append(f"z = {lo * dz:.3g}–{(hi - 1) * dz:.3g} {unit}")
+        return "   ".join(parts)
+
+    def _toggle_stamp(self, on: bool) -> None:
+        self.qsettings.setValue("png_stamp", bool(on))
+
+    def copy_view(self) -> None:
+        """Copy view (Ctrl+C): the 3D view while it is shown, else the 2D frame as Save PNG writes it."""
+        if self._volume_shown():
+            self._copy_volume_image()
+            return
+        img = self._image_2d()
+        if img is None:
+            return
+        QtWidgets.QApplication.clipboard().setImage(img)
+        self.statusBar().showMessage(f"Copied the view ({img.width()} × {img.height()} px) to the clipboard", 4000)
+
     def _save_2d_png(self) -> None:
         """The current 2D frame (or composite) with its LUT and scale bar, at full resolution."""
-        if self.frame is None or self.cur_key is None:
+        img = self._image_2d()
+        if img is None:
             return
         msr = self.files[self.cur_key[0]]
         pos = self.cur_key[1]
         s = msr.stacks[pos]
-        st = self.states[self.cur_key]
         members = self._composite_members()
-        if members:     # the composite as shown, each channel cut to the crop rectangle
-            layers, mappers = self._composite_layers(members, self.frames.index())
-            rgb = composite_rgb([(self._cropped(f), lo, hi, c) for f, lo, hi, c in layers], mappers)
-            img = rgb_to_qimage(rgb if rgb is not None else np.zeros(self._cropped(self.frame).shape + (3,), np.uint8))
-        else:
-            img = rgb_to_qimage(render_rgb(self._cropped(self.frame), st.lo, st.hi, st.lut, self.mapper))
-        img = paint_overlays(img, s.pixel_size[0], self.view.unit, self.view.show_scalebar)
         stem = mr.file_stem(msr.path)
-        mode, zi = self._projection(), self._z_index()
-        frame_txt = "_".join((f"{mode}Z" if mode and a == "Z" else f"{a}{i + 1}")
-                             for a, i in zip(s.axes[:-2], self.frames.index()))
+        spec = self._spec()
+        projected = {p.axis for p in spec.projections if p.window <= 0}
+        frame_txt = "_".join(f"{a}{i + 1}" for k, (a, i) in enumerate(zip(s.axes[:-2], self.frames.index()))
+                             if k not in projected)
+        tag = mp.file_tag(mp.FrameSpec(spec.projections, self._bin_factor(), spec.bin_mode), s.axes[:-2],
+                          tuple(s.shape[:-2]))
+        gamma = self._member_state(self.cur_key).gamma if not members else None
+        if gamma is not None and abs(gamma - 1.0) > 1e-9:
+            tag = f"{tag}_gamma{gamma:g}" if tag else f"gamma{gamma:g}"
+        frame_txt = "_".join(t for t in (tag, frame_txt) if t)
         part = "composite" if members else (_file_part(pos, s) if isinstance(s, mm.MosaicStack) else f"S{pos + 1}")
         name = f"{stem}_{part}{'_' + frame_txt if frame_txt else ''}.png"
         start = os.path.join(self.qsettings.value("export_dir", os.path.dirname(msr.path)), name)
@@ -3896,31 +5434,46 @@ class MainWindow(QtWidgets.QMainWindow):
         msr = self.files[self.cur_key[0]]
         pos = self.cur_key[1]
         s = msr.stacks[pos]
-        st = self.states[self.cur_key]
+        st = self._member_state(self.cur_key)
         self.frames.stop()
         stem = mr.file_stem(msr.path)
+        lo, hi = self._levels_for(self.cur_key, mv.renderer_spec(self._spec(), self.frames.play_row))
         defaults = {
             "real_time": self.frames.mode.currentIndex() == 0, "speed": self.frames.speed.value(),
             "fps": self.frames.fps.value(), "out_fps": int(self.qsettings.value("video_out_fps", 60)),
-            "scalebar": self.view.show_scalebar, "lut": st.lut, "lo": st.lo, "hi": st.hi,
+            "scalebar": self.view.show_scalebar, "lut": st.lut, "lo": lo, "hi": hi, "gamma": st.gamma,
             "stem": f"{stem}_{_file_part(pos, s)}",
             "folder": self.qsettings.value("export_dir", os.path.dirname(msr.path)),
         }
+        f = self._bin_factor()
+        h, w = self.arr.shape[-2:]
         if self.view.crop is not None and self.frame is not None:
-            defaults["frame_hw"] = self.view.crop.output_shape(self.frame.shape[1], self.frame.shape[0])
+            defaults["frame_hw"] = binned_crop_shape(self.view.crop, f, w, h)
+        elif f > 1 and self.frame is not None:
+            defaults["frame_hw"] = tuple(self.frame.shape[-2:])
         members = self._composite_members()
         s = _frozen(s)
+        layer_keys = [k for k in members if self.comp_on.get(k, True)]
         if members:  # the video shows the composite as on screen; timing from the selected channel
-            defaults["layers"] = [(_frozen(msr.stacks[k[1]]), self._member_color(k, members).getRgb()[:3],
-                                   self._member_state(k).lo, self._member_state(k).hi)
-                                  for k in members if self.comp_on.get(k, True)]
+            cols = self._member_colors(members)
+            defaults["layers"] = [(_frozen(msr.stacks[k[1]]), cols[k].getRgb()[:3],
+                                   self._member_state(k).lo, self._member_state(k).hi, self._member_state(k).gamma)
+                                  for k in layer_keys]
             defaults["stem"] = f"{stem}_composite"
         dlg = mv.VideoExportDialog(s, self.arr.shape[:-2], self.frames.index(), self.frames.play_row, defaults, self)
         if dlg.exec_() != QtWidgets.QDialog.Accepted:
             return
         settings = dlg.settings()
         settings.projection, settings.z_axis = self._projection(), self._z_index()   # as the view shows it
+        settings.spec = self._spec()      # projections over Z / T and binning, as the view shows them
         settings.crop = self.view.crop
+        # the levels of the frames the video renders: without a projection over all planes of the animated axis
+        # (a sum's gain, a standard deviation's own levels then do not apply)
+        spec_r = mv.renderer_spec(settings.spec, settings.axis)
+        settings.lo, settings.hi = self._levels_for(self.cur_key, spec_r)
+        if settings.layers:
+            settings.layers = [(layer[0], layer[1]) + self._levels_for(k, spec_r) + tuple(layer[4:])
+                               for layer, k in zip(settings.layers, layer_keys)]
         self.qsettings.setValue("export_dir", os.path.dirname(settings.path))
         self.qsettings.setValue("video_out_fps", int(settings.out_fps))
         self._start_video_export(s, self.frames.index(), settings)
@@ -4086,7 +5639,7 @@ class MainWindow(QtWidgets.QMainWindow):
             except ValueError as exc:
                 errors.append(f"{_stack_label(where[id(t)], t)}: {exc}")
         for i, t in enumerate(f.stacks):
-            self.file_items[key].child(i).setToolTip(0, _stack_tooltip(t))
+            self.stack_items[key][i].setToolTip(0, _stack_tooltip(t))
         # shown again (sliders' times, scale bar, Info, PSF tab, 3D view use the new values); the frame and
         # the 2D zoom and pan stay
         view = self.view
@@ -4118,11 +5671,15 @@ class MainWindow(QtWidgets.QMainWindow):
     def _psf_feed(self, new_stack: bool = False) -> None:
         if self.psf is None or not self.psf.active or self.cur_key is None or self.frame is None:
             return
+        # the stack's own pixels (projections as shown, not binned): widths in pixels of the stack, and the PSF
+        # marks in the view's scene, which stays in those pixels
+        frame = self.frame if self._bin_factor() == 1 else self._frame_of(self.cur_key, self.arr,
+                                                                          self.frames.index(), raw=True)
         if new_stack or self.psf.stack is None:
             s = self.files[self.cur_key[0]].stacks[self.cur_key[1]]
-            self.psf.set_stack(s, self.arr, self.frames.index(), self.frame)
+            self.psf.set_stack(s, self.arr, self.frames.index(), frame)
         else:
-            self.psf.set_frame(self.frame, self.frames.index())
+            self.psf.set_frame(frame, self.frames.index())
 
     # -- misc -------------------------------------------------------------------------
 
@@ -4137,10 +5694,27 @@ class MainWindow(QtWidgets.QMainWindow):
         for a in (self.a_save_stack,):
             a.setEnabled(showing_stack and not busy)
         volume = self._volume_shown()
-        for a in (self.a_save_png, self.a_fit):
+        for a in (self.a_save_png, self.a_fit, self.a_copy):
             a.setEnabled(showing_stack)
+        bin_ok = showing_stack and not volume
+        for w in [self.bin_spin, self.bin_mode_box, self.a_bin_coarser, self.a_bin_finer] + self.bin_actions \
+                + self.bin_mode_actions:
+            w.setEnabled(bin_ok)
+        self.bin_menu.menuAction().setEnabled(bin_ok)
         self.a_1to1.setEnabled(showing_stack and not volume)
         self.a_crop2d.setEnabled(showing_stack and not volume)
+        self.a_roi.setEnabled(showing_stack and not volume)
+        self.roi_on.setEnabled(showing_stack and not volume)
+        stack_axes = self.files[self.cur_key[0]].stacks[self.cur_key[1]] if showing_stack else None
+        plot_axes = ([a for a in ("T", "Z") if a in stack_axes.axes[:-2]
+                      and stack_axes.shape[stack_axes.axes[:-2].index(a)] > 1] if stack_axes is not None else [])
+        self.a_trace.setEnabled(bool(plot_axes) and not volume)
+        self.a_fft.setEnabled(showing_stack or self.a_fft.isChecked())
+        has_depth = stack_axes is not None and any(a in "ZT" and n > 1 for a, n in zip(stack_axes.axes[:-2],
+                                                                                    stack_axes.shape[:-2]))
+        self.a_ortho.setEnabled((showing_stack and not volume and has_depth) or self.a_ortho.isChecked())
+        self.trace_t.setEnabled("T" in plot_axes and not volume)
+        self.trace_z.setEnabled("Z" in plot_axes and not volume)
         stack = self.files[self.cur_key[0]].stacks[self.cur_key[1]] if showing_stack else None
         self.a_volume.setEnabled(stack is not None and _z_planes(stack) > 1)
         why = unknown_axis_text(stack) if stack is not None and not self.a_volume.isEnabled() else ""
@@ -4158,6 +5732,26 @@ class MainWindow(QtWidgets.QMainWindow):
         self.a_psf.setEnabled(showing_stack or self.a_psf.isChecked())
         self.a_linescan.setEnabled(bool(self.files))
         self.a_composite.setEnabled(showing_stack and len(self._composite_candidates()) > 1)
+        n_save = len(self._saved_channels()) if showing_stack else 1   # Composite on: Save writes its channels
+        if n_save > 1:
+            self.a_save_stack.setText(f"&Save composite ({n_save} channels) as…")
+            self.a_save_stack.setIconText(f"Save TIFF ({n_save} channels)…")
+            self.a_save_stack.setToolTip(f"Save the {n_save} ticked channels of the composite, as shown (a mosaic in "
+                                         "its layout), in one multi-channel OME-TIFF or ImageJ TIFF")
+            self.a_mosaic_tiff.setText(f"Save TIFF ({n_save} channels)…")
+            self.a_mosaic_tiff.setToolTip(f"The fused mosaics of the {n_save} composite channels, as shown (layout "
+                                          "and blending), in one multi-channel OME-TIFF or ImageJ TIFF")
+        else:
+            self.a_save_stack.setText("&Save current stack as…")
+            self.a_save_stack.setIconText("Save TIFF…")
+            self.a_save_stack.setToolTip("Save the displayed stack as OME-TIFF or ImageJ TIFF; with Composite (C) on, "
+                                         "its channels in one multi-channel file")
+            self.a_mosaic_tiff.setText("Save TIFF…")
+            self.a_mosaic_tiff.setToolTip("The fused mosaic as shown (layout and blending) as OME-TIFF or ImageJ TIFF; "
+                                          "with Composite (C) on, all its channels in one file")
+        self.a_save_stack.setStatusTip(self.a_save_stack.toolTip())
+        placement = self._placement_text() if showing_stack else ""   # greyed out because of the mosaic layout
+        self.a_composite.setToolTip(self._composite_tip + (f"\n\n{placement}" if placement else ""))
         self.comp_menu.menuAction().setEnabled(self.a_composite.isEnabled())
         self.a_calibrate.setEnabled(showing_stack and not busy
                                     and not self.files[self.cur_key[0]].stacks[self.cur_key[1]].virtual)
@@ -4301,6 +5895,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._turntable._done(cancelled=True)
         self._stop_registration()
         self._stop_volume_loads(wait=True)  # they read from the files closed below
+        self._release_tools()
+        for w in (self.trace_window, self.fft_window):   # windows of their own: they close with this one
+            if w is not None:
+                w.close()
         if self.volume_view is not None:
             self.volume_view.release()
         self.qsettings.setValue("geometry", self.saveGeometry())

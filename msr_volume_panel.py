@@ -1855,8 +1855,8 @@ class VolumePanel(QtWidgets.QWidget):
         if auto is not None:
             auto_tip += (": every voxel for this stack" if auto == (1, 1, 1) else
                          f": binned {_factor_text(auto)} for this stack")
-        full_tip = ("Every voxel, as far as the graphics card's 3D texture size and\n"
-                    f"{self._limit_reason()} allow (Memory limit below)")
+        full_tip = (f"Every voxel, as far as {self._limit_reason()} allows (Memory limit below);\n"
+                    "a channel larger than the graphics card's 3D textures is drawn as bricks")
         if full is not None:
             full_tip += (": every voxel for this stack" if full == (1, 1, 1) else
                          f": still binned {_factor_text(full)} for this stack")

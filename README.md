@@ -26,8 +26,9 @@ OIB / OIR, Abberior OBF, Imaris IMS, DeltaVision, ICS and Becker & Hickl SDT fil
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.8.1, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
-> scanner timelapse, compressed files, a 3 × 3 mosaic of z-stacks). Other acquisition types may not work yet.
+> **v0.8.4, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> scanner timelapse, compressed files, mosaics of z-stacks with up to 3 channels) and 7.2.5 files (a 3D mosaic
+> of 2 channels); the reader also reads the headers of 7.3.6 files. Other acquisition types may not work yet.
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ![The viewer with a two-channel z-stack in the 3D view, both channels merged by Composite](docs/3d_view.png)
@@ -36,18 +37,34 @@ OIB / OIR, Abberior OBF, Imaris IMS, DeltaVision, ICS and Becker & Hickl SDT fil
 
 - Drag & drop `.msr` files or folders into the viewer, also files saved compressed by ImSpector
 - Overview of all stacks in the measurement workspace
-- Mosaics (tile scans) as one image: the tiles placed at their stage positions, or stitched (the overlaps
-  registered by cross-correlation in 2D or 3D, all shifts solved together, inconsistent ones dropped) and
-  blended (linear feathering, average, maximum or none); saved as OME-TIFF / ImageJ TIFF, PNG or as MP4
-  (z sweep or timelapse) like any other stack
-- Zoom/pan, scale bar, LUTs, histogram/contrast, frame slider
+- Mosaics (tile scans) as one image per channel: the tiles placed at their stage positions, or stitched (the
+  overlaps registered by cross-correlation in 2D or 3D, all shifts solved together, inconsistent ones dropped)
+  and blended (linear feathering, average, maximum or none); saved as OME-TIFF / ImageJ TIFF, PNG or as MP4
+  (z sweep or timelapse) like any other stack. The single tiles stay in a group of their own, the channels of
+  a tile together ([how](#mosaics))
+- Zoom/pan, scale bar, LUTs, histogram/contrast with display gamma, frame sliders (←/→ the frames, ↑/↓ the Z
+  planes of a timelapse z-stack)
 - Composite (View ▸ Composite, C): the channels of a file merged as in ImageJ's composite mode, each with its
   own colour and levels; the arrow ▾ next to *Composite* chooses which channels are merged; also for PNG and
   MP4 export and in the 3D view
-- Maximum, minimum or mean projection of a z-stack in 2D (the list next to the Z slider), per channel with its
+- Projections in 2D over the Z planes or the T frames (the lists next to the Z and T sliders): maximum,
+  minimum, mean, sum or standard deviation of all of them, or of a window of k planes around the slider, i.e.
+  a thick slab of a z-stack or a running mean of a timelapse (its frames and timing kept); per channel with its
   contrast, LUT and composite colour, also in PNG and video export ([how](#projections-and-crop-rectangle))
+- Binning in 2D (View ▸ Binning, Ctrl+B / Ctrl+Shift+B, or the Binning row of the Display tab): 2 × 2 to
+  16 × 16 pixels as their mean, sum or maximum, live while playing; PNG, Copy and video show the binned frame,
+  Save TIFF writes the stack as recorded ([how](#binning-gamma-and-orthogonal-views))
 - Crop rectangle in 2D (View ▸ Crop rectangle): move, resize and tilt it with handles or type its numbers;
   PNG and video export write only the rectangle ([how](#projections-and-crop-rectangle))
+- Orthogonal views (View ▸ Orthogonal views, O): XZ and YZ slices next to the image at a crosshair you click,
+  aligned with the image's zoom and scroll; XT / YT for a timelapse without Z
+  ([how](#binning-gamma-and-orthogonal-views))
+- Measure rectangle and statistics (Measure tab, View ▸ Measure rectangle, M): pixels, area, mean, SD, min,
+  max, sum and saturated pixels per channel; the mean over T or Z as a plot with ΔF/F0 and CSV (Tools ▸
+  Intensity over T / Z…, Ctrl+Shift+I) ([how](#measuring-and-fft))
+- FFT (Tools ▸ FFT, Ctrl+Shift+F): the power spectrum of the frame or the crop rectangle in a window that
+  follows the frame, with spatial frequency, period and angle under the cursor ([how](#measuring-and-fft))
+- Copy view (Ctrl+C) and Save view as PNG, with the frame's time or z position stamped on (optional)
 - 3D view (View ▸ 3D view, 3) of z-stacks and 3D mosaics: interactive volume rendering on the graphics card,
   a Python port of the renderer of the Fiji plugin [3Dscript](https://github.com/bene51/3Dscript); per channel
   colour or lookup table, min / max, gamma and weight, three rendering algorithms, lighting with a light you
@@ -134,8 +151,11 @@ icon work for .msr, TIFF and the other microscopy formats.
 
 Both build scripts add the license texts of the app, of Python and of every bundled Python package
 (`LICENSE.txt` and `LICENSES/` with `BUNDLED.txt`, the list of what the app contains with versions and
-licenses; see build_licenses.py), and stop when they are missing. For the third-party parts of Qt and ffmpeg
-see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [License](#license).
+licenses; see build_licenses.py), and stop when they are missing. They also add the texts of the third-party
+code compiled into Qt, Python, SciPy and ffmpeg (upstream_licenses.py with upstream_licenses.json): from
+`LICENSES/upstream/` in the repository, or downloaded into it the first time a new version is built (commit
+them). The build stops when it bundles a Qt library or plugin or an ffmpeg configure option the table does not
+know. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and [License](#license).
 
 ## Usage
 
@@ -146,14 +166,30 @@ Viewer:
 On Windows you can also drop files onto `MSR_Viewer.bat`. It uses the conda environment named `msr` (in
 `%USERPROFILE%\.conda\envs`, `anaconda3`, `miniconda3`, `miniforge3` or ProgramData), or the one the
 environment variable `MSR_VIEWER_ENV` points to.
-Wheel = zoom, drag = pan, double-click = fit, ←/→ = frame, Space = play.
+Wheel = zoom, drag = pan, double-click = fit, ←/→ = frame, ↑/↓ = Z plane (while ←/→ step a timelapse),
+Space = play.
 Next to the play button you choose *real time* (with a speed factor) or *fixed fps*; File ▸ Export video
 writes the same as MP4. In real time each frame is held for its recorded interval; the file itself has a
 constant frame rate (60 fps by default), so it plays everywhere and the timing is exact to one video frame.
 
-Mosaics: when a file contains the tiles of a mosaic (ImSpector "2D Mosaic", one stack per tile), the viewer
-adds a stack *Mosaic 3 × 3 PMT:0:4* (one per detector) and opens it. The *Mosaic* tab next to *Display*
-switches between
+### Mosaics
+
+When a file contains the tiles of a mosaic (ImSpector *2D Mosaic* or *3D Mosaic*: one stack per tile and
+channel), the viewer adds a fused stack per channel, *Mosaic 4 × 4  630/40* (named after ImSpector's channel;
+*Mosaic 3 × 3  PMT:0:4* when the file names none), lists these first and opens the first one; the status bar
+says what the file holds. The single tiles are in a collapsed *Tiles* group, tile by tile (x = column,
+y = row) with the channels of a tile together, e.g. *S10  PMT 450/50 · x1 y1*, and Composite (C) on a tile
+merges the channels of that tile. The tiles are found by ImSpector's loops over the stage positions
+(*xyz-Table X* and *Y*, in 7.2.5 and 7.6.4 mosaics alike) and the channels by their detectors; the channels of a
+PMT scan also form a loop of their own (*PMT Z*, one index per channel, also in 7.3.6), which is not a position,
+so Export all stacks writes the channels of a tile (or of any scan) into one file. A file recorded as a mosaic
+whose tiles are not recognised gets a warning (the ⚠ next to the file in the list).
+
+![A 4 × 4 mosaic with 3 channels: the fused mosaics first in the list, the Tiles group with the channels of each tile together, the notice in the status bar, the three mosaics merged by Composite, and Save TIFF (3 channels) in the toolbar](docs/mosaic_tiles.png)
+
+![A single tile with Composite on: the three channels of tile x1 y1 next to each other in the list and merged in the channel table](docs/mosaic_tile_channels.png)
+
+The *Mosaic* tab next to *Display* switches between
 
 - the **stage positions** recorded by ImSpector (stage +X to the right, +Y up, as in ImSpector; *Detect*
   tries all eight orientations if another setup differs), and
@@ -169,6 +205,18 @@ switches between
   that still disagree by more than 3 px are dropped. The table lists every overlap (shift against the
   stage, correlation r, used or why not) and every tile.
 
+Stitching registers the channel shown. The other channels of the mosaic keep their layout until *Apply to
+all channels* (below the tables) gives them this one, so a channel can be stitched on its own (e.g. the one
+with the most structure) and its positions used for the others. As long as the channels are placed otherwise
+(one stitched, the other not), Composite cannot merge them (their fused images differ in size or would not
+line up): the Mosaic tab says so in orange under the result with a link that places them alike, the status
+bar says why Composite leaves a channel out, and so does the tooltip of the greyed-out *Composite* button.
+Shown on a channel that is not stitched, the link (*Place P_6 like P_1*) takes over the stitching (or
+orientation) of the other one instead of undoing it; a channel stitched on its own keeps its stitching, and
+nothing reacts while a registration runs.
+
+![One channel of the 4 × 4 mosaic stitched: the orange notice in the Mosaic tab with its link, the highlighted Apply to all channels button, and the greyed-out Composite button with the reason in the status bar](docs/mosaic_stitch_notice.png)
+
 Blending: linear feathering across the overlap (hides intensity steps at the seams), average, maximum, or
 none (later tiles on top, to inspect the seams). Tiles are placed on whole pixels by default, so every pixel
 outside the overlaps keeps its raw value; *Sub-pixel placement* interpolates instead. *Tile outlines* draws
@@ -177,7 +225,10 @@ plane by plane from the memory-mapped tiles when shown or saved (≈ 25 ms per 1
 planes last used are cached, up to 256 MB per view or export (so a small mosaic like the sample, 90 MB,
 ends up cached as a whole). *Save TIFF*,
 *Video* and *PNG* (or File ▸ Save current stack / Export video) write it as shown, with the layout of the
-moment the export starts; Export all stacks also writes every mosaic next to the tiles. Videos of large
+moment the export starts. With Composite (C) on, *Save TIFF* (also in the toolbar, and File ▸ Save composite,
+Ctrl+S) writes the ticked channels in one multi-channel OME-TIFF or ImageJ TIFF: the stitched mosaic of
+every channel, as shown, in one file (stitch, *Apply to all channels*, C, *Save TIFF*). Export all stacks also
+writes every mosaic next to the tiles, the channels of a mosaic placed alike in one file. Videos of large
 mosaics can be written at half or quarter size.
 
 On the 3 × 3 sample (10 % overlap) the tiles are up to ≈ 30 px (23 µm) away from their stage positions
@@ -186,11 +237,14 @@ twelve overlaps are used and agree to within 0.6 px; the 2D maximum projection (
 (three are too weak, one false peak in the empty corner tile is dropped) and places every tile within
 1.3 px of the 3D result.
 
+### Composite
+
 Composite merges the stacks of a file that have the same axes and size (the detectors of one acquisition, the
-channels of a TIFF), each scaled to its own levels and added in its own colour, as ImageJ does (red, green,
+channels of a TIFF; of a mosaic tile only the channels of that tile), each scaled to its own levels and added in its own colour, as ImageJ does (red, green,
 blue, gray, cyan, magenta, yellow; the colour button picks another). A click on a channel in the table makes
 Min / Max and the histogram below act on it; frame and zoom stay. Save view as PNG and Export video write
-the composite; the PSF tab measures the selected channel.
+the composite, and Save TIFF (toolbar, Ctrl+S) its channels as one multi-channel TIFF; the PSF tab measures
+the selected channel.
 
 All channels of the same size are merged at first. To leave some out, untick them in the table, or tick the
 ones you want in the menu of the arrow ▾ next to the *Composite* button (also View ▸ Composite channels and
@@ -201,13 +255,20 @@ Composite on, and one channel always stays in. The choice holds for 2D, the expo
 
 ### Projections and crop rectangle
 
-**Projections.** For a z-stack, the list next to the Z slider shows *Z plane* (the plane of the slider) or the
-*Maximum*, *Minimum* or *Mean projection*: the brightest, darkest or mean value of every pixel over all planes.
-Each channel is projected on its own and shown with its Min / Max, LUT and composite colour as usual. The Z
-slider is off meanwhile; time and the other axes are still chosen with their sliders. Save view as PNG writes
-the projection (named e.g. `…_S1_maxZ.png`); Export video of a timelapse writes the projection of every time
-point, a z sweep shows the planes. The last projections are kept (up to 16 or 512 MB), so switching back and
-forth is immediate.
+**Projections.** The lists next to the Z and T sliders show *Z plane* / *T frame* (the one of the slider) or a
+projection: per pixel the *Maximum*, *Minimum*, *Mean* or *Sum* of the planes, or their standard deviation (*SD*,
+n − 1, as ImageJ's Z Project). The box next to the list takes *all planes*, or k planes around the one of the
+slider: on Z a thick slab that the Z slider moves (a maximum projection of 10 planes is the usual view of
+vessels or neurons in a deep stack), on T a running mean that keeps the movie's frames and timing with less
+noise. There are k planes also at the ends of the stack, where the window is shifted inwards. Z and T combine:
+a running mean over T of maximum projections over Z. Each channel is projected on its own and shown with its
+Min / Max, LUT and composite colour as usual; a sum scales Min / Max with it, so the image keeps its
+brightness, and SD gets levels of its own (the previous ones come back afterwards). A slider whose planes are
+all projected is off meanwhile, the other axes are still chosen with their sliders, and the status bar says what
+the frame is (e.g. `max Z · mean T 4–6`). Save view as PNG writes the projection (named e.g. `…_S1_maxZ.png` or
+`…_mean5T…`); Export video of a timelapse writes the projection of every time point (a running mean moves along),
+a z sweep shows the planes (or the slab). The last processed frames are kept (up to 96 or 512 MB), so switching
+back and forth is immediate, and a running mean computes each projection only once.
 
 ![The maximum projection of the two-channel heart z-stack as a composite, with the projection list next to the Z slider](docs/projection_2d.png)
 
@@ -331,6 +392,80 @@ with MSRFile("mosaic.msr") as msr:
         print(mm.report(m))
 ```
 
+### Binning, gamma and orthogonal views
+
+**Binning.** View ▸ Binning, or the *Binning* row of the Display tab, combines f × f pixels of the 2D view into
+one (*off*, 2 × 2 … 16 × 16; Ctrl+B coarser, Ctrl+Shift+B finer): their *Mean* (the values of the stack, less
+noise), *Sum* (counts add up; Min / Max and the histogram are scaled with it, so the image keeps its brightness)
+or *Maximum*. It bins the frame as shown, after a projection, every channel alike, and live while playing (a
+2048² frame takes 1–3 ms). Rows and columns that do not fill a bin are left out, as ImageJ's Image ▸ Transform ▸
+Bin does. The image keeps its place and size on the screen: the crop rectangle, the measure rectangle, mosaic
+tile outlines, PSF marks and the scale bar stay as they are. Under the cursor the status bar shows the pixels
+of the bin (`x 120–121   y 64–65`), the binned value and the pixel of the stack under the cursor; the Binning row
+shows the binned size and pixel size. Save view as PNG, Copy and Export video write the binned frame, with the
+scale bar of the larger pixels (the PNG named e.g. `…_bin2.png`; a crop rectangle takes the bins whose centres lie
+inside it); Save TIFF writes the stack as recorded, and
+the PSF analysis and the measure rectangle measure the stack's own pixels. The binning is not kept between
+sessions.
+
+**Gamma.** *Gamma* next to Min / Max in the Display tab shows the range Min – Max as t^gamma (t from 0 to 1, as
+the gamma of the 3D view): below 1 brightens dim parts next to bright ones, above 1 darkens them. The histogram
+draws the curve. It changes the display, PNG, Copy and video (a PNG of one channel gets e.g. `_gamma0.5` in its
+name), not the values; say so when you publish such an image.
+
+![The Convallaria z-stack as the maximum of 10 planes around the Z slider, binned 4 × 4 (Mean) and shown with gamma 0.7: the projection list and its window, the Binning row with the binned size, Gamma with its curve in the histogram, and the status bar](docs/binning_2d.png)
+
+**Orthogonal views.** View ▸ Orthogonal views (O) shows the XZ slice (the row through the crosshair, in every
+plane) below the image and the YZ slice (the column through it) to its right, Z stretched by z step / pixel
+size. A click in the image moves the crosshair; a click in a slice moves it there and the Z slider to that
+plane. The slices follow the image's zoom and scroll, so a column of the stack lies directly under the same
+column of the image, and they are made as the frame is: the same levels, LUT, gamma, composite channels,
+binning (one bin thick) and running mean over T, but never projected over Z. A timelapse without Z gets XT and
+YT instead, straight-line kymographs. Only the rows and columns needed are read, in the background; the corner
+shows the position.
+
+![Orthogonal views of the two-channel heart z-stack: the XZ slice below the image, the YZ slice to its right, and the crosshair where the click was](docs/ortho_2d.png)
+
+### Measuring and FFT
+
+**Measure rectangle.** The Measure tab (View ▸ Measure rectangle, M) has a rectangle of its own, apart from the
+crop rectangle: move, resize and tilt it with *Edit in view* (handles as for the crop; one of the two is edited
+at a time) or type its numbers; *Like the crop* puts it where the crop rectangle is. The table gives, per channel
+(the ticked channels of a composite): Pixels, Area, Mean, SD (n − 1, as ImageJ), Min, Max, Sum and Saturated,
+the pixels at the full scale of the data type (65535 for 16 bits; for planes and maximum / minimum projections).
+Without the rectangle it is about the whole frame. The values are those of the frame as shown, projections and
+running means included, but in the stack's own pixels (not binned); a pixel counts when its centre lies inside.
+*Copy* puts the table on the clipboard as tab-separated text; the rectangle shows the mean in the view.
+
+**Intensity over T or Z.** *Plot over T…* and *Plot over Z…* in the Measure tab (Tools ▸ Intensity over T / Z…,
+Ctrl+Shift+I) plot the mean of the rectangle (or the frame) in every frame against the recorded time in s, or
+in every plane against z in µm, one curve per channel, in a window of its own. It is computed in the background
+(progress and *Cancel* for long stacks) and reads only the rectangle's rows and columns. It follows the
+rectangle, the channels and the other sliders; a dashed line marks the current frame, and a click in the plot
+moves the slider there. *ΔF/F0* plots (F − F0) / (F0 − background), with F0 the mean of the frames chosen and a
+background value you type. *Copy* and *Save CSV…* write the traces (and ΔF/F0), with the file, the region and
+the processing as comment lines.
+
+![The Measure tab with a tilted measure rectangle on the heart z-stack: the statistics of both channels, and the mean of the rectangle in every plane plotted over z](docs/measure_2d.png)
+
+**FFT.** Tools ▸ FFT (Ctrl+Shift+F) shows the power spectrum of the frame as shown, or of the crop rectangle, in
+a window that follows the frame: log₁₀ of the power, zero frequency in the middle, the frame's mean subtracted
+and a Hann window against the cross of the image edges (it can be switched off), padded to a square. Under the
+cursor it gives the spatial frequency, the period (in nm below 1 µm, and in pixels) and the angle; the info line
+says the size, the pixel size and what the frame is (binned, cropped, projected). Levels are automatic (1 –
+99.99 %) or typed, with a lookup table of its own; *Save PNG…* writes the spectrum. While the view bins pixels,
+*Unbinned pixels* shows the spectrum of the stack's own pixels with a dashed circle at the Nyquist frequency of
+the bins: what lies outside it is lost by binning. A 2048² spectrum takes about 0.1 s and is computed in the
+background, the newest frame first; frames larger than 4096 pixels use their centre 4096 × 4096.
+
+![The FFT window for a plane of the Convallaria z-stack while the view bins 2 × 2: the spectrum of the unbinned pixels with the dashed Nyquist circle of the bins, and the readout under the cursor](docs/fft_2d.png)
+
+**Copy and stamps.** File ▸ Copy view (Ctrl+C) puts the 2D frame on the clipboard as Save view as PNG writes it
+(the 3D view while it is shown); in a list or table, such as the PSF results or the statistics, Ctrl+C copies its
+own cells instead. With File ▸ Time / z stamp on PNG and Copy (on by default) these images carry the
+frame's time or z position, as the video does, e.g. `t = 0.750–1.250 s   max Z` for a running mean over three
+frames of a maximum projection.
+
 ## 3D view
 
 View ▸ 3D view (key 3, or *3D view* in the toolbar) shows the current z-stack or 3D mosaic as a volume. Every
@@ -450,16 +585,27 @@ The volume is read in the background (progress and Cancel in the 3D tab). After 
 be loaded, the view stays empty (it does not show the previous stack instead) and *Reload* in the 3D tab tries
 again; only a change of the resolution keeps the volume shown, at its resolution. With resolution *Auto*, a
 channel larger than 64 M voxels is averaged down in x and y (in z where its step is finer than the x/y voxels,
-or where the texture size requires it). *Full* keeps every voxel, up to the texture size limit of the graphics
-card (16384 voxels per side on the NVIDIA card tested, 2048 on a Mac) and the memory limit: a stack wider or
-deeper than the texture size is averaged along that side (the orange line names the texture size), and one
-larger than the memory limit is averaged further in x and y (the 3D tab says "capped" and names the limit).
+or where the texture size requires it). *Full* keeps every voxel, up to the memory limit: one larger than the
+limit is averaged further in x and y (the 3D tab says "capped" and names the limit). A channel wider or deeper
+than the largest 3D texture of the graphics card (16384 voxels per side on the NVIDIA card tested, 2048 on every
+Mac, Intel ones too, and with software OpenGL) is split into bricks of at most that size, which neighbour
+bricks overlap by one voxel so the view shows no seams, all in one texture per channel (like a texture atlas):
+a 2900 × 2900 × 100 stack, which v0.8.1 averaged down to 1450 × 1450 on a Mac, is shown with every voxel as
+4 bricks when the memory limit allows it (about 2.2 GB; *Auto* on a 16 GB Mac, about 2 GB, still averages it,
+now for memory). Bricks cost little time (an M1 Pro draws a 2047 × 2047 × 128 volume, forced into 4 bricks, at
+75 ms per 1024 × 1024 frame, against 72 ms in one texture) and no extra texture units (each channel still takes
+one for its data, so lighting and shadows work as before); the 2900 × 2900 × 100 stack takes 70 ms per frame,
+about 3.5 times as long as at 1450 × 1450, for 4 times the voxels. Only a channel of roughly 14 to 17 GB of 16-bit
+data or more (a single texture holds at most 2048³ voxels on a Mac) is still averaged down for its size (the
+orange line names the 3D texture size).
 ½ and ¼ are faster on large stacks. A change between modes that give the same binning does not load the volume
 again. When 3D is switched off, a volume of up to 1 GiB stays loaded, so it is back at once; a larger one is
 released.
 
 The memory limit counts the volume's textures on the graphics card, 1 or 2 bytes per voxel for unsigned 8- or
-16-bit data and 4 bytes (32-bit float) for anything else, plus half a byte per voxel for the lighting textures. *Auto* takes 85 % of the
+16-bit data and 4 bytes (32-bit float) for anything else, plus half a byte per voxel for the lighting textures;
+for bricks, the voxels they share with their neighbours too (0.1–0.3 % more for stacks of a few thousand voxels
+per side). *Auto* takes 85 % of the
 free graphics memory that the driver reports (NVIDIA and AMD), but at most 70 % of the free RAM, since the
 volume keeps a copy there (on Windows also at most 70 % of half the free commit charge: the graphics driver
 reserves as much memory again for each texture). Where the graphics use the RAM (Apple Silicon, integrated
@@ -949,16 +1095,19 @@ has to end exactly where the stack's settings list starts (a count followed by a
 check also gives the bytes per pixel. If a header variant is not recognised, the reader locates the data
 array by its structure instead, and the same check applies.
 
-Stacks are merged into one multi-channel TIFF only if they were acquired together: same time,
-geometry and settings, but different detectors. Copies or repeats inside a workspace (like `PMT[1]`)
-stay separate files.
+Stacks are merged into one multi-channel TIFF only if they were acquired together: same time (up to a
+second: the channels of a scan are written one after the other), geometry, settings and mosaic tile, but
+different detectors. ImSpector Pro 7 records the channels of a scan as a loop of their own ("PMT Z"), which
+is not a position: the channels of one tile merge, other tiles stay apart. Copies or repeats inside a
+workspace (like `PMT[1]`) stay separate files.
 
 The full byte layout, open questions and why Bio-Formats fails are in [MSR_FORMAT.md](MSR_FORMAT.md).
 
 ## Known limitations
 
-- Reverse engineered from two files. Several PMT channels recorded at the same time, FLIM/TCSPC, timelapse
-  mosaics and mosaics with several detectors are not tested yet.
+- Reverse engineered from two files, then run over 589 files of ImSpector Pro 7.2.5 to 7.6.4 from one lab
+  (multi-channel scans and mosaics with up to 3 channels among them). FLIM/TCSPC and timelapse mosaics are
+  not tested yet.
 - Stitching corrects translations only (the tiles of one mosaic share one scan orientation, so their
   relations are translations); no intensity or flat-field correction besides blending.
 - The minimum and mean projections of a 3D mosaic whose tiles were shifted in z count the empty planes above

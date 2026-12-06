@@ -23,6 +23,184 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
 - Stacks of files with several image series are named after their series (e.g. a LIF's images); the file dialog
   has a filter per format, and folders opened or dropped include the new formats.
 
+## v0.8.4 (2026-12-06): binning, slab and running-mean projections, gamma, Measure tab and FFT in 2D, orthogonal views; fixes from the Mac check
+
+- **Binning in 2D** (View ▸ Binning, Ctrl+B / Ctrl+Shift+B, or the new Binning row of the Display tab): f × f
+  pixels (2 × 2 to 16 × 16) as their mean, sum or maximum, live and for every channel alike (1–3 ms for a 2048²
+  frame). The image keeps its size on the screen, so the crop rectangle, tile outlines, PSF marks and the scale
+  bar stay where they are; with a sum, Min / Max and the histogram scale with it. The cursor readout gives the
+  bin's pixels, the binned value and the pixel of the stack. PNG, Copy and video write the binned frame with the
+  scale bar of the larger pixels; Save TIFF, the PSF analysis and the statistics keep the stack's own pixels.
+- **Projections over a window of planes, over T, and sum / SD**: the projection list now sits on the T row too
+  and offers maximum, minimum, mean, sum and standard deviation (n − 1), over all planes or over k planes
+  around the slider: a thick slab of a z-stack (the Z slider moves it) or a running mean of a timelapse that
+  keeps its frames and timing. Z and T combine (a running mean of maximum projections), each projection is
+  computed once and kept (96 frames or 512 MB, before 16), and PNG and video show the same; a sum keeps the
+  image's brightness, SD gets levels of its own (per stack). A running mean of 5 frames of 2048² takes about
+  13 ms, so it plays live.
+- **Orthogonal views** (View ▸ Orthogonal views, O): XZ and YZ slices next to the image at a crosshair (a click
+  in the image or a slice moves it and the Z slider), following the image's zoom and scroll, with its levels,
+  composite, binning and running mean; XT / YT for a timelapse without Z. Read in the background, only the rows
+  and columns needed.
+- **Measure tab**: a measure rectangle apart from the crop (View ▸ Measure rectangle, M; move, resize, tilt or
+  type it) with pixels, area, mean, SD, min, max, sum and saturated pixels per channel of the frame as shown
+  (unbinned), or of the whole frame; Copy as tab-separated text.
+- **Intensity over T or Z** (Tools ▸ Intensity over T / Z…, Ctrl+Shift+I, or the Measure tab): the mean of the
+  rectangle in every frame or plane as a plot against time or z, one curve per channel, with ΔF/F0 (F0 and
+  background chosen), a line at the current frame, click to go there, Copy and CSV. Computed in the background
+  from the rectangle's rows and columns only.
+- **FFT** (Tools ▸ FFT, Ctrl+Shift+F): the power spectrum of the frame or the crop rectangle in a window that
+  follows the frame, with spatial frequency, period and angle under the cursor, automatic or typed levels, a
+  Hann window, Save PNG, and the spectrum of the unbinned pixels with the bins' Nyquist circle (about 0.1 s for
+  a 2048² frame, in the background).
+- **Display gamma in 2D** (Display tab, next to Min / Max), as in the 3D view, drawn in the histogram; in PNG,
+  Copy and video too.
+- **Copy view** (File ▸ Copy view, Ctrl+C: the 2D frame as the PNG export writes it, or the 3D view; lists and
+  tables keep copying their own cells) and the
+  frame's time or z position stamped on PNG and Copy (File ▸ Time / z stamp, on by default), as on the video.
+- ↑/↓ in the image step the Z planes while ←/→ step the frames of a timelapse.
+- Fixes: *Auto all* of the composite took its levels from the plane, not from the projection shown;
+  NaN pixels of float data are drawn black instead of an arbitrary value.
+- **License texts of the code inside Qt, Python, SciPy and ffmpeg**: the apps now also carry the license texts
+  of the third-party code compiled into the bundled Qt (by the libraries and plugins the app ships: PCRE2, zlib,
+  libpng, HarfBuzz, FreeType, ANGLE, the Mesa / LLVM software renderer, ...), into Python (CPython's
+  license.rst, expat, HACL\*), into SciPy (SuperLU, ARPACK, HiGHS, Boost.Math, ...) and into ffmpeg (x264,
+  x265, libvpx, GnuTLS, ... and the toolchain runtime), each listed in BUNDLED.txt with its license.
+  upstream_licenses.json says where each text is upstream (pinned to a tag or commit where there is one); the
+  build keeps the downloads in LICENSES/upstream/ (with their URLs and SHA-256 in SOURCES.json), lists what it
+  could not include in BUNDLED.txt, and stops when it bundles a Qt library or plugin or an ffmpeg configure
+  option the table does not know.
+- Build: PATENTS files of bundled packages (the patent grants of codecs) are copied with their licenses.
+
+Fixes after 0.8.3, from the check on a Mac and the reviews that followed:
+
+- **Saving over a file that cannot be written no longer deletes it.** Save TIFF and Export all stacks removed an
+  existing file at the target when it could not be opened (e.g. a read-only file in a folder you can write to,
+  macOS and Linux): 0.8.3 removed whatever was at the path after a failed write. Now the file is opened first; a
+  file that cannot be opened stays, and only a file that was opened and then failed is removed.
+- **Export all stacks writes the fused channels of a mosaic into one file whenever it writes their tiles so**: by
+  the same rule (a second apart, up to 30 s for the channels of one scan by its channel loop, the same settings).
+  0.8.3 used a 1 s check for the fused mosaics, so a mosaic whose channels were stamped 2-30 s apart got one file
+  per channel while each tile file held all channels.
+- Export all stacks: channels with an unknown axis declared z or t on one channel only are written as files of their
+  own (0.8.3 grouped them and then wrote neither). `msr_reader --group geometry` no longer chains a series of one
+  detector a second apart into one file; it still merges the channels of one scan stamped a second apart (or up
+  to 30 s by the channel loop), also with other settings, and one detector's copies with equal time stamps.
+- **Save TIFF asks before it replaces a file the dialog did not ask about.** The extension follows the type
+  (.ome.tif or .tif): choosing *ImageJ TIFF* for the proposed `….ome.tif` wrote `….tif` and replaced a file of that
+  name without a question (already so in 0.8.2). *No* goes back to the dialog.
+- Composite: when the channels are grouped anew (another channel stitched or placed otherwise), the channel shown
+  stands in for the ticked ones left out (the 2D view could go black while 3D and Save showed one channel), and
+  goes again when they are back; a channel that joins the composite again gets a free colour, the others keep
+  theirs, and a colour picked for one channel moves only the one that had it.
+- Mosaic tab: *Apply to all channels* is greyed out while a registration runs (its click was ignored); *Place P_6
+  like P_1* keeps the orientation a third channel was given on its own (the notice offers it as a layout of its
+  own).
+- The file list starts as wide as the labels of a mosaic tile need in the system's font (322 px with the macOS
+  font, 281 px with Windows at 100 %, 290 px at 125 % or more; at the former 270 px the second line, shape and
+  time, was cut in the middle on macOS and on Windows from 125 %). A window narrower than about 1330 px (1440 on
+  macOS) still squeezes it: the image area and the Display tab keep their minimum widths.
+- **Export all stacks writes the AO measurements of 2023/24 again.** In these files (one Camera or PMT stack,
+  header read by the structure scan) the stack's time field holds the Python script that ran: it went into the
+  export file name, which became too long to write, so no image was written; in the file list the label ran to
+  200-500 lines. A time field that is not a time stamp is now kept in the stack's header (metadata.json) and not
+  used as the time.
+- Export all stacks says when files could not be written: a warning instead of the information box, with the
+  number of failed files (the reasons under Show Details). A fused mosaic that cannot be written no longer stops
+  the ones after it.
+
+## v0.8.3 (2026-12-05): mosaics of ImSpector Pro 7.2.5, the channels of a tile together, notices for mosaics and stitching
+
+- **ImSpector Pro 7.2.5 files are now read from their header**, not by the structure scan. Their stack header
+  holds a list the 7.6 files leave empty: the laser power of every plane of a z power ramp (*xyz-Table
+  PowerIncr*, e.g. 6 → 50 over 556 planes; zeros without a ramp). The reader expected that list to be empty, lost
+  its place and fell back to finding the pixels by structure, without the stage positions, loop indices and
+  units of the header (in every earlier version). Pixels and sizes were right before; now the header is parsed
+  too.
+- **Mosaics of 7.2.5 files are found**: a 3D mosaic of 10 × 3 tiles with 2 channels (P_1, P_6; 124 planes per
+  tile) shows as two fused mosaics at their stage positions, as 7.6 mosaics do. The tile names of 7.2.5
+  ('PMT - PMT [P_1 - xyz-Table[0] - xyz-Table[9]] ') are recognised also when a header cannot be read.
+- **Export all stacks (OME-TIFF, ImageJ TIFF) merges the channels of a scan again** (multi-channel PMT scans of
+  ImSpector Pro 7.3.6 and 7.6): ImSpector records a loop over the channels ('PMT Z', one index per channel),
+  which the export took for a position since 0.5.0, so every channel of such a scan was written as a file of its
+  own. Now the channels of one scan (and of one mosaic tile) go into one multi-channel file, as described: same
+  geometry and settings, other detectors. Stacks of one scan up to a second apart count as acquired together
+  (the channels of a tile can be written in the next second), and up to 30 s apart when the channel loop shows
+  they are channels of one scan (the stacks of a large scan are written one after the other: two channels of
+  1 GB were stamped 3 s apart); the result does not depend on the order of the stacks in the file. Of the 584
+  files checked, 145 export differently than in 0.8.2: 144 (many of them backup copies) write their channels
+  together, and the 7.2.5 mosaic, now read with its tile loops, gets one file per tile with both channels. Pixel
+  positions are unchanged in all of them. When a header cannot be read, the tiles of a mosaic are told apart by
+  their names (before, tiles of different positions could be merged).
+- **A mosaic file says so when it opens, and the channels of a tile stay together** (7.2.5 and 7.6.4 mosaics
+  alike, e.g. a 7.6.4 mosaic of 4 × 4 tiles with 3 channels): the status bar names the grid, the channels and
+  where the tiles are; the fused mosaics, one per channel as before, are named after ImSpector's channel
+  (*Mosaic 4 × 4  630/40*; the detector, *Mosaic 3 × 3  PMT:0:4*, when the file names none) and come first in
+  the file list, and the single tiles are in a collapsed *Tiles* group, tile by tile with the channels of a tile
+  next to each other (*S10  PMT 450/50 · x1 y1*), instead of a long list of single stacks in file order (all
+  tiles of one channel, then the next). Composite (C) on a tile merges the channels of that tile (450/50, 510/20
+  and 630/40 of x1 y1), no longer every stack of the same size: before, all 48 tiles of that mosaic. A file
+  recorded as a mosaic whose tiles are not recognised gets a warning.
+- **Stitching one channel of a mosaic says what it means for the others**: stitching registers the channel
+  shown, the others keep their layout, and Composite cannot merge channels placed otherwise (their fused images
+  differ in size or would not line up). Before, Composite left them out without a word (with two channels, or on
+  the stitched one, its button was simply greyed out), or merged channels that did not line up when their sizes
+  matched. Now the Mosaic tab says so before (while registering) and after, in orange under the result, with a
+  link that places them alike (*Apply to all channels*, highlighted; shown on a channel that is not stitched:
+  *Place P_6 like P_1*, which takes over the other's stitching or orientation instead of undoing it; with two channels stitched apart, one link each, and a channel stitched on its own keeps its stitching). The notice and its links wait while a registration runs, and a run cancelled by switching the channel delivers no result. While Composite is on, the
+  status bar says why a channel is left out; so does the tooltip of the Composite button, also when it is greyed
+  out. Composite now also leaves out a channel placed otherwise when its size happens to match.
+- **Save TIFF writes the composite's channels in one file**, e.g. a stitched mosaic of two channels: with
+  Composite (C) on, File ▸ Save composite (N channels) (Ctrl+S), the new *Save TIFF* button of the toolbar and the
+  Mosaic tab's *Save TIFF* write the ticked channels, as shown (a mosaic in its layout and blending), as one
+  multi-channel OME-TIFF or ImageJ TIFF; their labels say how many channels. Before, Save wrote only the stack
+  shown, one channel, and Export all stacks wrote every fused mosaic as a file of its own (next to all tiles), so
+  a stitched multi-channel mosaic could not be saved as one image. Export all stacks now also writes the channels
+  of a mosaic placed alike into one file (*M01_mosaic_P_1_P_6_stitched_linear.ome.tif*), and mosaic files are
+  named after their channel. Checked: a stitched 7.2.5 mosaic of 2 channels saved as one 9.1 GB OME-TIFF
+  (124 × 2 × 2405 × 7610); plane 60 of both channels is identical to the view.
+- Saving a stack with a channel axis of its own as OME-TIFF failed (one channel name for all its channels); the
+  channels are now named one by one. A save that fails no longer leaves a partly written file, and channels of
+  different data types are written in the widest one (e.g. uint16 and float32 as float32).
+- Picking the other channel of a mosaic in the Display tab's channel table switched to the Mosaic tab; the tab
+  now stays (the Mosaic tab comes to the front only when it appears).
+- Closing a file while one of its stacks (or its *Tiles* group) was selected left the window naming the closed
+  file, with *Close file* and the exports greyed out until another item was clicked; now another open file is
+  selected.
+
+## v0.8.2 (2026-12-04): 3D volumes larger than the 3D texture size at full resolution, as bricks
+
+- **3D: volumes wider or deeper than the largest 3D texture are shown at full resolution, as bricks.** OpenGL
+  allows 3D textures of at most 2048 voxels per side on every Mac (Apple Silicon and Intel, also through Metal,
+  Vulkan or wgpu) and in software OpenGL, so a 2900 × 2900 × 100 stack was averaged down to 1450 × 1450 there.
+  Such a channel is now cut into bricks of at most 2048 per side, which overlap their neighbours by one voxel so
+  the linear interpolation has no seams, and the bricks are packed into one 3D texture per channel (an atlas).
+  Each channel still takes one texture unit (Apple's OpenGL has 16), so lighting and shadows work for as many
+  channels as before, and the texture takes the volume's own size plus the shared voxels (0.1–0.3 % for stacks
+  of a few thousand voxels per side), no copy. The shader finds the brick of a sample with a few multiplications,
+  once per sample for all channels: on an M1 Pro a 2047 × 2047 × 128 volume, forced into 4 bricks by a texture
+  size of 1025, draws almost as fast as in one texture (one texture against 4 bricks: 72 against 75 ms per
+  1024 × 1024 frame, maximum intensity 62 against 64 ms, lit 97 against 99 ms); uploading it takes 0.86 s
+  instead of 0.68 s. A 2900 × 2900 × 100 stack at Full: 70 ms per frame (20 ms binned to 1450 × 1450 as
+  before), 1.68 GB of texture (1.81 GB of graphics memory with Apple's padding, see below); it needs a Memory
+  limit of about 2.2 GB, so Auto on a 16 GB Mac (about 2 GB) still averages it, now for memory. A volume that
+  fits one texture (any volume on the NVIDIA card tested, which allows 16384 per side) is uploaded and drawn
+  exactly as before. Only a channel of roughly 14 to 17 GB of 16-bit data or more (one texture holds at most
+  2048³ voxels) is still averaged down for the texture size. The memory limit counts the whole texture of the
+  bricks, their shared voxels included. Not taken: 2D texture arrays (16384 per side, but Apple's OpenGL
+  stores each at twice its size and keeps part of it after deletion) and a texture per brick (each takes a
+  texture unit, so a 2900 × 2900 stack of 3 channels would leave none for lighting).
+- Apple's OpenGL pads a 3D texture to whole tiles (16-bit data: multiples of 128 voxels in x and 64 in y), so a
+  1025 × 1025 texture takes 19 % more memory than its voxels, bricks or not; the memory limit does not count this
+  padding (a few % for most stack sizes).
+- Tests: `tests/test_bricks.py` checks the brick layouts and their atlas against the channel in numpy, and the
+  renderer with a small texture size forced against one texture and `render_cpu` (every algorithm, lighting,
+  shadows, crop box, channel boxes, bricks cut in z, 8-bit, 16-bit and float data); `MSR_TEST_PERF=1` runs
+  `tests/test_bricks_perf.py`, the frame times of 1 against 4 bricks (about 2.5 GB of RAM).
+- Checked on Windows (RTX 5070, OpenGL 4.6, 16384 per side, so real volumes stay in one texture there): the brick
+  tests pass with the texture size forced small, and a real 2-channel stack (38 × 1024 × 1024) drawn as 4 bricks
+  matches one texture within one grey level except at 2 of 262 144 pixels (3 levels), with no seams.
+
 ## v0.8.1 (2026-12-04): a 3D memory limit that follows the free memory, an unknown axis as z, checked on a Mac
 
 - **3D: the memory limit follows the free memory instead of a fixed cap** (512 M voxels per channel, 1 G in all:

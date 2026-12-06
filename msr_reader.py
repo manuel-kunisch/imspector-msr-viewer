@@ -45,7 +45,7 @@ from typing import Any, ClassVar, Iterator
 
 import numpy as np
 
-__version__ = "0.8.1"
+__version__ = "0.8.4"
 
 _U8 = struct.Struct("<B")
 _U16 = struct.Struct("<H")
@@ -1033,6 +1033,12 @@ class MSRFile:
         obj.header["base_version"] = cur.i32()
         obj.name = cur.cstring()
         obj.time = cur.cstring()
+        if "\n" in obj.time or len(obj.time) > 32:
+            # not a time stamp ('12:26:01'): in AO measurements of 2023/24 (one Camera or PMT stack each, its header
+            # read by the structure scan) this string holds the Python script that ran (200-500 lines). Kept here;
+            # as the time it filled the file list and made the export file name too long to write.
+            obj.header["time_field"] = obj.time
+            obj.time = ""
         obj.source = cur.cstring()
         extra = [cur.cstring(), cur.cstring()]
         obj.title = cur.cstring()
@@ -1121,7 +1127,7 @@ class MSRFile:
         except MSRFormatError as exc:
             error = str(exc)
         if not ok:
-            s.header = {"base_version": s.header.get("base_version")}
+            s.header = {k: s.header[k] for k in ("base_version", "time_field") if k in s.header}
             s.timestamps, s.units = [], []
             if not self._scan_for_data_array(body, s):
                 raise MSRFormatError(f"{info.name} (schema {info.schema}): no pixel block found ({error})")
@@ -1180,9 +1186,9 @@ class MSRFile:
     def _read_stack_header_v17(self, cur: _Cursor, s: DataStack) -> None:
         """Header fields between the metadata string and the data array.
 
-        Layout decoded from ImSpector Pro 7.6 files (CDataStack schema 17).
-        Blocks that were zero in all samples are kept as raw bytes and reported
-        only when non-zero.
+        Layout decoded from ImSpector Pro 7.6 files (CDataStack schema 17) and checked on 7.2.5 files, which
+        fill the per-plane power list the 7.6 samples leave empty.  Blocks that were zero in all samples
+        are kept as raw bytes and reported only when non-zero.
         """
         h = s.header
         unknown: dict[str, Any] = {}
@@ -1210,8 +1216,19 @@ class MSRFile:
         h["split_index"] = [cur.i32() for _ in range(8)]  # position of this stack in each loop (mosaic tile)
         h["axis_ints_3"] = [cur.i32() for _ in range(8)]  # length of each loop (e.g. 3, 3 for a 3x3 mosaic)
         raw("j", 36)
-        h["int_k"] = cur.i32()  # -1
-        raw("l", 16)
+        h["int_k"] = cur.i32()  # -1 (7.6), 0 (7.2.5)
+        # int32 n, float32[n]: laser power per plane of a z power ramp ('xyz-Table PowerIncr', e.g. 6 -> 50 over
+        # 556 planes); 7.2.5 writes one value per plane (zeros without a ramp), the 7.6 samples none
+        n = cur.i32()
+        # real counts are the planes (124, 556); garbage of an unknown layout must fall back to the structure scan,
+        # not allocate gigabytes (a cap far above any z-stack, and no copy)
+        if not 0 <= n <= min(1 << 16, (self.size - cur.pos) // 4):
+            raise MSRFormatError(f"implausible per-plane power count {n}")
+        power = np.frombuffer(self._buf, "<f4", n, cur.pos)
+        cur.pos += 4 * n
+        if np.any(power):
+            h["plane_power"] = power.astype(float).tolist()
+        raw("l", 12)
         s.units = [cur.cstring(64) for _ in range(4)]
         raw("m", 44)
         n = cur.i32()
@@ -1438,13 +1455,72 @@ _OME_UNITS = {"µm", "um", "nm", "mm", "cm", "m", "pm", "Å"}
 
 
 def _geometry(s: DataStack) -> tuple:
-    return (s.time, tuple(s.sizes), tuple(round(float(x), 4) for x in s.lengths),
-            tuple(s.labels), s.dtype)
+    """Size, lengths, labels, type and axes (an unknown axis declared Z or T on one channel only: other axes, so
+    not the channels of one image)."""
+    return (tuple(s.sizes), tuple(round(float(x), 4) for x in s.lengths), tuple(s.labels), s.dtype, s.axes)
+
+
+def _seconds(t: str) -> int | None:
+    m = re.fullmatch(r"\s*(\d{1,2}):(\d{2}):(\d{2})\s*", t or "")
+    return int(m[1]) * 3600 + int(m[2]) * 60 + int(m[3]) if m else None
+
+
+def _same_time(a: str, b: str, seconds: int = 1) -> bool:
+    """Stack times ('12:26:01') of one scan: equal or up to *seconds* apart.  The channels of a scan are written one
+    after the other and can straddle a second (P_1 of a mosaic tile at 12:26:01, its P_6 at 12:26:02)."""
+    if a == b:
+        return True
+    x, y = _seconds(a), _seconds(b)
+    return x is not None and y is not None and min((x - y) % 86400, (y - x) % 86400) <= seconds
+
+
+def _stamp(s: DataStack) -> str:
+    """The stack time for grouping: its time, or the text its time field held instead (a script, see
+    _read_base_header), so such stacks group as before and not all as one time ''."""
+    return s.time or s.header.get("time_field", "")
+
+
+def _one_scan(a: DataStack, b: DataStack) -> bool:
+    """Stack times close enough for one scan: a second; up to 30 s when the channel loop shows the two are channels
+    of one scan (the same loop and count, other indices): ImSpector writes the stacks of a large scan one after
+    the other (two channels of 1 GB were stamped 3 s apart), while a repeat of such a scan takes far longer."""
+    ta, tb = _stamp(a), _stamp(b)
+    if _same_time(ta, tb):
+        return True
+    la, lb = _channel_loop(a), _channel_loop(b)
+    return (la is not None and lb is not None and la[0] == lb[0] and la[2] == lb[2] and la[1] != lb[1]
+            and _same_time(ta, tb, 30))
 
 
 def _split_position(s: DataStack) -> tuple:
-    """Position of a stack in the loops it was split by (mosaic tile), () for a normal stack."""
-    return tuple((name, index) for name, index, _ in s.split_axes)
+    """Position of a stack in the loops it was split by (mosaic tile), () for a normal stack.
+
+    A loop of the stack's own detector device ('PMT Z' in ImSpector Pro 7.2.5, 7.3.6 and 7.6 files: index 0, 1, …
+    for the channels of one scan, count = channels) runs over the channels, not over positions; it is left out,
+    so the channels of a scan (or of a mosaic tile) merge.
+    """
+    loops = s.split_axes
+    if not loops:   # header not read (structure scan): a mosaic tile's position from its name, as msr_mosaic finds it
+        m = _TILE_NAME_RE.match(s.source or "")
+        if m and ("Mosaic" in s.meta.get("Measurement Mode", "") or "table" in m.group("ax").lower()):
+            return (("tile y", int(m.group("iy"))), ("tile x", int(m.group("ix"))))
+        return ()
+    return tuple((name, index) for name, index, _ in loops if _channel_loop_name(s) != name.strip().lower())
+
+
+_TILE_NAME_RE = re.compile(r"^(?P<base>.+?) - (?P<ay>[^\[\]]+?)\[(?P<iy>\d+)\] - (?P<ax>[^\[\]]+?)\[(?P<ix>\d+)\]\]?\s*$")
+
+
+def _channel_loop_name(s: DataStack) -> str:
+    """'pmt z': the name of the loop over the channels that ImSpector records for a scan of this detector."""
+    device = _detector(s).split(":")[0].strip().lower()
+    return device + " z" if device else ""
+
+
+def _channel_loop(s: DataStack) -> tuple | None:
+    """(name, index, count) of the stack's channel loop, None without one."""
+    own = _channel_loop_name(s)
+    return next(((n, i, c) for n, i, c in s.split_axes if own and n.strip().lower() == own), None)
 
 
 def _detector(s: DataStack) -> str:
@@ -1456,8 +1532,13 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
     """Group stacks into multi-channel images.
 
     mode 'auto': merge only stacks that were acquired together -- same time
-    stamp and geometry, different detectors, identical settings snapshot.
-    'geometry': merge whenever time stamp and geometry match.  'none': never.
+    stamp (up to a second, 30 s for the channels of one scan by its channel loop:
+    :func:`_one_scan`), geometry and mosaic tile, different detectors, identical
+    settings snapshot.
+    'geometry': merge whenever geometry matches and the time stamps are those of one
+    scan as in 'auto' (also with equal settings or detectors), but never a stack of a
+    member's detector at another stamp (a series of one detector a second apart stays
+    apart; equal stamps, e.g. copies, merge).  'none': never.
     Returns the groups and notes about stacks that looked similar but were
     kept apart.
     """
@@ -1468,8 +1549,13 @@ def group_stacks(stacks: list[DataStack], mode: str = "auto") -> tuple[list[list
         if mode != "none" and "C" not in s.axes:
             for members in groups:
                 first = members[0]
-                if _geometry(first) != _geometry(s) or _split_position(first) != _split_position(s):
-                    continue  # other geometry, or another tile of a mosaic
+                same_time = any(_one_scan(m, s) for m in members)
+                if mode == "geometry":   # no detector check below: a series of one detector must not chain up
+                    same_time = same_time and not any(_detector(m) == _detector(s) and _stamp(m) != _stamp(s)
+                                                      for m in members)
+                if (not same_time or _geometry(first) != _geometry(s)
+                        or _split_position(first) != _split_position(s)):
+                    continue  # another time or geometry, or another tile of a mosaic
                 if mode == "auto":
                     if any(_detector(m) == _detector(s) for m in members):
                         notes.append(f"#{s.index} {s.channel_id} has the same geometry and time as "
@@ -1534,7 +1620,9 @@ def _layout(stacks: list[DataStack], imagej: bool) -> tuple[str, list[int], list
     return axes, shape, mapping
 
 
-def _iter_planes(stacks: list[DataStack], axes: str, shape: list[int], mapping) -> Iterator[np.ndarray]:
+def _iter_planes(stacks: list[DataStack], axes: str, shape: list[int], mapping,
+                 dtype=None) -> Iterator[np.ndarray]:
+    """The planes to write, slowest axis first; *dtype*: the type of the file (channels of other types cast to it)."""
     arrays = [s.asarray() for s in stacks]
     outer = axes[:-2]
     for idx in np.ndindex(*shape[:-2]):
@@ -1544,7 +1632,7 @@ def _iter_planes(stacks: list[DataStack], axes: str, shape: list[int], mapping) 
         for letter, axis in mapping[k].items():
             if not (letter == "C" and len(stacks) > 1):
                 sel[axis] = pos[letter]
-        yield np.ascontiguousarray(arrays[k][tuple(sel)])
+        yield np.ascontiguousarray(arrays[k][tuple(sel)], dtype=dtype)
 
 
 def _annotation(stacks: list[DataStack]) -> dict[str, str]:
@@ -1569,10 +1657,28 @@ def _annotation(stacks: list[DataStack]) -> dict[str, str]:
     for k, v in first.properties.items():
         ann[f"setting|{k}"] = str(v)
     for i, s in enumerate(stacks[1:], 1):
+        for k, v in s.meta.items():
+            if first.meta.get(k) != v:
+                ann[f"meta[channel{i}]|{k}"] = str(v)
         for k, v in s.properties.items():
             if first.properties.get(k) != v:
                 ann[f"setting[channel{i}]|{k}"] = str(v)
     return {_xml_safe(k): _xml_safe(v) for k, v in ann.items()}
+
+
+def _write_or_remove(path: str, write) -> None:
+    """Open *path* for writing and run write(fh); if writing fails, remove the partly written file (tifffile
+    notices a wrong byte count only at the end, after writing everything before it) and raise again.  A file that
+    cannot be opened (read-only, another user's) raises before it is touched and stays: only a file this call
+    opened, and so truncated, is removed."""
+    fh = open(_fs_path(path), "wb")
+    try:
+        with fh:
+            write(fh)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(_fs_path(path))
+        raise
 
 
 def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool = False,
@@ -1581,8 +1687,15 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
     import tifffile
 
     first = stacks[0]
+    if len(stacks) > 1:   # one image per channel: the same axes and size (checked before the file is opened)
+        if "C" in first.axes:
+            raise ValueError("stacks with a channel axis of their own cannot be written as the channels of one image")
+        for s in stacks[1:]:
+            if s.axes != first.axes or tuple(s.shape) != tuple(first.shape):
+                raise ValueError(f"the channels differ in size: {first.axes} {tuple(first.shape)} and {s.axes} "
+                                 f"{tuple(s.shape)} (a mosaic stitched and another not?)")
     axes, shape, mapping = _layout(stacks, imagej)
-    dtype = np.dtype(first.dtype)
+    dtype = np.result_type(*[np.dtype(s.dtype) for s in stacks])   # e.g. uint16 and float32 -> float32
     nbytes = _prod(shape) * dtype.itemsize
     bigtiff = nbytes > (1 << 32) - (1 << 26)
     px, py = first.pixel_size
@@ -1615,8 +1728,9 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
         if bigtiff:
             msr._warn(f"{os.path.basename(path)}: > 4 GB, ImageJ cannot open BigTIFF hyperstacks "
                       "(Fiji's Bio-Formats importer can)")
-        tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping), imagej=True,
-                         metadata=md, **kwargs)
+        _write_or_remove(path, lambda fh: tifffile.imwrite(fh, _iter_planes(stacks, axes, shape, mapping,
+                                                                                     dtype),
+                                                         imagej=True, metadata=md, **kwargs))
     else:
         ident = f"#{first.index} {first.source}" if not first.virtual else first.channel_id or first.source
         md = {"axes": axes, "Name": _xml_safe(f"{os.path.basename(msr.path)} {ident} {first.time}")}
@@ -1635,10 +1749,15 @@ def export_group(msr: MSRFile, stacks: list[DataStack], path: str, imagej: bool 
                 per_t = _prod(shape[1:-2])
                 deltas = [float(t) for t in ts for _ in range(per_t)]
                 md["Plane"] = {"DeltaT": deltas, "DeltaTUnit": ["s"] * len(deltas)}
-        md["Channel"] = {"Name": names if "C" in axes else names[:1]}
+        if "C" in axes:   # a name per channel: the stacks merged, or the channels of a stack of its own
+            nc = shape[axes.index("C")]
+            md["Channel"] = {"Name": names if len(names) == nc else [f"{names[0]} {i + 1}" for i in range(nc)]}
+        else:
+            md["Channel"] = {"Name": names[:1]}
         md["MapAnnotation"] = _annotation(stacks)
-        tifffile.imwrite(_fs_path(path), _iter_planes(stacks, axes, shape, mapping), ome=True,
-                         metadata=md, **kwargs)
+        _write_or_remove(path, lambda fh: tifffile.imwrite(fh, _iter_planes(stacks, axes, shape, mapping,
+                                                                                     dtype),
+                                                         ome=True, metadata=md, **kwargs))
     return {"file": os.path.basename(path), "stacks": [s.index for s in stacks], "channels": names,
             "axes": axes, "shape": shape, "dtype": dtype.name,
             "pixel_size": [px, py], "time_increment": dt if "T" in axes else None}
@@ -1678,11 +1797,11 @@ def export(path: str, outdir: str | None = None, imagej: bool = False, group: st
         written = []
         for gi, members in enumerate(groups, 1):
             s = members[0]
+            when = [_safe(s.time.replace(":", ""))] if s.time else []   # no 'stack' filler for a stack without time
             if len(members) > 1:
-                parts = [f"S{gi:02d}", _safe(s.source), _safe(s.time.replace(":", "")), f"{len(members)}ch"]
+                parts = [f"S{gi:02d}", _safe(s.source), *when, f"{len(members)}ch"]
             else:
-                parts = [f"S{gi:02d}", _safe(s.channel_id.split(":")[0] or s.source),
-                         _safe(s.time.replace(":", ""))]
+                parts = [f"S{gi:02d}", _safe(s.channel_id.split(":")[0] or s.source), *when]
             base = os.path.join(folder, "_".join(parts))
             rec = None
             if not timestamps_only:
@@ -1751,7 +1870,8 @@ def main(argv=None) -> int:
     ap.add_argument("--group", choices=["auto", "geometry", "none"], default="auto",
                     help="merging of stacks into multi-channel files: 'auto' (default) merges only "
                     "channels acquired together (same time, geometry and settings, different "
-                    "detectors); 'geometry' merges any stacks with equal time stamp and geometry; "
+                    "detectors); 'geometry' merges stacks of equal geometry acquired together, also with "
+                    "other settings or one detector's copies (equal time stamp); "
                     "'none' writes one file per stack")
     ap.add_argument("--compress", choices=["zlib", "lzw", "zstd"], default=None,
                     help="lossless compression (default: none)")

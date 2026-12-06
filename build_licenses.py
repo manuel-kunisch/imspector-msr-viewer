@@ -13,11 +13,13 @@ THIRD_PARTY_NOTICES.md). license_datas() returns the PyInstaller data entries th
     LICENSES/LGPL-3.0.txt               GNU Lesser General Public License v3
     LICENSES/BUNDLED.txt                each bundled component with version, license and home page
     LICENSES/<package>-<version>/...    the license files each bundled package ships
-    LICENSES/Python-<version>/LICENSE.txt
+    LICENSES/Python-<version>/LICENSE.txt, license.rst, ...
     LICENSES/ffmpeg-<version>/BUILD.txt what the bundled ffmpeg says about itself (version, configure line)
 
-The third-party code inside Qt and ffmpeg has no license files in the wheels; THIRD_PARTY_NOTICES.md points
-to it. The packages are found from what PyInstaller's Analysis collected, so the list follows the build.
+The third-party code inside Qt, Python, SciPy and ffmpeg has no license files in the wheels; upstream_licenses.py
+adds those texts (Qt-<version>/, Python-<version>/, scipy-<version>/bundled/, ffmpeg-<version>/), from the
+cache LICENSES/upstream/ or downloaded into it. The packages are found from what PyInstaller's Analysis
+collected, so the list follows the build.
 """
 
 from __future__ import annotations
@@ -29,8 +31,9 @@ import sys
 import sysconfig
 from pathlib import Path
 
-# license files in a distribution: file names containing these (upper case), not code
-_LICENSE_WORDS = ("LICEN", "COPYING", "NOTICE", "AUTHORS")
+# license files in a distribution: file names containing these (upper case), not code; PATENTS files carry
+# the patent grants of codecs (rav1e in imagecodecs, libvpx, libwebp)
+_LICENSE_WORDS = ("LICEN", "COPYING", "NOTICE", "AUTHORS", "PATENT")
 _CODE_SUFFIXES = (".py", ".pyc", ".pyd", ".so", ".dll", ".dylib")
 # the frozen app runs code of these too (bootloader, loader and runtime hooks), though nothing imports them
 _ALWAYS = ("pyinstaller", "pyinstaller-hooks-contrib")
@@ -123,8 +126,8 @@ def _ffmpegs(analysis) -> list[tuple[str, Path]]:
     return list(out.items())
 
 
-def _ffmpeg_build(exe: Path) -> tuple[str, str]:
-    """(license, report) of an ffmpeg executable: what it says with -version, -buildconf and -L.
+def _ffmpeg_build(exe: Path) -> tuple[str, str, list[str]]:
+    """(license, report, configure options) of an ffmpeg executable: what it says with -version, -buildconf, -L.
 
     FFmpeg's license follows its configure line: --enable-gpl makes it GPL v2 or later, with
     --enable-version3 GPL v3 or later; without --enable-gpl it is LGPL (v3 or later with version3)."""
@@ -158,7 +161,7 @@ def _ffmpeg_build(exe: Path) -> tuple[str, str]:
         lic = "unknown"
     else:
         lic = ("GPL" if gpl else "LGPL") + ("-3.0-or-later" if v3 else "-2.0-or-later" if gpl else "-2.1-or-later")
-    return lic, "\n".join(parts)
+    return lic, "\n".join(parts), re.findall(r"--(?:enable|disable)-[\w-]+", conf)
 
 
 def license_datas(analysis, project_root: Path, workpath: str | Path) -> list[tuple[str, str, str]]:
@@ -219,8 +222,10 @@ def license_datas(analysis, project_root: Path, workpath: str | Path) -> list[tu
                 lic += " (text: LGPL-3.0.txt / GPL-3.0.txt)" if "LGPL" in lic.upper() else " (text: GPL-3.0.txt)"
         rows.append((meta["Name"], dist.version, lic, _home(meta)))
 
+    ffmpeg_version, ffmpeg_options, ffmpeg_license = None, [], None
     for version, exe in _ffmpegs(analysis):
-        lic, report = _ffmpeg_build(exe)
+        lic, report, ffmpeg_options = _ffmpeg_build(exe)
+        ffmpeg_version, ffmpeg_license = version, lic
         build = out_dir / f"ffmpeg-{version}" / "BUILD.txt"
         build.parent.mkdir(parents=True, exist_ok=True)
         build.write_text(
@@ -237,6 +242,16 @@ def license_datas(analysis, project_root: Path, workpath: str | Path) -> list[tu
         rows.append(("ffmpeg (executable from imageio-ffmpeg)", version,
                      f"{lic} (text: GPL-3.0.txt; build: ffmpeg-{version}/BUILD.txt)", "https://ffmpeg.org"))
 
+    # the third-party code compiled into Qt, Python, SciPy and ffmpeg, whose texts no wheel ships
+    import upstream_licenses
+    versions = {re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower(): d.version for d in dists}
+    qt_binaries = {upstream_licenses.qt_binary(str(e[0])) for e in analysis.binaries} - {None}
+    files, sections, warnings = upstream_licenses.collect(
+        project_root, qt_version=versions.get("pyqt5-qt5"), qt_binaries=qt_binaries, python_version=py_version,
+        scipy_version=versions.get("scipy"), ffmpeg_version=ffmpeg_version, ffmpeg_options=ffmpeg_options,
+        ffmpeg_license=ffmpeg_license)
+    datas += [(f"LICENSES/{dest}", str(src), "DATA") for dest, src in files]
+
     width = [max(len(r[i]) for r in rows) for i in range(3)]
     lines = [
         f"Software in the MSR Viewer {app_version} app ({platform.system()} {platform.machine()}): "
@@ -248,9 +263,18 @@ def license_datas(analysis, project_root: Path, workpath: str | Path) -> list[tu
         "",
     ]
     lines += [f"{n:<{width[0]}}  {v:<{width[1]}}  {lic:<{width[2]}}  {home}".rstrip() for n, v, lic, home in rows]
+    for title, part_rows in sections:
+        if part_rows:
+            w = [max(len(r[i]) for r in part_rows) for i in range(2)]
+            lines += ["", title + ": name, license, where", ""]
+            lines += [f"{n:<{w[0]}}  {lic:<{w[1]}}  {where}".rstrip() for n, lic, where in part_rows]
+    if warnings:   # what the build could not include, so that the list does not claim more than the app holds
+        lines += ["", "Not included:"] + [f"- {w}" for w in warnings]
     bundled = out_dir / "BUNDLED.txt"
     bundled.write_text("\n".join(lines) + "\n", encoding="utf-8")
     datas.append(("LICENSES/BUNDLED.txt", str(bundled), "DATA"))
     if missing:
         print(f"build_licenses: no license files shipped by: {', '.join(missing)}", file=sys.stderr)
+    for warning in warnings:
+        print(f"build_licenses: {warning}", file=sys.stderr)
     return datas

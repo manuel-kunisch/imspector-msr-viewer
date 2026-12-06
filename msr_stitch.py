@@ -21,6 +21,18 @@ from PyQt5.QtCore import Qt
 
 import msr_mosaic as mm
 
+NOTICE_COLOR = "#e0a040"   # orange notices, as msr_viewer.NOTICE_COLOR
+
+
+def _name(m: mm.Mosaic) -> str:
+    """'P_6', or the detector when the file names no channel."""
+    return m.channel or m.detector
+
+
+def _names(ms: list) -> str:
+    names = [_name(m) for m in ms]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
 
 class RegisterThread(QtCore.QThread):
     """Registration (or orientation detection) of one mosaic in the background."""
@@ -45,7 +57,7 @@ class RegisterThread(QtCore.QThread):
                 result = mm.detect_orientation(self.mosaic, self.options, report, lambda: self._cancel)
             else:
                 result = mm.register(self.mosaic, self.options, self.orientation, report, lambda: self._cancel)
-            self.done.emit(result)
+            self.done.emit(None if self._cancel else result)   # cancelled during the last pair or the solve too
         except InterruptedError:
             self.done.emit(None)
         except Exception as exc:  # shown in the panel
@@ -180,6 +192,14 @@ class MosaicPanel(QtWidgets.QWidget):
         self.summary.setWordWrap(True)
         self.summary.setTextInteractionFlags(Qt.TextSelectableByMouse)
         rf.addRow(self.summary)
+        # the other channels of the mosaic placed otherwise (stitched / not): Composite cannot merge them
+        self.sync_note = QtWidgets.QLabel()
+        self.sync_note.setWordWrap(True)
+        self.sync_note.setTextFormat(Qt.RichText)
+        self.sync_note.setTextInteractionFlags(Qt.TextBrowserInteraction)
+        self.sync_note.linkActivated.connect(self._sync_link)
+        self.sync_note.hide()
+        rf.addRow(self.sync_note)
         lay.addWidget(reg)
 
         # -- results ----------------------------------------------------------------------
@@ -205,9 +225,7 @@ class MosaicPanel(QtWidgets.QWidget):
         self.copy_report = QtWidgets.QPushButton("Copy report")
         self.copy_report.setToolTip("Tile positions and all overlap measurements as text")
         self.copy_report.clicked.connect(self._copy_report)
-        self.copy_all = QtWidgets.QPushButton("Apply to all mosaics")
-        self.copy_all.setToolTip("Use this layout, registration and blending for the other mosaics of the file\n"
-                                 "with the same tiles (other detectors), e.g. for a composite")
+        self.copy_all = QtWidgets.QPushButton("Apply to all channels")
         self.copy_all.clicked.connect(self._apply_to_siblings)
         more.addWidget(self.copy_report)
         more.addStretch(1)
@@ -280,7 +298,94 @@ class MosaicPanel(QtWidgets.QWidget):
         busy = self.busy
         self.run.setEnabled(not busy)
         self.detect.setEnabled(not busy)
+        self.copy_all.setEnabled(not busy)   # its layout comes when the registration has finished
         self.copy_all.setVisible(bool(self.siblings))
+        what = "channels" if self._siblings_are_channels() else "mosaics"
+        self.copy_all.setText(f"Apply to all {what}")
+        self.copy_all.setToolTip(f"Use this layout, registration and blending for {_names(self.siblings)}\n"
+                                 f"(the other {what} of the file with the same tiles), e.g. for a composite"
+                                 if self.siblings else "")
+        self._update_sync_note()
+
+    def _siblings_are_channels(self) -> bool:
+        """The other mosaics of the same tiles are other detectors: the channels of one mosaic scan."""
+        dets = [m.detector_key for m in [self.mosaic] + self.siblings] if self.mosaic is not None else []
+        return bool(self.siblings) and len(set(dets)) == len(dets)
+
+    def _own_layout(self, o) -> bool:
+        """The other mosaic *o* has a layout of its own that copying this one's would undo: it is stitched, or this
+        one has the default orientation and *o* another (set or detected)."""
+        m = self.mosaic
+        return o.layout == "aligned" or (tuple(m.orientation) == tuple(mm.DEFAULT_ORIENTATION)
+                                         and tuple(o.orientation) != tuple(m.orientation))
+
+    def _update_sync_note(self) -> None:
+        """Say so when the other channels are placed otherwise than this one (one stitched, the other not, another
+        orientation): their fused images differ in size or do not line up, so Composite leaves them out.  The links
+        make them alike without undoing anything: this layout for the others when they have none of their own, else
+        (also) the layout of each channel that has one (its stitching or orientation).  Nothing while a
+        registration runs (its result comes later)."""
+        m = self.mosaic
+        running = self.thread is not None
+        off = [o for o in self.siblings if not o.same_placement(m)] if m is not None and not running else []
+        if not off:
+            self.copy_all.setStyleSheet("")
+            self.sync_note.hide()
+            return
+        what = "channels" if self._siblings_are_channels() else "mosaics"
+        verb = "is" if len(off) == 1 else "are"
+        own = self._own_layout
+        sources = []          # one per distinct layout of its own
+        for o in off:
+            if own(o) and not any(o.same_placement(x) for x in sources):
+                sources.append(o)
+        take = " or ".join(f"<a href='take:{self.siblings.index(x)}'>{_name(x)}</a>" for x in sources)
+        # the button (this layout for all) is the way only when it undoes nothing
+        self.copy_all.setStyleSheet("" if sources else f"QPushButton {{ color: {NOTICE_COLOR}; font-weight: bold; }}")
+        if sources and m.layout != "aligned":   # this one is the plain one: it takes a layout of the others
+            why = ", ".join(f"{_name(x)} {'is stitched' if x.layout == 'aligned' else 'has another orientation'}"
+                            for x in sources)
+            text = (f"{why}, {_name(m)} not: Composite merges only {what} placed alike. "
+                    f"Place {_name(m)} like {take}"
+                    + (" (with the others that have no layout of their own)."
+                       if any(not own(o) for o in self.siblings) else "."))
+        elif sources:
+            text = (f"{_names(off)} {verb} placed otherwise ({m.placement_difference(off[0])}): Composite merges only "
+                    f"{what} placed alike. <a href='apply'>Give {'it' if len(off) == 1 else 'them'} the layout of "
+                    f"{_name(m)}</a>, or place {_name(m)} like {take}.")
+        else:
+            state = ("still at the stage positions" if all(o.layout != "aligned" for o in off) and m.layout == "aligned"
+                     else f"placed otherwise ({m.placement_difference(off[0])})")
+            text = (f"{_names(off)} {verb} {state}: Composite merges only {what} placed alike. "
+                    f"<a href='apply'>Apply to all {what}</a> gives {'it' if len(off) == 1 else 'them'} the layout "
+                    f"of {_name(m)}.")
+        self.sync_note.setText(f"<span style='color:{NOTICE_COLOR}'>{text}</span>")
+        self.sync_note.show()
+
+    def _sync_link(self, link: str) -> None:
+        m = self.mosaic
+        if m is None or self.thread is not None:   # not while a registration runs: its result would follow
+            return
+        if link.startswith("take:"):
+            try:
+                src = self.siblings[int(link.split(":", 1)[1])]
+            except (ValueError, IndexError):
+                return
+            # this mosaic and the others take the layout of src, except a channel stitched on its own or oriented
+            # otherwise than src on its own: copying would undo that (the notice offers it as a source of its own).
+            # Decided before copying; the viewer hears of the changes when all are done (no in-between groups)
+            def keeps(o) -> bool:
+                return o.layout == "aligned" or (self._own_layout(o) and tuple(o.orientation) != tuple(src.orientation))
+            targets = [m] + [o for o in self.siblings if o is not src and not keeps(o)]
+            for other in targets:
+                other.copy_layout(src)
+            for other in targets:
+                self.changed.emit(other)
+            self._sync_controls()
+            self._fill_tables()
+            self.summary.setText(self.summary.text() + f"<br>Placed like {_name(src)}.")
+        else:
+            self._apply_to_siblings()
 
     def _source_changed(self, *_) -> None:
         self.z_shift.setEnabled(self.source.currentData() == "volume")
@@ -301,6 +406,7 @@ class MosaicPanel(QtWidgets.QWidget):
             return
         m.set_layout("aligned" if on else "stage")
         self._fill_tables()
+        self._update_sync_note()
         self.changed.emit(m)
 
     def _blend_changed(self, *_) -> None:
@@ -311,6 +417,7 @@ class MosaicPanel(QtWidgets.QWidget):
     def _subpixel_toggled(self, on: bool) -> None:
         if self.mosaic is not None:
             self.mosaic.set_subpixel(on)
+            self._update_sync_note()
             self.changed.emit(self.mosaic)
 
     def _orientation_changed(self, *_) -> None:
@@ -324,6 +431,7 @@ class MosaicPanel(QtWidgets.QWidget):
             self.stitch.setChecked(False)
             self.stitch.blockSignals(False)
             self._fill_tables()
+            self._update_sync_note()
             self.changed.emit(m)
 
     # -- registration -------------------------------------------------------------------
@@ -337,12 +445,20 @@ class MosaicPanel(QtWidgets.QWidget):
         self.thread.done.connect(lambda result, m=m, detect=detect: self._done(m, result, detect))
         self.thread.failed.connect(self._failed)
         self.thread.finished.connect(self._finished)
-        for w in (self.run, self.detect, self.stitch, self.orientation, self.source):
+        for w in (self.run, self.detect, self.stitch, self.orientation, self.source, self.copy_all):
             w.setEnabled(False)
         self.cancel.show()
         self.progress.setRange(0, 0)
         self.progress.show()
-        self.summary.setText("Detecting the orientation…" if detect else "Registering the overlaps…")
+        text = "Detecting the orientation…" if detect else "Registering the overlaps…"
+        if not detect and self.siblings:   # only this channel is stitched; say so before, not only after
+            what = "channels" if self._siblings_are_channels() else "mosaics"
+            text = (f"Registering the overlaps of {_name(m)}… {_names(self.siblings)} keep"
+                    f"{'s' if len(self.siblings) == 1 else ''} {'its' if len(self.siblings) == 1 else 'their'} "
+                    f"layout: <b>Apply to all {what}</b> afterwards gives "
+                    f"{'it' if len(self.siblings) == 1 else 'them'} the same (needed for a composite).")
+        self.summary.setText(text)
+        self._update_sync_note()   # no notice or link while it runs
         self.taskStarted.emit(self.thread)
         self.thread.start()
 
@@ -358,9 +474,10 @@ class MosaicPanel(QtWidgets.QWidget):
     def _finished(self) -> None:
         self.cancel.hide()
         self.progress.hide()
-        for w in (self.run, self.detect, self.stitch, self.orientation, self.source):
+        for w in (self.run, self.detect, self.stitch, self.orientation, self.source, self.copy_all):
             w.setEnabled(True)
         self.thread = None
+        self._update_sync_note()
 
     def _failed(self, msg: str) -> None:
         self.summary.setText(f"<span style='color:#ff7070'>Registration failed: {msg}</span>")
@@ -390,6 +507,8 @@ class MosaicPanel(QtWidgets.QWidget):
         if m is self.mosaic:
             self._sync_controls()
             self._fill_tables()
+        else:   # a sibling of the mosaic shown changed
+            self._update_sync_note()
         self.changed.emit(m)
 
     # -- results ---------------------------------------------------------------------------
@@ -450,12 +569,14 @@ class MosaicPanel(QtWidgets.QWidget):
 
     def _apply_to_siblings(self) -> None:
         m = self.mosaic
-        if m is None:
+        if m is None or not self.siblings or self.thread is not None:
             return
         for other in self.siblings:
             other.copy_layout(m)
+        for other in self.siblings:   # when all are placed alike: the viewer sees no in-between groups
             self.changed.emit(other)
-        self.summary.setText(self.summary.text() + f"<br>Applied to {len(self.siblings)} other mosaic(s).")
+        self.summary.setText(self.summary.text() + f"<br>Applied to {_names(self.siblings)}.")
+        self._update_sync_note()
 
     def _copy_report(self) -> None:
         if self.mosaic is not None:

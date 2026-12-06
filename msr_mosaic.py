@@ -46,7 +46,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import msr_reader as mr  # noqa: E402
 
-__version__ = "0.8.1"
+__version__ = "0.8.4"
 
 BLEND_MODES = {
     "linear": "Linear blend (feather across the overlap)",
@@ -73,8 +73,18 @@ def orientation_label(o: tuple) -> str:
 # finding the tiles
 # -----------------------------------------------------------------------------
 
-_NAME_RE = re.compile(r"^(?P<base>.+?) - (?P<ay>[^\[\]]+?)\[(?P<iy>\d+)\] - (?P<ax>[^\[\]]+?)\[(?P<ix>\d+)\]\s*$")
+# tile name, outer loop first: 'PMT - xyz-Table[0] - xyz-Table[2]' (7.6), 'PMT - PMT [P_1 - xyz-Table[0] - xyz-Table[2]] '
+# (7.2.5: channel P_1 and the loops in brackets)
+_NAME_RE = re.compile(r"^(?P<base>.+?) - (?P<ay>[^\[\]]+?)\[(?P<iy>\d+)\] - (?P<ax>[^\[\]]+?)\[(?P<ix>\d+)\]\]?\s*$")
 _CHANNEL_RE = re.compile(r"^(?P<dev>.*?):(?P<a>\d+):(?P<det>\d+):(?P<n>\d+)$")
+_CHANNEL_NAME_RE = re.compile(r" \[(?P<name>[^\[\]]+?)(?: - |\])")
+
+
+def channel_name(s: mr.DataStack) -> str:
+    """The channel's name in the stack's source, as ImSpector 7.2.5 writes it: 'P_1' of 'PMT - PMT [P_1 -
+    xyz-Table[0] - xyz-Table[2]] ', 'Green' of 'PMT - PMT [Green] '; '' without one (7.6: 'PMT')."""
+    m = _CHANNEL_NAME_RE.search(s.source or "")
+    return m.group("name").strip() if m else ""
 
 
 @dataclass
@@ -278,6 +288,7 @@ class Mosaic:
         self.ny = max(t.iy for t in self.tiles) + 1
         m = _CHANNEL_RE.match(first.channel_id or "")
         self.detector = f"{m.group('dev')}:{m.group('a')}:{m.group('det')}" if m else (first.channel_id or first.source)
+        self.channel = channel_name(first)   # 'P_1', '' when the file names no channel
         self.base_source = (first.source or "").split(" - ")[0] or "mosaic"
         self.orientation = DEFAULT_ORIENTATION
         self.layout = "stage"
@@ -295,7 +306,7 @@ class Mosaic:
 
     @property
     def title(self) -> str:
-        return f"Mosaic {self.nx} × {self.ny}  {self.detector}"
+        return f"Mosaic {self.nx} × {self.ny}  {self.channel or self.detector}"   # 'P_1', else 'PMT:0:4'
 
     def tile_label(self, k: int) -> str:
         t = self.tiles[k]
@@ -407,6 +418,35 @@ class Mosaic:
                     a.stage is not None and max(abs(a.stage[0] - b.stage[0]), abs(a.stage[1] - b.stage[1])) > 0.01):
                 return False
         return abs(self.px - other.px) < 1e-6 * self.px
+
+    def same_placement(self, other: "Mosaic") -> bool:
+        """The tiles sit where *other*'s sit (orientation, stage or stitched layout, registered positions, sub-pixel
+        placement), so the two fused images have the same size and line up: what a composite of the channels needs.
+        Blending is not compared (it changes neither)."""
+        if (tuple(self.orientation) != tuple(other.orientation) or self.layout != other.layout
+                or self.subpixel != other.subpixel):
+            return False
+        if self.layout != "aligned" or self.registration is other.registration:
+            return True
+        a, b = self.registration, other.registration
+        return (a is not None and b is not None and np.shape(a.positions) == np.shape(b.positions)
+                and np.allclose(a.positions, b.positions))
+
+    def placement_difference(self, other: "Mosaic") -> str:
+        """How *other* is placed otherwise ('' when alike), for messages."""
+        if tuple(self.orientation) != tuple(other.orientation):
+            return "another orientation"
+        if self.layout != other.layout:
+            return "one stitched, the other not"
+        if self.subpixel != other.subpixel:
+            return "sub-pixel placement differs"
+        return "" if self.same_placement(other) else "stitched apart"
+
+    @property
+    def detector_key(self) -> str:
+        """The detector without the copy index of a repeated acquisition ('PMT[1]:0:4' -> 'PMT:0:4'): mosaics of
+        different keys are channels, of the same key repeats or copies."""
+        return re.sub(r"\[\d+\]", "", self.detector)
 
     def copy_layout(self, other: "Mosaic") -> None:
         """Take over layout, registration, blending and orientation of a mosaic with the same grid."""

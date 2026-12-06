@@ -2,6 +2,17 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
+## Unreleased: after 0.9.0
+
+- **The license texts of the code inside hdf5plugin's HDF5 filters are bundled.** The apps ship six of its filters
+  (Blosc, Blosc2, bitshuffle, bzip2, LZ4 and Zstandard, for compressed Imaris files); 0.9.0 pointed to imagecodecs'
+  license files for their libraries and linked the filters' licenses without their texts. Now the license files of
+  everything compiled into them (the filters themselves, c-blosc, c-blosc2, LZ4, Zstandard, Snappy, zlib, ZFP, the
+  HDF5 headers and the smaller parts in them) are in `LICENSES/hdf5plugin-<version>/filters/`, pinned to
+  hdf5plugin's tag like the Qt and ffmpeg texts; `BUNDLED.txt` lists which filter contains what.
+  THIRD_PARTY_NOTICES lists them, and Microsoft's OpenMP runtime `vcomp140.dll` that imagecodecs uses.
+- The build stops when it bundles an hdf5plugin version or filter the license table does not know.
+
 ## v0.9.0 (2026-12-06): other microscopy formats with native Python readers
 
 - **Zeiss CZI and LSM, Leica LIF / LOF / XLEF, Nikon ND2, Olympus OIB / OIF / OIR, Abberior OBF, Imaris IMS,

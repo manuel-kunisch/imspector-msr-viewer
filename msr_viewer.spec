@@ -81,8 +81,8 @@ a = Analysis(
 a.binaries = [b for b in a.binaries if not re.fullmatch(r"(ucrtbase|api-ms-win-.*)\.dll", Path(b[0]).name, re.I)]
 
 # hdf5plugin (Imaris files compressed with LZ4): only the HDF5 filters microscopy files use (LZ4, zstd, Blosc,
-# Blosc2, bitshuffle, bzip2, all BSD / MIT style); the lossy scientific compressors it also ships (SZ, SZ3, ZFP, SPERR,
-# FCIDECOMP, HTJ2K) are left out, hdf5plugin then just does not register them
+# Blosc2, bitshuffle, bzip2: BSD / MIT style, the Zstandard filter Apache 2.0); the lossy scientific compressors
+# it also ships (SZ, SZ3, ZFP, SPERR, FCIDECOMP, HTJ2K) are left out, hdf5plugin then just does not register them
 _unused_h5_filters = re.compile(r"libh5(fcidecomp|sperr|sz3?|zfp|htj2k)\.", re.I)
 a.datas = [d for d in a.datas if not _unused_h5_filters.match(Path(d[0]).name)]
 a.binaries = [b for b in a.binaries if not _unused_h5_filters.match(Path(b[0]).name)]

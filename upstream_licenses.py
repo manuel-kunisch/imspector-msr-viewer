@@ -1,20 +1,22 @@
 """
-upstream_licenses.py -- license texts of the third-party code inside the bundled Qt, Python, SciPy and ffmpeg;
-used by build_licenses.py.
+upstream_licenses.py -- license texts of the third-party code inside the bundled Qt, Python, SciPy, ffmpeg and
+the HDF5 filters of hdf5plugin; used by build_licenses.py.
 
 No installed package ships these texts: the Qt wheels carry only Qt's own license, Python's LICENSE.txt does
-not reproduce everything built into Python, SciPy's wheel lacks the licenses of most code it compiles in, and
-the ffmpeg executable contains libraries (x264, x265, ...) with no text at all. upstream_licenses.json says
-where each text is upstream (raw URLs pinned to a tag or commit) and which Qt library or plugin, Python or
-SciPy version or ffmpeg configure option it belongs to. build_licenses.py calls collect() with what the build
+not reproduce everything built into Python, SciPy's wheel lacks the licenses of most code it compiles in, the
+ffmpeg executable contains libraries (x264, x265, ...) with no text at all, and hdf5plugin's wheel has only its
+own license, not those of the compression code in its filters. upstream_licenses.json says where each text
+is upstream (raw URLs pinned to a tag or commit) and which Qt library or plugin, Python or SciPy version, ffmpeg
+configure option or hdf5plugin filter it belongs to. build_licenses.py calls collect() with what the build
 bundles. The texts come from the cache LICENSES/upstream/ in the repository and are downloaded into it when
 missing, so a build with new versions (the macOS build has a newer Qt, for example) fetches them once;
 LICENSES/upstream/SOURCES.json records the URL and SHA-256 of each download. Commit the cache with it.
 
 Of a source file whose license is only in its header comment (md5.cpp, tif_lzw.c, ...), only that comment is
-kept. The build stops when it bundles a Qt library or plugin or an ffmpeg configure option the table does not
-know, or when a text cannot be downloaded, rather than ship an app without it. For a Python or SciPy version
-the table has no list for, it ships what it can (license.rst, LICENSES_bundled.txt) and prints a warning.
+kept. The build stops when it bundles a Qt library or plugin, an ffmpeg configure option, or an hdf5plugin
+version or filter the table does not know, or when a text cannot be downloaded, rather than ship an app without
+it. For a Python or SciPy version the table has no list for, it ships what it can (license.rst,
+LICENSES_bundled.txt), prints a warning and lists the gap under "Not included" in BUNDLED.txt.
 """
 
 from __future__ import annotations
@@ -241,14 +243,42 @@ def _platform() -> str:
     return {"Windows": "windows", "Darwin": "macos"}.get(platform.system(), platform.system().lower())
 
 
+def hdf5_filter(dest: str) -> str | None:
+    """Name of an HDF5 filter library of hdf5plugin from its path in the app, None for anything else.
+
+    hdf5plugin/plugins/libh5blosc.dll, .../libh5blosc.dylib, .../libh5blosc.so -> libh5blosc."""
+    p = dest.replace("\\", "/")
+    if not p.startswith("hdf5plugin/plugins/"):
+        return None
+    name = p.rsplit("/", 1)[-1]
+    return name.split(".")[0] if name.startswith("libh5") else None
+
+
 def collect(project_root: Path, *, qt_version: str | None = None, qt_binaries=(), python_version: str,
             scipy_version: str | None = None, ffmpeg_version: str | None = None, ffmpeg_options=(),
-            ffmpeg_license: str | None = None):
+            ffmpeg_license: str | None = None, hdf5plugin_version: str | None = None, hdf5_filters=()):
     """License texts for what the build bundles.
 
     Returns (files, sections, warnings): files are (path below LICENSES/, source file) pairs, sections are
     (title, rows of (name, license, where)) for BUNDLED.txt."""
     table = json.loads(TABLE.read_text(encoding="utf-8"))
+    # hdf5plugin first: an app whose filters the table does not cover stops before anything is downloaded
+    shipped_h5 = set(hdf5_filters)
+    h5_check = bool(hdf5plugin_version and shipped_h5 and "hdf5plugin" in table)
+    if h5_check:
+        hp = table["hdf5plugin"]
+        # the texts are pinned to one release's lib/ folder: another release may compile other code into them
+        if hdf5plugin_version not in hp["versions"]:
+            raise SystemExit(f"upstream_licenses: the app ships filters of hdf5plugin {hdf5plugin_version}, but "
+                             f"{TABLE.name} lists the code inside them for hdf5plugin {', '.join(hp['versions'])} "
+                             "only. Install that version for the build (pip install hdf5plugin==<version>), or check "
+                             "the new release's setup.py and lib/ folder and add it to the table.")
+        unknown = sorted(shipped_h5 - {flt for p in hp["parts"] for flt in p["filters"]})
+        if unknown:
+            raise SystemExit(f"upstream_licenses: the app ships hdf5plugin filters that {TABLE.name} does not "
+                             f"know: {', '.join(unknown)}. Add the code compiled into them (hdf5plugin's setup.py) "
+                             "with its license files, or leave them out of the app (_unused_h5_filters in the "
+                             ".spec files).")
     cache = _Cache(project_root)
     plat = _platform()
     files, sections, warnings = [], [], []
@@ -339,6 +369,20 @@ def collect(project_root: Path, *, qt_version: str | None = None, qt_binaries=()
                 lic = ffmpeg_license if p["key"] == "ffmpeg:ffmpeg" and ffmpeg_license else p["license"]
                 rows.append((p["name"], lic, ", ".join(hit or general)))
         sections.append((f"Inside ffmpeg {ffmpeg_version} (texts in ffmpeg-{ffmpeg_version}/)", rows))
+
+    # hdf5plugin: the code compiled into each HDF5 filter library the app ships (its wheel has only its own MIT
+    # license)
+    if h5_check:
+        hp = table["hdf5plugin"]
+        group = f"hdf5plugin-{hdf5plugin_version}/filters"
+        rows = []
+        for p in hp["parts"]:
+            hit = sorted(shipped_h5 & set(p["filters"]))
+            if hit and plat in p.get("platforms", [plat]):    # some code is compiled in on one platform only
+                for f in p["files"]:
+                    add(group, "hdf5plugin", f)
+                rows.append((p["name"], p["license"], ", ".join(hit)))
+        sections.append((f"Inside the HDF5 filters of hdf5plugin {hdf5plugin_version} (texts in {group}/)", rows))
 
     cache.save()
     return files, sections, warnings

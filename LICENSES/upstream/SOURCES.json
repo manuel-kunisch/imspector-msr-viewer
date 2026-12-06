@@ -1260,6 +1260,216 @@
   "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
   "downloaded": "2026-12-05"
  },
+ "hdf5plugin/HDF5-Blosc2/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/HDF5-Blosc2/LICENSE.txt",
+  "sha256": "5a3bfa5c2dbc3116e90852fa23b15d35a9dbe991aacc36aef8e9486001455ead",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/HDF5-Blosc2/LICENSES/BLOSC.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/HDF5-Blosc2/LICENSES/BLOSC.txt",
+  "sha256": "22623131a9b9f6a86a4dc6b9bccbb1d2aeb390df86bca00fc727af24735c2fae",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/HDF5-Blosc2/LICENSES/H5PY.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/HDF5-Blosc2/LICENSES/H5PY.txt",
+  "sha256": "db8da7f50d25cd18d4593b06032d2bd5fc5f0330a3845b9af80ba0b1eb214bc9",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/PyTables/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/PyTables/LICENSE.txt",
+  "sha256": "4946cf7259e8248fab0cd4579730e9d020df6eb8c6a0f39f971bb2998bf68cec",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/bitshuffle/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/bitshuffle/LICENSE",
+  "sha256": "ef357c2061cf67db298f9f1565572ee229ad9263582a9f9d0ebff5094f5d10ac",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/bzip2/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/bzip2/LICENSE",
+  "sha256": "c6dbbf828498be844a89eaa3b84adbab3199e342eb5cb2ed2f0d4ba7ec0f38a3",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSE.txt",
+  "sha256": "22623131a9b9f6a86a4dc6b9bccbb1d2aeb390df86bca00fc727af24735c2fae",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSES/BITSHUFFLE.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/BITSHUFFLE.txt",
+  "sha256": "ef357c2061cf67db298f9f1565572ee229ad9263582a9f9d0ebff5094f5d10ac",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSES/FASTLZ.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/FASTLZ.txt",
+  "sha256": "cf52909e6ed770fe81511ba62d4ebee13185d30a37d0fd7de2b56685e288ab38",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSES/LZ4.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/LZ4.txt",
+  "sha256": "fe6dc1f27f68d9dd6b0192e39be1a8f1fbed0fe86e13540f618a7133971b10b3",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSES/SNAPPY.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/SNAPPY.txt",
+  "sha256": "5221a36a801b981fbdfda7b87db64cff231a3b88223a066c325411b539df796f",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSES/STDINT.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/STDINT.txt",
+  "sha256": "f2af03db562e88539f019b1ab0881878ee82d0c80f3bce68c650064652e25d7b",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSES/ZLIB-NG.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/ZLIB-NG.txt",
+  "sha256": "f8ad3757bc2ae9f5a6af77e13b37a5721397421ce55ab16e1da49e4629264d2c",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/LICENSES/ZLIB.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/ZLIB.txt",
+  "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc/blosc/win32/pthread.c": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/blosc/win32/pthread.c",
+  "sha256": "353ebc5ec271bf7cf6280b66fa428a45e8f3d69ae07939ed7052d73ab611afbb",
+  "downloaded": "2026-12-06",
+  "kept": "license comment only"
+ },
+ "hdf5plugin/c-blosc/internal-complibs/zlib-1.3.1/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/internal-complibs/zlib-1.3.1/LICENSE",
+  "sha256": "845efc77857d485d91fb3e0b884aaa929368c717ae8186b66fe1ed2495753243",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc2/LICENSE.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSE.txt",
+  "sha256": "22623131a9b9f6a86a4dc6b9bccbb1d2aeb390df86bca00fc727af24735c2fae",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc2/LICENSES/BITSHUFFLE.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/BITSHUFFLE.txt",
+  "sha256": "ef357c2061cf67db298f9f1565572ee229ad9263582a9f9d0ebff5094f5d10ac",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc2/LICENSES/FASTLZ.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/FASTLZ.txt",
+  "sha256": "cf52909e6ed770fe81511ba62d4ebee13185d30a37d0fd7de2b56685e288ab38",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc2/LICENSES/LZ4.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/LZ4.txt",
+  "sha256": "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc2/LICENSES/ZLIB.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/ZLIB.txt",
+  "sha256": "d3c80be055d94d798eaa786116e84fa0b010bc11420b5d2060d978ea77845436",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc2/LICENSES/ZSTD.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/ZSTD.txt",
+  "sha256": "2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/c-blosc2/blosc/win32/threading.c": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/blosc/win32/threading.c",
+  "sha256": "1a9b5eafa74a61d5caf88f9eb37b98b7664b1608a8fc2cd6e1d736f2a68a4c3d",
+  "downloaded": "2026-12-06",
+  "kept": "license comment only"
+ },
+ "hdf5plugin/c-blosc2/plugins/codecs/ndlz/xxhash.c": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/plugins/codecs/ndlz/xxhash.c",
+  "sha256": "685ac6e9e32d1b5800ccb67cf3698c7f3f30130c159d385b5de34bf4d07a8e70",
+  "downloaded": "2026-12-06",
+  "kept": "license comment only"
+ },
+ "hdf5plugin/hdf5-blosc/LICENSES/BLOSC.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5-blosc/LICENSES/BLOSC.txt",
+  "sha256": "c0f595aa91237b91dd34500a4aa9b2e0e4f29d2b55ced8b3e47d83d3b3bb59aa",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5-blosc/LICENSES/BLOSC_HDF5.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5-blosc/LICENSES/BLOSC_HDF5.txt",
+  "sha256": "ebd6b4eba7bdf7e8e64a7aaab761827c91d553740c2d5cc0bccc89381c89671b",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5-blosc/LICENSES/H5PY.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5-blosc/LICENSES/H5PY.txt",
+  "sha256": "db8da7f50d25cd18d4593b06032d2bd5fc5f0330a3845b9af80ba0b1eb214bc9",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5/COPYING": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5/COPYING",
+  "sha256": "1001425406c6f36ba30f7ac863c4b44a0355dfd5a0a0cf71e1f27201193a3f1e",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5_plugins/COPYING": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/COPYING",
+  "sha256": "e8f6edb2096ddb006cb6e6e1e66d285537038bafae72585ee40811e415b15534",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5_plugins/LZ4/Additional_Legal/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/LZ4/Additional_Legal/LICENSE",
+  "sha256": "10bc1b96982db456bf6d8ccd91568f477d160842c80a6fb38db10b29135ca481",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5_plugins/LZ4/Additional_Legal/h5py_Copyrights_and_Licenses.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/LZ4/Additional_Legal/h5py_Copyrights_and_Licenses.txt",
+  "sha256": "eff8f7d97535e1a1dc36d0ab8c0728517670b261cf0013fe9593482798e38871",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5_plugins/ZSTD/Additional_Legal/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/ZSTD/Additional_Legal/LICENSE",
+  "sha256": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/hdf5_plugins/ZSTD/Additional_Legal/PyTables_Copyrights_and_Licenses.txt": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/ZSTD/Additional_Legal/PyTables_Copyrights_and_Licenses.txt",
+  "sha256": "f3a5014937821af47b5f4cb98f4e279bfab73a518f022254535f691c4746c890",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/lz4-clib/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/lz4-clib/LICENSE",
+  "sha256": "4bc9c403f6b679cc076dee210e0e21c27b4e8f6d3fb43d85364c76657bfaaac5",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/lz4-clib/lib/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/lz4-clib/lib/LICENSE",
+  "sha256": "8b58c446121a109ccf32edc094bba3010a3d85e4ee3702950db55e4d3e87736c",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/snappy/COPYING": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/snappy/COPYING",
+  "sha256": "55172044f7e241207117448a4d9d6ba1d0925c8ad66b5d4c08c70adfa9cc3de6",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/snappy/snappy-c.cc": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/snappy/snappy-c.cc",
+  "sha256": "bd06ca0e8243940aaee6c42cf13aa212870b9b1b7d036727fc636f02c37e797d",
+  "downloaded": "2026-12-06",
+  "kept": "license comment only"
+ },
+ "hdf5plugin/zfp/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zfp/LICENSE",
+  "sha256": "3a5eb0afef5c157575ec0cf4207fa8f1007d88aeb79fc59127c38cfbf1a30e2c",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/zfp/NOTICE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zfp/NOTICE",
+  "sha256": "f4247dde07952a5ff866b24e45b5cdd1fce410cdb2e038255a1635867f59c10c",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/zstd/LICENSE": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zstd/LICENSE",
+  "sha256": "7055266497633c9025b777c78eb7235af13922117480ed5c674677adc381c9d8",
+  "downloaded": "2026-12-06"
+ },
+ "hdf5plugin/zstd/lib/dictBuilder/divsufsort.c": {
+  "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zstd/lib/dictBuilder/divsufsort.c",
+  "sha256": "2081acb08865f623857d2c0dcb0e79fce9489f01416528c30cfee7097915c616",
+  "downloaded": "2026-12-06",
+  "kept": "license comment only"
+ },
  "scipy-1.18.1/bundled/LICENSES_bundled.txt": {
   "url": "https://raw.githubusercontent.com/scipy/scipy/v1.18.1/LICENSES_bundled.txt",
   "sha256": "45b1a2cf4eb57277812fcbca2b6af7d84e98c942a5e4dcc360610f49de16c63f",

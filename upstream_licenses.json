@@ -1,5 +1,5 @@
 {
- "_about": "Where the upstream license texts of the third-party code inside the bundled Qt, Python, SciPy and ffmpeg are (raw URLs pinned to tags or commits); read by upstream_licenses.py. Made from a checked research of the qt_attribution.json files, SciPy's LICENSES_bundled.txt, CPython's license.rst and the ffmpeg configure line (2026-11-30 to 2026-12-05). {tag} / {version} are filled in by the build.",
+ "_about": "Where the upstream license texts of the third-party code inside the bundled Qt, Python, SciPy, ffmpeg and hdf5plugin's HDF5 filters are (raw URLs pinned to tags or commits); read by upstream_licenses.py. Made from a checked research of the qt_attribution.json files, SciPy's LICENSES_bundled.txt, CPython's license.rst, the ffmpeg configure line (2026-11-30 to 2026-12-05) and hdf5plugin's setup.py and lib/ tree (2026-12-06). {tag} / {version} are filled in by the build.",
  "qt": {
   "tags": {
    "5.15.2": "v5.15.2"
@@ -3644,6 +3644,386 @@
      {
       "url": "https://raw.githubusercontent.com/gcc-mirror/gcc/releases/gcc-16.2.0/COPYING.RUNTIME",
       "dest": "libraries/gcc/COPYING.RUNTIME"
+     }
+    ]
+   }
+  ]
+ },
+ "hdf5plugin": {
+  "versions": [
+   "7.1.0"
+  ],
+  "about": "Per shipped filter library (hdf5plugin/plugins/libh5*.dll / .dylib / .so), the code compiled into it as hdf5plugin's setup.py builds it, with the license files of its lib/ folder at the tag v7.1.0 (of a source file only its license comment); 'platforms' marks code compiled in on one platform only.",
+  "parts": [
+   {
+    "key": "hdf5plugin:hdf5-blosc",
+    "name": "hdf5-blosc (the Blosc HDF5 filter)",
+    "license": "MIT (with the Blosc and h5py notices it carries)",
+    "filters": [
+     "libh5blosc"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5-blosc/LICENSES/BLOSC_HDF5.txt",
+      "dest": "hdf5-blosc/LICENSES/BLOSC_HDF5.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5-blosc/LICENSES/BLOSC.txt",
+      "dest": "hdf5-blosc/LICENSES/BLOSC.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5-blosc/LICENSES/H5PY.txt",
+      "dest": "hdf5-blosc/LICENSES/H5PY.txt"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:c-blosc",
+    "name": "c-blosc",
+    "license": "BSD-3-Clause; its parts: bitshuffle and FastLZ MIT, LZ4 BSD-2-Clause, Snappy and stdint.h BSD-3-Clause, zlib and zlib-ng's fastcopy code Zlib",
+    "filters": [
+     "libh5blosc"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSE.txt",
+      "dest": "c-blosc/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/BITSHUFFLE.txt",
+      "dest": "c-blosc/LICENSES/BITSHUFFLE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/FASTLZ.txt",
+      "dest": "c-blosc/LICENSES/FASTLZ.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/LZ4.txt",
+      "dest": "c-blosc/LICENSES/LZ4.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/SNAPPY.txt",
+      "dest": "c-blosc/LICENSES/SNAPPY.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/STDINT.txt",
+      "dest": "c-blosc/LICENSES/STDINT.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/ZLIB-NG.txt",
+      "dest": "c-blosc/LICENSES/ZLIB-NG.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/LICENSES/ZLIB.txt",
+      "dest": "c-blosc/LICENSES/ZLIB.txt"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:HDF5-Blosc2",
+    "name": "HDF5-Blosc2 (the Blosc2 HDF5 filter)",
+    "license": "MIT (with the Blosc and h5py notices it carries)",
+    "filters": [
+     "libh5blosc2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/HDF5-Blosc2/LICENSE.txt",
+      "dest": "HDF5-Blosc2/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/HDF5-Blosc2/LICENSES/BLOSC.txt",
+      "dest": "HDF5-Blosc2/LICENSES/BLOSC.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/HDF5-Blosc2/LICENSES/H5PY.txt",
+      "dest": "HDF5-Blosc2/LICENSES/H5PY.txt"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:c-blosc2",
+    "name": "c-blosc2",
+    "license": "BSD-3-Clause; its parts: bitshuffle and FastLZ MIT, LZ4 BSD-2-Clause, zlib Zlib, Zstandard BSD-3-Clause",
+    "filters": [
+     "libh5blosc2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSE.txt",
+      "dest": "c-blosc2/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/BITSHUFFLE.txt",
+      "dest": "c-blosc2/LICENSES/BITSHUFFLE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/FASTLZ.txt",
+      "dest": "c-blosc2/LICENSES/FASTLZ.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/LZ4.txt",
+      "dest": "c-blosc2/LICENSES/LZ4.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/ZLIB.txt",
+      "dest": "c-blosc2/LICENSES/ZLIB.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/LICENSES/ZSTD.txt",
+      "dest": "c-blosc2/LICENSES/ZSTD.txt"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:xxhash",
+    "name": "xxHash (in c-blosc2's NDLZ codec)",
+    "license": "BSD-2-Clause",
+    "filters": [
+     "libh5blosc2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/plugins/codecs/ndlz/xxhash.c",
+      "dest": "c-blosc2/plugins/codecs/ndlz/xxhash.c"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:win32-threads",
+    "name": "Windows threads code of c-blosc and c-blosc2 (from Git, Andrzej K. Haczewski)",
+    "license": "MIT",
+    "filters": [
+     "libh5blosc",
+     "libh5blosc2"
+    ],
+    "platforms": [
+     "windows"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/blosc/win32/pthread.c",
+      "dest": "c-blosc/blosc/win32/pthread.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc2/blosc/win32/threading.c",
+      "dest": "c-blosc2/blosc/win32/threading.c"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:PyTables",
+    "name": "PyTables (the bzip2 HDF5 filter; hdf5plugin's documentation also names its license for the Blosc2 filter)",
+    "license": "BSD-3-Clause",
+    "filters": [
+     "libh5bzip2",
+     "libh5blosc2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/PyTables/LICENSE.txt",
+      "dest": "PyTables/LICENSE.txt"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:bzip2",
+    "name": "bzip2 / libbzip2",
+    "license": "bzip2-1.0.6",
+    "filters": [
+     "libh5bzip2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/bzip2/LICENSE",
+      "dest": "bzip2/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:bitshuffle",
+    "name": "bitshuffle (filter and HDF5 plugin)",
+    "license": "MIT",
+    "filters": [
+     "libh5bshuf"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/bitshuffle/LICENSE",
+      "dest": "bitshuffle/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:hdf5_plugins",
+    "name": "The HDF Group's hdf5_plugins (the LZ4 and Zstandard HDF5 filters)",
+    "license": "BSD-3-Clause style (The HDF Group)",
+    "filters": [
+     "libh5lz4",
+     "libh5zstd"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/COPYING",
+      "dest": "hdf5_plugins/COPYING"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:H5Zlz4",
+    "name": "LZ4 HDF5 filter of hdf5_plugins (originally Dectris lz4-hdf5)",
+    "license": "BSD-2-Clause (with the h5py notices it carries)",
+    "filters": [
+     "libh5lz4"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/LZ4/Additional_Legal/LICENSE",
+      "dest": "hdf5_plugins/LZ4/Additional_Legal/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/LZ4/Additional_Legal/h5py_Copyrights_and_Licenses.txt",
+      "dest": "hdf5_plugins/LZ4/Additional_Legal/h5py_Copyrights_and_Licenses.txt"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:H5Zzstd",
+    "name": "Zstandard HDF5 filter of hdf5_plugins",
+    "license": "Apache-2.0 (with the PyTables notice it carries)",
+    "filters": [
+     "libh5zstd"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/ZSTD/Additional_Legal/LICENSE",
+      "dest": "hdf5_plugins/ZSTD/Additional_Legal/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5_plugins/ZSTD/Additional_Legal/PyTables_Copyrights_and_Licenses.txt",
+      "dest": "hdf5_plugins/ZSTD/Additional_Legal/PyTables_Copyrights_and_Licenses.txt"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:lz4",
+    "name": "LZ4 library",
+    "license": "BSD-2-Clause (its lib/ folder)",
+    "filters": [
+     "libh5blosc",
+     "libh5blosc2",
+     "libh5bshuf",
+     "libh5lz4"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/lz4-clib/LICENSE",
+      "dest": "lz4-clib/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/lz4-clib/lib/LICENSE",
+      "dest": "lz4-clib/lib/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:zstd",
+    "name": "Zstandard library",
+    "license": "BSD-3-Clause (of its BSD / GPL-2.0 choice)",
+    "filters": [
+     "libh5blosc",
+     "libh5blosc2",
+     "libh5bshuf",
+     "libh5zstd"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zstd/LICENSE",
+      "dest": "zstd/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:divsufsort",
+    "name": "libdivsufsort-lite (in Zstandard's dictionary builder; code linked on macOS, its tables also on Windows)",
+    "license": "MIT",
+    "filters": [
+     "libh5blosc2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zstd/lib/dictBuilder/divsufsort.c",
+      "dest": "zstd/lib/dictBuilder/divsufsort.c"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:zlib",
+    "name": "zlib 1.3.1 (from c-blosc)",
+    "license": "Zlib",
+    "filters": [
+     "libh5blosc",
+     "libh5blosc2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/c-blosc/internal-complibs/zlib-1.3.1/LICENSE",
+      "dest": "c-blosc/internal-complibs/zlib-1.3.1/LICENSE"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:snappy",
+    "name": "Snappy",
+    "license": "BSD-3-Clause (Google; its C bindings snappy-c by Martin Gieseking)",
+    "filters": [
+     "libh5blosc"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/snappy/COPYING",
+      "dest": "snappy/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/snappy/snappy-c.cc",
+      "dest": "snappy/snappy-c.cc"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:zfp",
+    "name": "ZFP (the Blosc2 filter's ZFP codec)",
+    "license": "BSD-3-Clause",
+    "filters": [
+     "libh5blosc2"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zfp/LICENSE",
+      "dest": "zfp/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/zfp/NOTICE",
+      "dest": "zfp/NOTICE"
+     }
+    ]
+   },
+   {
+    "key": "hdf5plugin:hdf5",
+    "name": "HDF5 headers the filters are compiled with",
+    "license": "BSD-3-Clause style (HDF5 license)",
+    "filters": [
+     "libh5blosc",
+     "libh5blosc2",
+     "libh5bshuf",
+     "libh5bzip2",
+     "libh5lz4",
+     "libh5zstd"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/silx-kit/hdf5plugin/v7.1.0/lib/hdf5/COPYING",
+      "dest": "hdf5/COPYING"
      }
     ]
    }

@@ -16,10 +16,10 @@ THIRD_PARTY_NOTICES.md). license_datas() returns the PyInstaller data entries th
     LICENSES/Python-<version>/LICENSE.txt, license.rst, ...
     LICENSES/ffmpeg-<version>/BUILD.txt what the bundled ffmpeg says about itself (version, configure line)
 
-The third-party code inside Qt, Python, SciPy and ffmpeg has no license files in the wheels; upstream_licenses.py
-adds those texts (Qt-<version>/, Python-<version>/, scipy-<version>/bundled/, ffmpeg-<version>/), from the
-cache LICENSES/upstream/ or downloaded into it. The packages are found from what PyInstaller's Analysis
-collected, so the list follows the build.
+The third-party code inside Qt, Python, SciPy, ffmpeg and hdf5plugin's HDF5 filters has no license files in the
+wheels; upstream_licenses.py adds those texts (Qt-<version>/, Python-<version>/, scipy-<version>/bundled/,
+ffmpeg-<version>/, hdf5plugin-<version>/filters/), from the cache LICENSES/upstream/ or downloaded into it.
+The packages are found from what PyInstaller's Analysis collected, so the list follows the build.
 """
 
 from __future__ import annotations
@@ -242,14 +242,18 @@ def license_datas(analysis, project_root: Path, workpath: str | Path) -> list[tu
         rows.append(("ffmpeg (executable from imageio-ffmpeg)", version,
                      f"{lic} (text: GPL-3.0.txt; build: ffmpeg-{version}/BUILD.txt)", "https://ffmpeg.org"))
 
-    # the third-party code compiled into Qt, Python, SciPy and ffmpeg, whose texts no wheel ships
+    # the third-party code compiled into Qt, Python, SciPy, ffmpeg and hdf5plugin's filters, whose texts no wheel ships
     import upstream_licenses
     versions = {re.sub(r"[-_.]+", "-", d.metadata["Name"]).lower(): d.version for d in dists}
     qt_binaries = {upstream_licenses.qt_binary(str(e[0])) for e in analysis.binaries} - {None}
+    # hdf5plugin's filters: its PyInstaller hook collects them as data files, which PyInstaller may move to the
+    # binaries; both lists are read after the .spec files dropped the unused filters
+    hdf5_filters = {upstream_licenses.hdf5_filter(str(e[0])) for e in list(analysis.binaries) + list(analysis.datas)}
     files, sections, warnings = upstream_licenses.collect(
         project_root, qt_version=versions.get("pyqt5-qt5"), qt_binaries=qt_binaries, python_version=py_version,
         scipy_version=versions.get("scipy"), ffmpeg_version=ffmpeg_version, ffmpeg_options=ffmpeg_options,
-        ffmpeg_license=ffmpeg_license)
+        ffmpeg_license=ffmpeg_license, hdf5plugin_version=versions.get("hdf5plugin"),
+        hdf5_filters=hdf5_filters - {None})
     datas += [(f"LICENSES/{dest}", str(src), "DATA") for dest, src in files]
 
     width = [max(len(r[i]) for r in rows) for i in range(3)]

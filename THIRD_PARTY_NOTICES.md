@@ -74,9 +74,10 @@ they ship in `LICENSES/Qt-<version>/`, with Qt's own license files; Qt's list fo
 <https://doc.qt.io/archives/qt-5.15/licenses-used-in-qt.html>.
 
 `d3dcompiler_47.dll` and the Microsoft Visual C++ runtime (`vcruntime140*.dll`, `msvcp140*.dll`, also as
-renamed copies in `numpy.libs`) in the Windows app are Microsoft's Distributable Code, Copyright (c) Microsoft
-Corporation, redistributed under Microsoft's terms for redistributable code (not under the GNU GPL or the MIT
-License). The Universal C Runtime is part of Windows 10 and 11 and is not included.
+renamed copies in `numpy.libs`, and the OpenMP runtime `vcomp140.dll` that imagecodecs uses) in the Windows app
+are Microsoft's Distributable Code, Copyright (c) Microsoft Corporation, redistributed under Microsoft's terms
+for redistributable code (not under the GNU GPL or the MIT License). The Universal C Runtime is part of Windows
+10 and 11 and is not included.
 
 ## ffmpeg
 
@@ -137,8 +138,8 @@ The readers of other microscopy formats (from 0.9.0):
 |---|---|
 | czifile, liffile, oiffile, oirfile, obffile, sdtfile (Christoph Gohlke); nd2, mrc (Talley Lambert) | BSD 3-Clause |
 | imagecodecs | BSD 3-Clause; the codec libraries compiled into it (zlib, Zstandard, LZ4, Blosc, Blosc2, bitshuffle, bzip2, Snappy, ZFP, JPEG XR, libjpeg-turbo, libtiff, libpng, OpenJPEG and others) under their own licenses, whose texts it ships (in `LICENSES/imagecodecs-<version>/imagecodecs/licenses/`) |
-| h5py | BSD 3-Clause; the bundled HDF5 library under the HDF5 license (BSD style), and parts from PyTables and Python, in its license files |
-| hdf5plugin | MIT (ESRF). The apps ship six of its HDF5 compression filters: Blosc, Blosc2, bitshuffle, bzip2, LZ4 and Zstandard. The license texts of the compression libraries in them are among imagecodecs' license files, that of PyTables (the bzip2 and Blosc2 filters) among h5py's. The filter wrappers hdf5-blosc, the LZ4 filter and HDF5Plugin-Zstandard are under BSD / MIT style licenses that hdf5plugin's documentation lists (<https://hdf5plugin.readthedocs.io/en/stable/information.html#license>); their texts are not yet in the apps |
+| h5py | BSD 3-Clause; the bundled HDF5 library under the HDF5 license (BSD 3-Clause style), and parts from PyTables and Python, in its license files |
+| hdf5plugin | MIT (ESRF). The apps ship six of its HDF5 compression filters: Blosc, Blosc2, bitshuffle, bzip2, LZ4 and Zstandard. The code compiled into them, as hdf5plugin's `setup.py` builds them, and its licenses: the filters hdf5-blosc, HDF5-Blosc2 and bitshuffle (MIT; the first two with h5py and Blosc notices); PyTables' bzip2 filter (BSD 3-Clause; hdf5plugin's documentation also names PyTables' license for the Blosc2 filter); The HDF Group's hdf5_plugins (BSD 3-Clause style) with its LZ4 filter, originally by Dectris (BSD 2-Clause), and its Zstandard filter (Apache 2.0); c-blosc and c-blosc2 (BSD 3-Clause, with FastLZ and bitshuffle code under MIT, and on Windows their threads code by Andrzej K. Haczewski under MIT); xxHash in c-blosc2 (BSD 2-Clause); LZ4 (BSD 2-Clause); Zstandard, Snappy (with its C bindings by Martin Gieseking) and ZFP (BSD 3-Clause); libdivsufsort-lite in Zstandard's dictionary builder (MIT); zlib (Zlib); bzip2 (bzip2 license); and the HDF5 headers (HDF5 license, BSD 3-Clause style). Their license files from hdf5plugin's `lib/` folder at its tag (of a source file only its license comment) are in `LICENSES/hdf5plugin-<version>/filters/` (from 0.9.1; `BUNDLED.txt` lists which filter contains what) |
 
 A build also bundles optional packages that are installed in its environment and that a bundled package can
 import (in the 0.9.0 build: fsspec, PyYAML, typing_extensions, setuptools and wheel); `BUNDLED.txt` of each app

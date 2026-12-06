@@ -90,6 +90,8 @@ def _histogram(frame: np.ndarray, x0: float, x1: float, bins: int = 256):
 
 def _percentiles(values: np.ndarray, lo_pct: float = 0.1, hi_pct: float = 99.9) -> tuple[float, float]:
     lo, hi = (float(v) for v in np.percentile(values, [lo_pct, hi_pct]))
+    if np.issubdtype(np.asarray(values).dtype, np.integer):
+        lo, hi = float(math.floor(lo)), float(math.ceil(hi))     # whole counts (Min / Max show no decimals)
     if hi <= lo:
         hi = lo + 1.0
     return lo, hi

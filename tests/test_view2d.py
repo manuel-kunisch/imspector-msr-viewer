@@ -363,6 +363,17 @@ class TestView2D(unittest.TestCase):
         win.display._apply((100.0, 2502.0))
         self.assertEqual(win.display.hi.decimals(), 0)
 
+    def test_auto_gives_whole_counts_on_integer_frames(self):
+        win = self.win
+        win.display.b_auto.click()
+        st = win.display._state
+        self.assertTrue(float(st.lo).is_integer() and float(st.hi).is_integer(), (st.lo, st.hi))
+        self.assertEqual(win.display.hi.decimals(), 0)
+        lo, hi = self.mvw._percentiles(np.array([0, 1, 2, 1000], np.uint16))
+        self.assertEqual((lo, hi), (0.0, 998.0))             # 997.003 rounded up
+        lo, hi = self.mvw._percentiles(np.array([0.5, 1.25, 999.75], np.float32))
+        self.assertFalse(float(hi).is_integer())
+
     def test_binned_crop_narrow_and_fractional(self):
         from msr_widgets import binned_crop_slices
         rect = self.mvw.CropRect(3.0, 3.0, 2.0, 2.0, 0.0)        # columns / rows 2..3: inside bin 0 of 4

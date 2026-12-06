@@ -4,6 +4,42 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
 
 ## Unreleased
 
+- **Binning in 2D** (View ▸ Binning, Ctrl+B / Ctrl+Shift+B, or the new Binning row of the Display tab): f × f
+  pixels (2 × 2 to 16 × 16) as their mean, sum or maximum, live and for every channel alike (1–3 ms for a 2048²
+  frame). The image keeps its size on the screen, so the crop rectangle, tile outlines, PSF marks and the scale
+  bar stay where they are; with a sum, Min / Max and the histogram scale with it. The cursor readout gives the
+  bin's pixels, the binned value and the pixel of the stack. PNG, Copy and video write the binned frame with the
+  scale bar of the larger pixels; Save TIFF, the PSF analysis and the statistics keep the stack's own pixels.
+- **Projections over a window of planes, over T, and sum / SD**: the projection list now sits on the T row too
+  and offers maximum, minimum, mean, sum and standard deviation (n − 1), over all planes or over k planes
+  around the slider: a thick slab of a z-stack (the Z slider moves it) or a running mean of a timelapse that
+  keeps its frames and timing. Z and T combine (a running mean of maximum projections), each projection is
+  computed once and kept (96 frames or 512 MB, before 16), and PNG and video show the same; a sum keeps the
+  image's brightness, SD gets levels of its own (per stack). A running mean of 5 frames of 2048² takes about
+  13 ms, so it plays live.
+- **Orthogonal views** (View ▸ Orthogonal views, O): XZ and YZ slices next to the image at a crosshair (a click
+  in the image or a slice moves it and the Z slider), following the image's zoom and scroll, with its levels,
+  composite, binning and running mean; XT / YT for a timelapse without Z. Read in the background, only the rows
+  and columns needed.
+- **Measure tab**: a measure rectangle apart from the crop (View ▸ Measure rectangle, M; move, resize, tilt or
+  type it) with pixels, area, mean, SD, min, max, sum and saturated pixels per channel of the frame as shown
+  (unbinned), or of the whole frame; Copy as tab-separated text.
+- **Intensity over T or Z** (Tools ▸ Intensity over T / Z…, Ctrl+Shift+I, or the Measure tab): the mean of the
+  rectangle in every frame or plane as a plot against time or z, one curve per channel, with ΔF/F0 (F0 and
+  background chosen), a line at the current frame, click to go there, Copy and CSV. Computed in the background
+  from the rectangle's rows and columns only.
+- **FFT** (Tools ▸ FFT, Ctrl+Shift+F): the power spectrum of the frame or the crop rectangle in a window that
+  follows the frame, with spatial frequency, period and angle under the cursor, automatic or typed levels, a
+  Hann window, Save PNG, and the spectrum of the unbinned pixels with the bins' Nyquist circle (about 0.1 s for
+  a 2048² frame, in the background).
+- **Display gamma in 2D** (Display tab, next to Min / Max), as in the 3D view, drawn in the histogram; in PNG,
+  Copy and video too.
+- **Copy view** (File ▸ Copy view, Ctrl+C: the 2D frame as the PNG export writes it, or the 3D view; lists and
+  tables keep copying their own cells) and the
+  frame's time or z position stamped on PNG and Copy (File ▸ Time / z stamp, on by default), as on the video.
+- ↑/↓ in the image step the Z planes while ←/→ step the frames of a timelapse.
+- Fixes: *Auto all* of the composite took its levels from the plane, not from the projection shown;
+  NaN pixels of float data are drawn black instead of an arbitrary value.
 - **License texts of the code inside Qt, Python, SciPy and ffmpeg**: the apps now also carry the license texts
   of the third-party code compiled into the bundled Qt (by the libraries and plugins the app ships: PCRE2, zlib,
   libpng, HarfBuzz, FreeType, ANGLE, the Mesa / LLVM software renderer, ...), into Python (CPython's

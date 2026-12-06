@@ -17,6 +17,7 @@ stack of any length is exported without holding it in memory.
 
 from __future__ import annotations
 
+import collections
 import functools
 import os
 import re
@@ -29,9 +30,22 @@ from dataclasses import dataclass, field
 import numpy as np
 from PyQt5 import QtCore, QtWidgets
 
+import msr_process as mp
 import msr_reader as mr
-from msr_widgets import (IntensityMapper, composite_rgb, crop_plane, paint_overlays, qimage_to_rgb, render_rgb,
-                         rgb_to_qimage, z_projection)
+from msr_widgets import (IntensityMapper, composite_rgb, crop_binned, paint_overlays, qimage_to_rgb, render_rgb,
+                         rgb_to_qimage)
+
+RENDER_CACHE_BYTES = 1024 * 2 ** 20  # inner projections a video keeps at most (a running mean of Z projections;
+                                     # those its window has passed are dropped first)
+
+
+def renderer_spec(spec, axis: int):
+    """The frame spec a video that animates leading axis *axis* renders: a projection over all planes of that
+    axis would give the same frame every time and is left out; a window of k planes moves with it."""
+    if spec is None:
+        return None
+    p = spec.projection_on(axis)
+    return spec.without_axis(axis) if p is not None and p.window <= 0 else spec
 
 OUTPUT_RATES = (24, 25, 30, 50, 60, 100, 120)
 
@@ -186,10 +200,13 @@ class VideoSettings:
     lut: str = "Gray"
     lo: float = 0.0
     hi: float = 1.0
-    layers: list = field(default_factory=list)  # composite: (stack, (r, g, b), lo, hi) per channel
+    layers: list = field(default_factory=list)  # composite: (stack, (r, g, b), lo, hi[, gamma]) per channel
     projection: str = ""      # "max" | "min" | "mean": each frame is that projection over Z (not when Z is animated)
     z_axis: int | None = None  # the leading axis of Z
-    crop: object = None       # msr_widgets.CropRect: only that rectangle (a tilted one straightened)
+    crop: object = None       # msr_widgets.CropRect: only that rectangle (a tilted one straightened), in pixels of
+                              # the stack (cut from the binned frame at its scale)
+    spec: object = None       # msr_process.FrameSpec of the 2D view (projections, binning); replaces projection
+    gamma: float = 1.0        # display gamma of a single channel
 
 
 class FrameRenderer:
@@ -204,11 +221,25 @@ class FrameRenderer:
         self.times = frame_times(stack, self.letter, self.arr.shape[s.axis])
         self.z_step = stack.step("Z") if self.letter == "Z" else None
         self.z_unit = (stack.axis_info("Z") or {}).get("unit") or "µm"
+        h, w = self.arr.shape[-2:]
+        self.spec = s.spec if s.spec is not None else self._legacy_spec(s, self.arr.shape[:-2])
+        self.spec = renderer_spec(self.spec, s.axis)   # (the levels in s are for this spec: see export_video)
+        self.bin = mp.effective_bin(self.spec.bin, h, w)
+        self.size = (w, h)
+        self._cache: collections.OrderedDict = collections.OrderedDict()
+        self._cache_bytes = 0
         px = stack.pixel_size[0]
-        self.per_px = px / s.scale if px else None
+        self.per_px = px * self.bin / s.scale if px else None
         self.unit = stack.units[0] if stack.units and stack.units[0] else "µm"
-        self.layers = [(t.asarray(), color, lo, hi) for t, color, lo, hi in s.layers]
+        self.layers = [(layer[0].asarray(),) + tuple(layer[1:]) for layer in s.layers]
         self.mappers = [IntensityMapper() for _ in self.layers]
+
+    @staticmethod
+    def _legacy_spec(s: VideoSettings, shape: tuple) -> mp.FrameSpec:
+        """The FrameSpec of the older settings: a projection over all Z planes."""
+        if s.projection and s.z_axis is not None and s.z_axis < len(shape) and shape[s.z_axis] > 1:
+            return mp.FrameSpec((mp.Projection(s.z_axis, s.projection, 0),))
+        return mp.FrameSpec()
 
     def label(self, i: int) -> str | None:
         if not self.s.label:
@@ -220,22 +251,43 @@ class FrameRenderer:
         return f"{self.letter} {i + 1}"
 
     def plane(self, arr, idx: tuple) -> np.ndarray:
-        """The frame at *idx* as the 2D view shows it: the plane or its Z projection, cut to the crop rectangle."""
-        s = self.s
-        if s.projection and s.z_axis is not None and s.z_axis != s.axis and arr.shape[s.z_axis] > 1:
-            frame = z_projection(arr, idx, s.z_axis, s.projection)
-        else:
-            frame = np.asarray(arr[idx])
-        return crop_plane(frame, s.crop)
+        """The frame at *idx* as the 2D view shows it: the plane or its projections, binned, cut to the crop
+        rectangle (at the binned frame's scale)."""
+        frame = mp.make_frame(arr, idx, self.spec, cache=lambda key, compute: self._cached((id(arr),) + key, compute))
+        return crop_binned(frame, self.s.crop, self.bin, *self.size)
+
+    def _drop_passed(self, i: int) -> None:
+        """Before frame i: the inner projections at planes of the animated axis before its window (never needed
+        again, as the export runs forward), so the window's own ones stay however large they are."""
+        p = self.spec.projection_on(self.s.axis)
+        if p is None or not self._cache:
+            return
+        first = mp.window_bounds(i, self.arr.shape[self.s.axis], p.window)[0]
+        for key in [k for k in self._cache if len(k) > 1 and k[1][self.s.axis] < first]:
+            self._cache_bytes -= self._cache.pop(key).nbytes
+
+    def _cached(self, key: tuple, compute) -> np.ndarray:
+        """Inner projections (the Z projections of a running mean over T): each computed once, least recently
+        used out first."""
+        hit = self._cache.pop(key, None)
+        if hit is None:
+            hit = compute()
+            self._cache_bytes += hit.nbytes
+            while self._cache and self._cache_bytes > RENDER_CACHE_BYTES:
+                self._cache_bytes -= self._cache.popitem(last=False)[1].nbytes
+        self._cache[key] = hit
+        return hit
 
     def render(self, i: int) -> np.ndarray:
+        self._drop_passed(i)
         idx = list(self.base)
         idx[self.s.axis] = i
         if self.layers:
-            rgb = composite_rgb([(self.plane(a, tuple(idx)), lo, hi, color) for a, color, lo, hi in self.layers],
-                                self.mappers)
+            rgb = composite_rgb([(self.plane(layer[0], tuple(idx)), layer[2], layer[3], layer[1],
+                                  layer[4] if len(layer) > 4 else 1.0) for layer in self.layers], self.mappers)
         else:
-            rgb = render_rgb(self.plane(self.arr, tuple(idx)), self.s.lo, self.s.hi, self.s.lut, self.mapper)
+            rgb = render_rgb(self.plane(self.arr, tuple(idx)), self.s.lo, self.s.hi, self.s.lut, self.mapper,
+                             self.s.gamma)
         if self.s.scale > 1:
             f = int(round(self.s.scale))
             rgb = np.repeat(np.repeat(rgb, f, axis=0), f, axis=1)
@@ -499,5 +551,5 @@ class VideoExportDialog(QtWidgets.QDialog):
             fps=float(self.fps.value()), scale=float(self.scale.currentData()), scalebar=self.scalebar.isChecked(),
             label=self.label.isChecked(), lut=self.defaults.get("lut", "Gray"),
             lo=float(self.defaults.get("lo", 0.0)), hi=float(self.defaults.get("hi", 1.0)),
-            layers=list(self.defaults.get("layers", [])))
+            layers=list(self.defaults.get("layers", [])), gamma=float(self.defaults.get("gamma", 1.0)))
 

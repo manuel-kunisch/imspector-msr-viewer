@@ -40,14 +40,29 @@ directly. No ImSpector needed.
   and blended (linear feathering, average, maximum or none); saved as OME-TIFF / ImageJ TIFF, PNG or as MP4
   (z sweep or timelapse) like any other stack. The single tiles stay in a group of their own, the channels of
   a tile together ([how](#mosaics))
-- Zoom/pan, scale bar, LUTs, histogram/contrast, frame slider
+- Zoom/pan, scale bar, LUTs, histogram/contrast with display gamma, frame sliders (←/→ the frames, ↑/↓ the Z
+  planes of a timelapse z-stack)
 - Composite (View ▸ Composite, C): the channels of a file merged as in ImageJ's composite mode, each with its
   own colour and levels; the arrow ▾ next to *Composite* chooses which channels are merged; also for PNG and
   MP4 export and in the 3D view
-- Maximum, minimum or mean projection of a z-stack in 2D (the list next to the Z slider), per channel with its
+- Projections in 2D over the Z planes or the T frames (the lists next to the Z and T sliders): maximum,
+  minimum, mean, sum or standard deviation of all of them, or of a window of k planes around the slider, i.e.
+  a thick slab of a z-stack or a running mean of a timelapse (its frames and timing kept); per channel with its
   contrast, LUT and composite colour, also in PNG and video export ([how](#projections-and-crop-rectangle))
+- Binning in 2D (View ▸ Binning, Ctrl+B / Ctrl+Shift+B, or the Binning row of the Display tab): 2 × 2 to
+  16 × 16 pixels as their mean, sum or maximum, live while playing; PNG, Copy and video show the binned frame,
+  Save TIFF writes the stack as recorded ([how](#binning-gamma-and-orthogonal-views))
 - Crop rectangle in 2D (View ▸ Crop rectangle): move, resize and tilt it with handles or type its numbers;
   PNG and video export write only the rectangle ([how](#projections-and-crop-rectangle))
+- Orthogonal views (View ▸ Orthogonal views, O): XZ and YZ slices next to the image at a crosshair you click,
+  aligned with the image's zoom and scroll; XT / YT for a timelapse without Z
+  ([how](#binning-gamma-and-orthogonal-views))
+- Measure rectangle and statistics (Measure tab, View ▸ Measure rectangle, M): pixels, area, mean, SD, min,
+  max, sum and saturated pixels per channel; the mean over T or Z as a plot with ΔF/F0 and CSV (Tools ▸
+  Intensity over T / Z…, Ctrl+Shift+I) ([how](#measuring-and-fft))
+- FFT (Tools ▸ FFT, Ctrl+Shift+F): the power spectrum of the frame or the crop rectangle in a window that
+  follows the frame, with spatial frequency, period and angle under the cursor ([how](#measuring-and-fft))
+- Copy view (Ctrl+C) and Save view as PNG, with the frame's time or z position stamped on (optional)
 - 3D view (View ▸ 3D view, 3) of z-stacks and 3D mosaics: interactive volume rendering on the graphics card,
   a Python port of the renderer of the Fiji plugin [3Dscript](https://github.com/bene51/3Dscript); per channel
   colour or lookup table, min / max, gamma and weight, three rendering algorithms, lighting with a light you
@@ -140,7 +155,8 @@ Viewer:
 On Windows you can also drop files onto `MSR_Viewer.bat`. It uses the conda environment named `msr` (in
 `%USERPROFILE%\.conda\envs`, `anaconda3`, `miniconda3`, `miniforge3` or ProgramData), or the one the
 environment variable `MSR_VIEWER_ENV` points to.
-Wheel = zoom, drag = pan, double-click = fit, ←/→ = frame, Space = play.
+Wheel = zoom, drag = pan, double-click = fit, ←/→ = frame, ↑/↓ = Z plane (while ←/→ step a timelapse),
+Space = play.
 Next to the play button you choose *real time* (with a speed factor) or *fixed fps*; File ▸ Export video
 writes the same as MP4. In real time each frame is held for its recorded interval; the file itself has a
 constant frame rate (60 fps by default), so it plays everywhere and the timing is exact to one video frame.
@@ -228,13 +244,20 @@ Composite on, and one channel always stays in. The choice holds for 2D, the expo
 
 ### Projections and crop rectangle
 
-**Projections.** For a z-stack, the list next to the Z slider shows *Z plane* (the plane of the slider) or the
-*Maximum*, *Minimum* or *Mean projection*: the brightest, darkest or mean value of every pixel over all planes.
-Each channel is projected on its own and shown with its Min / Max, LUT and composite colour as usual. The Z
-slider is off meanwhile; time and the other axes are still chosen with their sliders. Save view as PNG writes
-the projection (named e.g. `…_S1_maxZ.png`); Export video of a timelapse writes the projection of every time
-point, a z sweep shows the planes. The last projections are kept (up to 16 or 512 MB), so switching back and
-forth is immediate.
+**Projections.** The lists next to the Z and T sliders show *Z plane* / *T frame* (the one of the slider) or a
+projection: per pixel the *Maximum*, *Minimum*, *Mean* or *Sum* of the planes, or their standard deviation (*SD*,
+n − 1, as ImageJ's Z Project). The box next to the list takes *all planes*, or k planes around the one of the
+slider: on Z a thick slab that the Z slider moves (a maximum projection of 10 planes is the usual view of
+vessels or neurons in a deep stack), on T a running mean that keeps the movie's frames and timing with less
+noise. There are k planes also at the ends of the stack, where the window is shifted inwards. Z and T combine:
+a running mean over T of maximum projections over Z. Each channel is projected on its own and shown with its
+Min / Max, LUT and composite colour as usual; a sum scales Min / Max with it, so the image keeps its
+brightness, and SD gets levels of its own (the previous ones come back afterwards). A slider whose planes are
+all projected is off meanwhile, the other axes are still chosen with their sliders, and the status bar says what
+the frame is (e.g. `max Z · mean T 4–6`). Save view as PNG writes the projection (named e.g. `…_S1_maxZ.png` or
+`…_mean5T…`); Export video of a timelapse writes the projection of every time point (a running mean moves along),
+a z sweep shows the planes (or the slab). The last processed frames are kept (up to 96 or 512 MB), so switching
+back and forth is immediate, and a running mean computes each projection only once.
 
 ![The maximum projection of the two-channel heart z-stack as a composite, with the projection list next to the Z slider](docs/projection_2d.png)
 
@@ -330,6 +353,72 @@ with MSRFile("mosaic.msr") as msr:
         plane = m.stack.asarray()[10]   # fused plane 10 (linear blend)
         print(mm.report(m))
 ```
+
+### Binning, gamma and orthogonal views
+
+**Binning.** View ▸ Binning, or the *Binning* row of the Display tab, combines f × f pixels of the 2D view into
+one (*off*, 2 × 2 … 16 × 16; Ctrl+B coarser, Ctrl+Shift+B finer): their *Mean* (the values of the stack, less
+noise), *Sum* (counts add up; Min / Max and the histogram are scaled with it, so the image keeps its brightness)
+or *Maximum*. It bins the frame as shown, after a projection, every channel alike, and live while playing (a
+2048² frame takes 1–3 ms). Rows and columns that do not fill a bin are left out, as ImageJ's Image ▸ Transform ▸
+Bin does. The image keeps its place and size on the screen: the crop rectangle, the measure rectangle, mosaic
+tile outlines, PSF marks and the scale bar stay as they are. Under the cursor the status bar shows the pixels
+of the bin (`x 120–121   y 64–65`), the binned value and the pixel of the stack under the cursor; the Binning row
+shows the binned size and pixel size. Save view as PNG, Copy and Export video write the binned frame, with the
+scale bar of the larger pixels (the PNG named e.g. `…_bin2.png`; a crop rectangle takes the bins whose centres lie
+inside it); Save TIFF writes the stack as recorded, and
+the PSF analysis and the measure rectangle measure the stack's own pixels. The binning is not kept between
+sessions.
+
+**Gamma.** *Gamma* next to Min / Max in the Display tab shows the range Min – Max as t^gamma (t from 0 to 1, as
+the gamma of the 3D view): below 1 brightens dim parts next to bright ones, above 1 darkens them. The histogram
+draws the curve. It changes the display, PNG, Copy and video (a PNG of one channel gets e.g. `_gamma0.5` in its
+name), not the values; say so when you publish such an image.
+
+**Orthogonal views.** View ▸ Orthogonal views (O) shows the XZ slice (the row through the crosshair, in every
+plane) below the image and the YZ slice (the column through it) to its right, Z stretched by z step / pixel
+size. A click in the image moves the crosshair; a click in a slice moves it there and the Z slider to that
+plane. The slices follow the image's zoom and scroll, so a column of the stack lies directly under the same
+column of the image, and they are made as the frame is: the same levels, LUT, gamma, composite channels,
+binning (one bin thick) and running mean over T, but never projected over Z. A timelapse without Z gets XT and
+YT instead, straight-line kymographs. Only the rows and columns needed are read, in the background; the corner
+shows the position.
+
+### Measuring and FFT
+
+**Measure rectangle.** The Measure tab (View ▸ Measure rectangle, M) has a rectangle of its own, apart from the
+crop rectangle: move, resize and tilt it with *Edit in view* (handles as for the crop; one of the two is edited
+at a time) or type its numbers; *Like the crop* puts it where the crop rectangle is. The table gives, per channel
+(the ticked channels of a composite): Pixels, Area, Mean, SD (n − 1, as ImageJ), Min, Max, Sum and Saturated,
+the pixels at the full scale of the data type (65535 for 16 bits; for planes and maximum / minimum projections).
+Without the rectangle it is about the whole frame. The values are those of the frame as shown, projections and
+running means included, but in the stack's own pixels (not binned); a pixel counts when its centre lies inside.
+*Copy* puts the table on the clipboard as tab-separated text; the rectangle shows the mean in the view.
+
+**Intensity over T or Z.** *Plot over T…* and *Plot over Z…* in the Measure tab (Tools ▸ Intensity over T / Z…,
+Ctrl+Shift+I) plot the mean of the rectangle (or the frame) in every frame against the recorded time in s, or
+in every plane against z in µm, one curve per channel, in a window of its own. It is computed in the background
+(progress and *Cancel* for long stacks) and reads only the rectangle's rows and columns. It follows the
+rectangle, the channels and the other sliders; a dashed line marks the current frame, and a click in the plot
+moves the slider there. *ΔF/F0* plots (F − F0) / (F0 − background), with F0 the mean of the frames chosen and a
+background value you type. *Copy* and *Save CSV…* write the traces (and ΔF/F0), with the file, the region and
+the processing as comment lines.
+
+**FFT.** Tools ▸ FFT (Ctrl+Shift+F) shows the power spectrum of the frame as shown, or of the crop rectangle, in
+a window that follows the frame: log₁₀ of the power, zero frequency in the middle, the frame's mean subtracted
+and a Hann window against the cross of the image edges (it can be switched off), padded to a square. Under the
+cursor it gives the spatial frequency, the period (in nm below 1 µm, and in pixels) and the angle; the info line
+says the size, the pixel size and what the frame is (binned, cropped, projected). Levels are automatic (1 –
+99.99 %) or typed, with a lookup table of its own; *Save PNG…* writes the spectrum. While the view bins pixels,
+*Unbinned pixels* shows the spectrum of the stack's own pixels with a dashed circle at the Nyquist frequency of
+the bins: what lies outside it is lost by binning. A 2048² spectrum takes about 0.1 s and is computed in the
+background, the newest frame first; frames larger than 4096 pixels use their centre 4096 × 4096.
+
+**Copy and stamps.** File ▸ Copy view (Ctrl+C) puts the 2D frame on the clipboard as Save view as PNG writes it
+(the 3D view while it is shown); in a list or table, such as the PSF results or the statistics, Ctrl+C copies its
+own cells instead. With File ▸ Time / z stamp on PNG and Copy (on by default) these images carry the
+frame's time or z position, as the video does, e.g. `t = 0.750–1.250 s   max Z` for a running mean over three
+frames of a maximum projection.
 
 ## 3D view
 

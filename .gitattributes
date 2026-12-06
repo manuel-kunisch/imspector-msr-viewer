@@ -1,3 +1,5 @@
 * text=auto
 *.bat text eol=crlf
 *.sh text eol=lf
+# upstream license texts: kept byte for byte as stored (SOURCES.json has the SHA-256 of each download)
+LICENSES/upstream/** -text

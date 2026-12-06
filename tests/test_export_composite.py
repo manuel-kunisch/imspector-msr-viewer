@@ -405,7 +405,8 @@ class TestComposite(unittest.TestCase):
         w._member_colors = lambda ms: (calls.append(1), real(w, ms))[1]
         w.comp_on = {}
         w._member_array = lambda k: np.zeros((1, 4, 4), np.uint16)
-        w._member_state = lambda k: types.SimpleNamespace(lo=0, hi=1)
+        w._member_state = lambda k: types.SimpleNamespace(lo=0, hi=1, gamma=1.0)
+        w._auto_if_needed = lambda st, frame: False
         w._frame_of = lambda k, arr, idx: arr[0]
         w._comp_mappers = {}
         layers, _ = mv.MainWindow._composite_layers(w, members, (0,))

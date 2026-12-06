@@ -375,6 +375,8 @@ the gamma of the 3D view): below 1 brightens dim parts next to bright ones, abov
 draws the curve. It changes the display, PNG, Copy and video (a PNG of one channel gets e.g. `_gamma0.5` in its
 name), not the values; say so when you publish such an image.
 
+![The Convallaria z-stack as the maximum of 10 planes around the Z slider, binned 4 × 4 (Mean) and shown with gamma 0.7: the projection list and its window, the Binning row with the binned size, Gamma with its curve in the histogram, and the status bar](docs/binning_2d.png)
+
 **Orthogonal views.** View ▸ Orthogonal views (O) shows the XZ slice (the row through the crosshair, in every
 plane) below the image and the YZ slice (the column through it) to its right, Z stretched by z step / pixel
 size. A click in the image moves the crosshair; a click in a slice moves it there and the Z slider to that
@@ -383,6 +385,8 @@ column of the image, and they are made as the frame is: the same levels, LUT, ga
 binning (one bin thick) and running mean over T, but never projected over Z. A timelapse without Z gets XT and
 YT instead, straight-line kymographs. Only the rows and columns needed are read, in the background; the corner
 shows the position.
+
+![Orthogonal views of the two-channel heart z-stack: the XZ slice below the image, the YZ slice to its right, and the crosshair where the click was](docs/ortho_2d.png)
 
 ### Measuring and FFT
 
@@ -404,6 +408,8 @@ moves the slider there. *ΔF/F0* plots (F − F0) / (F0 − background), with F0
 background value you type. *Copy* and *Save CSV…* write the traces (and ΔF/F0), with the file, the region and
 the processing as comment lines.
 
+![The Measure tab with a tilted measure rectangle on the heart z-stack: the statistics of both channels, and the mean of the rectangle in every plane plotted over z](docs/measure_2d.png)
+
 **FFT.** Tools ▸ FFT (Ctrl+Shift+F) shows the power spectrum of the frame as shown, or of the crop rectangle, in
 a window that follows the frame: log₁₀ of the power, zero frequency in the middle, the frame's mean subtracted
 and a Hann window against the cross of the image edges (it can be switched off), padded to a square. Under the
@@ -413,6 +419,8 @@ says the size, the pixel size and what the frame is (binned, cropped, projected)
 *Unbinned pixels* shows the spectrum of the stack's own pixels with a dashed circle at the Nyquist frequency of
 the bins: what lies outside it is lost by binning. A 2048² spectrum takes about 0.1 s and is computed in the
 background, the newest frame first; frames larger than 4096 pixels use their centre 4096 × 4096.
+
+![The FFT window for a plane of the Convallaria z-stack while the view bins 2 × 2: the spectrum of the unbinned pixels with the dashed Nyquist circle of the bins, and the readout under the cursor](docs/fft_2d.png)
 
 **Copy and stamps.** File ▸ Copy view (Ctrl+C) puts the 2D frame on the clipboard as Save view as PNG writes it
 (the 3D view while it is shown); in a list or table, such as the PSF results or the statistics, Ctrl+C copies its

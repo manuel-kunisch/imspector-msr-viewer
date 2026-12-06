@@ -26,9 +26,10 @@ OIB / OIR, Abberior OBF, Imaris IMS, DeltaVision, ICS and Becker & Hickl SDT fil
 > each app as a whole is under the GNU GPL v3. See [License](#license).
 
 
-> **v0.8.4, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
+> **v0.9.0, in development.** Tested so far with ImSpector Pro 7.6.4 files (camera, PMT and resonant
 > scanner timelapse, compressed files, mosaics of z-stacks with up to 3 channels) and 7.2.5 files (a 3D mosaic
 > of 2 channels); the reader also reads the headers of 7.3.6 files. Other acquisition types may not work yet.
+> The readers of other formats are tested with about 60 public and lab files ([Other formats](#other-formats)).
 > What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 ![The viewer with a two-channel z-stack in the 3D view, both channels merged by Composite](docs/3d_view.png)
@@ -363,6 +364,34 @@ Values a file lacks can be set in Tools ▸ Calibration, as for TIFFs. Planes ar
 loaded into 3D or saved: memory-mapped where the file allows it, otherwise decoded once and kept in a temporary
 file while the file is open. Single stacks can be saved as OME-TIFF or ImageJ TIFF; Export all stays an `.msr`
 function. These readers are not ports of Bio-Formats: each package reads its format itself.
+
+![Nine formats open at once (Imaris, Leica LIF, Zeiss CZI and LSM, Nikon ND2, Olympus OIR, DeltaVision, Abberior OBF, Becker & Hickl SDT): the three channels of an Imaris time series merged by Composite, and the Info tab with what the file recorded: channel, acquisition time, pixel size, frame times, objective, microscope and wavelengths](docs/formats_overview.png)
+
+![A Zeiss LSM file with z and time, 2 channels × 21 planes × 19 time points: the 3D view follows the T slider and plays the recorded frame times (about 26 s apart). Both channels of this sample file hold the same data, hence the yellow](docs/formats_lsm_4d.gif)
+
+![A Leica LIF z-stack of a neuron with 4 channels (DAPI, ALEXA 488, 546 and 647) in the 3D view with Composite; the series and channel names in the list come from the file](docs/formats_lif_neuron_3d.png)
+
+![A Zeiss CZI z-stack with 3 channels (Cy5, Cy3 and FAM probes, FISH of a bacterial biofilm) in the 3D view](docs/formats_czi_biofilm_3d.png)
+
+The sample files in these pictures are public data of others:
+
+| File | Format | By | Source | License | Picture |
+|---|---|---|---|---|---|
+| `Convallaria_3C_3T_2x2grid_confocal.ims` | Imaris | Dave Mason | [OME sample images](https://downloads.openmicroscopy.org/images/Imaris-IMS/davemason/) | CC BY 4.0 | nine formats |
+| `Project007.lif` | Leica LIF | Peter Zentis | [Zenodo 6606445](https://doi.org/10.5281/zenodo.6606445) | CC BY 4.0 | nine formats, neuron |
+| `3Dexample.czi` | Zeiss CZI | Paulo J. B. Girão | [Zenodo 8321543](https://doi.org/10.5281/zenodo.8321543) | CC BY 4.0 | nine formats |
+| `100217_OD122_001.nd2` | Nikon ND2 | Jonas Dorn | [OME sample images](https://downloads.openmicroscopy.org/images/ND2/jonas/) | CC BY 4.0 | nine formats |
+| `DAPI-mCherry_3T_4Z_5Lambda-420-630-w10nm-s50nm.oir` | Olympus OIR | Nicolas Chiaruttini | [Zenodo 12773657](https://doi.org/10.5281/zenodo.12773657) | CC BY 4.0 | nine formats |
+| `l_lower.dv` | DeltaVision | Dickerson et al. | [IDR idr0027](https://ftp.ebi.ac.uk/pub/databases/IDR/idr0027-dickerson-chromatin/) | CC BY 4.0 | nine formats |
+| `2chZT.lsm` | Zeiss LSM | Zeiss | [samples.scif.io](https://samples.scif.io/) | CC0 | nine formats, LSM in 4D |
+| `20261019tests_4d.msr` | Abberior Imspector `.msr` | test data of [msr-reader](https://github.com/hoerlteam/msr-reader) | GitHub | MIT | nine formats |
+| `UFT138w1a_09_920_x63z180nm_500-550_575-610_p2.8_1min_2 ch.sdt` | Becker & Hickl SDT | Dikovskaya et al. | [BioImage Archive S-BIAD1305](https://www.ebi.ac.uk/biostudies/BioImages/studies/S-BIAD1305) | CC BY 4.0 | nine formats |
+| `C3_T6h_Sample2.1_R1_pos6_21Zslices.czi` | Zeiss CZI | Faizan Ahmed Sadiq | [Zenodo 10659514](https://doi.org/10.5281/zenodo.10659514) | CC BY 4.0 | biofilm |
+
+The readers were tested with about 60 files: 33 public files that cover each format's variants (CZI scenes,
+mosaics and compressions, multi-position ND2 and legacy JPEG 2000 ND2, LIF tile scans and LOF / XLEF projects,
+OIB / OIF / OIR, Abberior Imspector and Lightbox files, LSM in lambda mode, LZ4 IMS, DV / R3D, ICS 1 and 2,
+SDT), public showcase files with z and time, and about 20 files of a lab's own microscopes (LIF, IMS, DV, SDT).
 
 Export without GUI:
 
@@ -1113,10 +1142,12 @@ The full byte layout, open questions and why Bio-Formats fails are in [MSR_FORMA
 - The minimum and mean projections of a 3D mosaic whose tiles were shifted in z count the empty planes above
   or below a tile as 0: the minimum is then 0 there, and the mean is darker (the maximum is not affected).
 - Only uint16 data seen so far. 8/32-bit data is handled but untested.
-- Other formats are tested with one or two public sample files each (OME's sample images), plus Imaris and
-  DeltaVision OMX files: CZI time series and mosaics from ZEN, multi-position ND2, LIF tile scans, OIB time
-  series, Abberior Imspector (not STEDYCON) OBF files and Zeiss LSM files are untested. Mosaics of formats other
-  than `.msr` and CZI are not stitched (their tiles are an axis).
+- Other formats are tested with about 60 files ([Other formats](#other-formats)), a few per format and
+  variant; files from other instruments or software versions may still hold surprises. Mosaics of formats
+  other than `.msr` and CZI are not stitched (their tiles are an axis). PicoQuant `.ptu` files are not read.
+  Orthogonal views and Intensity over Z of a stack that is read plane by plane (not memory-mapped) and larger
+  than the file's plane cache (256 MB) read all its planes again for each click: about 0.2 s for 720 MB from
+  a local disk.
 - Some header fields are still unknown (mostly zero; see MSR_FORMAT.md). The reader reports them as
   `unknown_nonzero` when they are not zero.
 

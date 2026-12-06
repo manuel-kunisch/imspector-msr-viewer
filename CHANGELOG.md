@@ -2,7 +2,7 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
-## Unreleased: other microscopy formats with native Python readers
+## v0.9.0 (2026-12-06): other microscopy formats with native Python readers
 
 - **Zeiss CZI and LSM, Leica LIF / LOF / XLEF, Nikon ND2, Olympus OIB / OIF / OIR, Abberior OBF, Imaris IMS,
   DeltaVision, ICS and Becker & Hickl SDT files open** like `.msr` and TIFF files, with every analysis (2D, 3D,
@@ -22,6 +22,11 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   (imagecodecs is bundled).
 - Stacks of files with several image series are named after their series (e.g. a LIF's images); the file dialog
   has a filter per format, and folders opened or dropped include the new formats.
+- The 0.8.4 tools work on every format: binning, Z/T windows, gamma, the Measure tab, Intensity over T / Z, FFT
+  and orthogonal views, checked against numpy on stacks of the new readers.
+- Save TIFF as ImageJ TIFF of data that ImageJ TIFF cannot hold (32-bit integers such as the SDT intensity sums,
+  64-bit floats) says so and returns to the dialog with OME-TIFF chosen, instead of failing with "data type 'L'".
+- Closing a file also frees the processed frames (projections, binning) kept of it, up to 512 MB before.
 
 ## v0.8.4 (2026-12-06): binning, slab and running-mean projections, gamma, Measure tab and FFT in 2D, orthogonal views; fixes from the Mac check
 

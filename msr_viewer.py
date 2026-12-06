@@ -53,7 +53,7 @@ from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, CROP_EDIT_STYLE, 
                          crop_binned, crop_plane, numpy_to_qimage, paint_overlays, render_rgb, rgb_to_qimage)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.8.4"
+__version__ = "0.9.0"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"
@@ -2401,6 +2401,8 @@ class MainWindow(QtWidgets.QMainWindow):
         for d in (self.states, self._comp_arrays, self._comp_mappers):
             for k in [k for k in d if k[0] == key]:
                 del d[k]
+        for ck in [ck for ck in self._proj_cache if ck[0][0] == key]:   # its processed frames (projections, bins)
+            del self._proj_cache[ck]
         # line scans of stacks of other formats read their planes through the file, which closes now (.msr and TIFF
         # stacks are memory-mapped or loaded and stay usable, as before)
         stacks = [t for t in self.files[key].stacks if isinstance(t, mf.FormatStack)]
@@ -5276,6 +5278,13 @@ class MainWindow(QtWidgets.QMainWindow):
             if not path:
                 return
             imagej = flt.startswith("ImageJ")
+            dtype = np.result_type(*[np.dtype(t.dtype) for t in stacks])   # what export_group writes
+            if imagej and dtype.char not in "BHhf":   # tifffile's ImageJ writer: uint8, uint16, int16, float32
+                QtWidgets.QMessageBox.information(
+                    self, title, f"ImageJ TIFF holds 8-bit, 16-bit or 32-bit float data, not {dtype.name}.\n"
+                                 "Save it as OME-TIFF, which keeps the data as it is.")
+                start, flt = path, "OME-TIFF (*.ome.tif)"
+                continue
             chosen = path   # the name the dialog checked for overwriting
             path = re.sub(r"(\.ome)?\.tiff?$", "", path, flags=re.I) + (".tif" if imagej else ".ome.tif")
             fs, fs_chosen = mr._fs_path(path), mr._fs_path(chosen)

@@ -346,9 +346,9 @@ from the LSM metadata; MetaMorph `.stk` and BigTIFF `.btf` / `.tf8` / `.tf2` ope
 
 | Format | Files | Package | Notes |
 |---|---|---|---|
-| Zeiss CZI | `.czi` | czifile | scenes as image series; mosaics stitched at their stored positions, pyramids at full resolution; JPEG XR and zstd through imagecodecs; a channel ZEN took only at the centre plane of a z-stack is marked |
-| Leica | `.lif`, `.lof`, `.xlef`, `.xlif` | liffile | every image of a project a series, memory-mapped; tile scans as a tile axis (not stitched) |
-| Nikon ND2 | `.nd2` | nd2 | XY positions as series; frame times from the recorded events; colour cameras as R, G, B |
+| Zeiss CZI | `.czi` | czifile | scenes as image series; mosaics stitched at their stored positions (up to 1 GB per plane, larger ones keep a tile axis), pyramids at full resolution; JPEG XR and zstd through imagecodecs; a channel ZEN took only at the centre plane of a z-stack is marked |
+| Leica | `.lif`, `.lof`, `.xlef`, `.xlif` | liffile | every image of a project a series; LIF / LOF memory-mapped; tile scans as a tile axis (not stitched) |
+| Nikon ND2 | `.nd2` | nd2 | XY positions as series; frame times recorded per frame; colour cameras as R, G, B |
 | Olympus FluoView | `.oib`, `.oif`, `.oir` | oiffile, oirfile | calibration from the instrument settings; the OIR reference image is its own series |
 | Abberior OBF | `.obf`, Abberior `.msr` | obffile | every stack a series; tile scans as a tile axis; tested with a STEDYCON file |
 | Imaris | `.ims` | h5py, hdf5plugin | full resolution level; channel names, colours and wavelengths; LZ4 compression of Imaris 10; Imaris 3 files (TIFF inside) open as TIFFs |
@@ -361,11 +361,13 @@ distance between planes), frame interval or per-frame times, channel names and w
 format's own metadata, converted to µm and s; the Info tab lists the objective and acquisition settings
 (*Acquisition settings*) and how each value was found (*Metadata*), the Settings tab the series' metadata.
 Values a file lacks can be set in Tools ▸ Calibration, as for TIFFs. Planes are read when shown, projected,
-loaded into 3D or saved: memory-mapped where the file allows it, otherwise decoded once and kept in a temporary
-file while the file is open. Single stacks can be saved as OME-TIFF or ImageJ TIFF; Export all stays an `.msr`
-function. These readers are not ports of Bio-Formats: each package reads its format itself.
+loaded into 3D or saved: memory-mapped for uncompressed LIF / LOF, OBF, DeltaVision and ICS data, otherwise read
+plane by plane; compressed planes (CZI, ND2, OBF, IMS, gzip ICS) and CZI mosaics are decoded once and kept in a
+temporary file while the file is open. Single stacks can be saved as OME-TIFF or ImageJ TIFF; Export all stays an `.msr`
+function. These readers are not ports of Bio-Formats: the packages parse the formats (the planes of OBF and SDT files are
+read by the adapters from the documented layout).
 
-![Nine formats open at once (Imaris, Leica LIF, Zeiss CZI and LSM, Nikon ND2, Olympus OIR, DeltaVision, Abberior OBF, Becker & Hickl SDT): the three channels of an Imaris time series merged by Composite, and the Info tab with what the file recorded: channel, acquisition time, pixel size, frame times, objective, microscope and wavelengths](docs/formats_overview.png)
+![Nine formats open at once (Imaris, Leica LIF, Zeiss CZI and LSM, Nikon ND2, Olympus OIR, DeltaVision, Abberior `.msr`, Becker & Hickl SDT): the three channels of an Imaris time series merged by Composite, and the Info tab with what the file recorded: channel, acquisition time, pixel size, frame times, objective, microscope and wavelengths](docs/formats_overview.png)
 
 ![A Zeiss LSM file with z and time, 2 channels × 21 planes × 19 time points: the 3D view follows the T slider and plays the recorded frame times (about 26 s apart). Both channels of this sample file hold the same data, hence the yellow](docs/formats_lsm_4d.gif)
 

@@ -5,14 +5,16 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
 ## v0.9.0 (2026-12-06): other microscopy formats with native Python readers
 
 - **Zeiss CZI and LSM, Leica LIF / LOF / XLEF, Nikon ND2, Olympus OIB / OIF / OIR, Abberior OBF, Imaris IMS,
-  DeltaVision, ICS and Becker & Hickl SDT files open** like `.msr` and TIFF files, with every analysis (2D, 3D,
-  projections, crop, video, line scan, PSF, save as TIFF). They are read by native Python packages (czifile,
+  DeltaVision, ICS and Becker & Hickl SDT files open** like `.msr` and TIFF files, with the viewer's analyses (2D,
+  3D, projections, crop, video, line scan, PSF, save as TIFF; Export all stacks and the Mosaic tab stay `.msr`
+  functions). They are read by native Python packages (czifile,
   liffile, nd2, oiffile, oirfile, obffile, h5py with hdf5plugin, mrc, sdtfile; ICS by its own reader), not by Bio-Formats: no
   Java. Every channel of every image series becomes a stack with its pixel size, z step, frame interval or
   frame times, channel names and wavelengths, objective and acquisition settings (Info tab), the series'
-  metadata in the Settings tab. Planes are read when needed: memory-mapped where possible, otherwise decoded
-  once into a temporary file, so large files open at once. `msr_formats/`, one adapter per format; `msr_reader.py`
-  is unchanged.
+  metadata in the Settings tab. Planes are read when needed, so large files open at once: memory-mapped
+  for uncompressed LIF / LOF, OBF, DeltaVision and ICS data, otherwise plane by plane; compressed planes are
+  decoded once into a temporary file. `msr_formats/`, one adapter per format; `msr_reader.py` is unchanged
+  (only its version number).
 - An `.msr` file that starts with the signature of Abberior's OBF format (Abberior Imspector, a different software)
   opens with the OBF reader; every other `.msr` goes to the ImSpector reader as before.
 - Becker & Hickl SDT: per detector an intensity image (the sum over the TCSPC bins) and the TCSPC histogram
@@ -21,7 +23,7 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   and BigTIFF `.btf` / `.tf8` / `.tf2` files open as TIFFs. LZW and JPEG compressed TIFFs open in the apps
   (imagecodecs is bundled).
 - Stacks of files with several image series are named after their series (e.g. a LIF's images); the file dialog
-  has a filter per format, and folders opened or dropped include the new formats.
+  has a filter per format (LSM, STK and BigTIFF under TIFF files), and folders opened or dropped include the new formats.
 - The 0.8.4 tools work on every format: binning, Z/T windows, gamma, the Measure tab, Intensity over T / Z, FFT
   and orthogonal views, checked against numpy on stacks of the new readers.
 - Save TIFF as ImageJ TIFF of data that ImageJ TIFF cannot hold (32-bit integers such as the SDT intensity sums,

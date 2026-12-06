@@ -131,10 +131,19 @@ and karamel (the hash functions), which license.rst lacks.
 | PyInstaller (the start program of the apps) | bootloader GPL v2 or later with an exception that allows any license for the app; run-time parts Apache 2.0 |
 | pyinstaller-hooks-contrib (a run-time hook of the apps) | Apache 2.0 |
 
+The readers of other microscopy formats (from 0.9.0):
+
+| Package | License |
+|---|---|
+| czifile, liffile, oiffile, oirfile, obffile, sdtfile (Christoph Gohlke); nd2, mrc (Talley Lambert) | BSD 3-Clause |
+| imagecodecs | BSD 3-Clause; the codec libraries compiled into it (zlib, Zstandard, LZ4, Blosc, Blosc2, bitshuffle, bzip2, Snappy, ZFP, JPEG XR, libjpeg-turbo, libtiff, libpng, OpenJPEG and others) under their own licenses, whose texts it ships (in `LICENSES/imagecodecs-<version>/imagecodecs/licenses/`) |
+| h5py | BSD 3-Clause; the bundled HDF5 library under the HDF5 license (BSD style), and parts from PyTables and Python, in its license files |
+| hdf5plugin | MIT (ESRF). The apps ship six of its HDF5 compression filters: Blosc, Blosc2, bitshuffle, bzip2, LZ4 and Zstandard. The license texts of the compression libraries in them are among imagecodecs' license files, that of PyTables (the bzip2 and Blosc2 filters) among h5py's. The filter wrappers hdf5-blosc, the LZ4 filter and HDF5Plugin-Zstandard are under BSD / MIT style licenses that hdf5plugin's documentation lists (<https://hdf5plugin.readthedocs.io/en/stable/information.html#license>); their texts are not yet in the apps |
+
 A build also bundles optional packages that are installed in its environment and that a bundled package can
-import (for example imagecodecs for tifffile, h5py, dask with cloudpickle, fsspec, partd, toolz and locket,
-PyYAML, setuptools); `BUNDLED.txt` of each app lists them with their licenses (in a build of 2026-12-05: BSD,
-MIT and PSF licenses).
+import (in the 0.9.0 build: fsspec, PyYAML, typing_extensions, setuptools and wheel); `BUNDLED.txt` of each app
+lists them with their licenses (BSD, MIT and PSF licenses). dask, pydantic, ome-types and xsdata, which nd2 can
+use, are left out of the apps.
 
 The full texts with the copyright notices are in `LICENSES/<package>-<version>/` in each app.
 

@@ -2,7 +2,7 @@
 
 Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch/imspector-msr-viewer/releases).
 
-## Unreleased
+## v0.8.4 (2026-12-06): binning, slab and running-mean projections, gamma, Measure tab and FFT in 2D, orthogonal views; fixes from the Mac check
 
 - **Binning in 2D** (View ▸ Binning, Ctrl+B / Ctrl+Shift+B, or the new Binning row of the Display tab): f × f
   pixels (2 × 2 to 16 × 16) as their mean, sum or maximum, live and for every channel alike (1–3 ms for a 2048²
@@ -50,6 +50,9 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   could not include in BUNDLED.txt, and stops when it bundles a Qt library or plugin or an ffmpeg configure
   option the table does not know.
 - Build: PATENTS files of bundled packages (the patent grants of codecs) are copied with their licenses.
+
+Fixes after 0.8.3, from the check on a Mac and the reviews that followed:
+
 - **Saving over a file that cannot be written no longer deletes it.** Save TIFF and Export all stacks removed an
   existing file at the target when it could not be opened (e.g. a read-only file in a folder you can write to,
   macOS and Linux): 0.8.3 removed whatever was at the path after a failed write. Now the file is opened first; a

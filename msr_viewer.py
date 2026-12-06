@@ -50,7 +50,7 @@ from msr_widgets import (COLOR_TABLES, COMPOSITE_COLORS, LUTS, CROP_EDIT_STYLE, 
                          crop_binned, crop_plane, numpy_to_qimage, paint_overlays, render_rgb, rgb_to_qimage)
 
 APP_NAME = "MSR Viewer"
-__version__ = "0.8.3"
+__version__ = "0.8.4"
 # LUTs that run from black to one colour: a 3D channel takes that colour (the others become its lookup table)
 RAMP_LUTS = ("Gray", "Green", "Magenta", "Red", "Cyan", "Yellow")
 VOLUME_HINT = "3D view · drag: rotate · Shift+drag: move · wheel: zoom"

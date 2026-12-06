@@ -2040,8 +2040,10 @@
    "--enable-libsvtav1",
    "--enable-libtheora",
    "--enable-libvidstab",
+   "--enable-libvmaf",
    "--enable-libvorbis",
    "--enable-libvpx",
+   "--enable-libvvenc",
    "--enable-libwebp",
    "--enable-libx264",
    "--enable-libx265",
@@ -2321,6 +2323,76 @@
      {
       "url": "https://raw.githubusercontent.com/skeeto/pdjson/57eb2c440bed243665e35caf418100de0a2c1b3d/UNLICENSE",
       "dest": "libraries/vmaf/pdjson/UNLICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvmaf-macos",
+    "name": "libvmaf 3.0.0 (Netflix VMAF, incl. IQA, Xiph psnr_hvs, libsvm 3.24, mkdirp, pdjson; vmaf_version() in the macOS ffmpeg; arm64 build: no x86 assembly; the texts of v3.2.1, identical to those of v3.0.0)",
+    "license": "BSD-2-Clause-Patent AND BSD-3-Clause AND BSD-2-Clause AND MIT AND Unlicense",
+    "options": [
+     "--enable-libvmaf"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/LICENSE",
+      "dest": "libraries/vmaf/LICENSE"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/feature/iqa/iqa.h",
+      "dest": "libraries/vmaf/libvmaf/src/feature/iqa/iqa.h"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/Netflix/vmaf/v3.2.1/libvmaf/src/feature/third_party/xiph/psnr_hvs.c",
+      "dest": "libraries/vmaf/libvmaf/src/feature/third_party/xiph/psnr_hvs.c"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/cjlin1/libsvm/v324/COPYRIGHT",
+      "dest": "libraries/vmaf/libsvm/COPYRIGHT"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/stephenmathieson/mkdirp.c/4587acadbc304080b247aa4b2fc0b3d6ba1fe979/Readme.md",
+      "dest": "libraries/vmaf/mkdirp/Readme.md"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/skeeto/pdjson/57eb2c440bed243665e35caf418100de0a2c1b3d/UNLICENSE",
+      "dest": "libraries/vmaf/pdjson/UNLICENSE"
+     }
+    ]
+   },
+   {
+    "key": "ffmpeg:libvvenc",
+    "name": "VVenC 1.13.1 (Fraunhofer HHI VVC encoder, incl. VTM-derived code, SIMDe, nlohmann/json; version from the source paths in the macOS ffmpeg)",
+    "license": "BSD-3-Clause-Clear AND BSD-3-Clause AND MIT",
+    "options": [
+     "--enable-libvvenc"
+    ],
+    "platforms": [
+     "macos"
+    ],
+    "files": [
+     {
+      "url": "https://raw.githubusercontent.com/fraunhoferhhi/vvenc/v1.13.1/LICENSE.txt",
+      "dest": "libraries/vvenc/LICENSE.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/fraunhoferhhi/vvenc/v1.13.1/AUTHORS.md",
+      "dest": "libraries/vvenc/AUTHORS.md"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/fraunhoferhhi/vvenc/v1.13.1/thirdparty/VTM_license.txt",
+      "dest": "libraries/vvenc/thirdparty/VTM_license.txt"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/fraunhoferhhi/vvenc/v1.13.1/thirdparty/simde/COPYING",
+      "dest": "libraries/vvenc/thirdparty/simde/COPYING"
+     },
+     {
+      "url": "https://raw.githubusercontent.com/fraunhoferhhi/vvenc/v1.13.1/thirdparty/nlohmann_json/LICENSE.MIT",
+      "dest": "libraries/vvenc/thirdparty/nlohmann_json/LICENSE.MIT"
      }
     ]
    },

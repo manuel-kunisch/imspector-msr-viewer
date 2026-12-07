@@ -1,0 +1,101 @@
+/* MSR Viewer docs: wider pages for screenshots, figures with a soft frame, credit lines, readable tables. */
+
+.wy-nav-content {
+  max-width: 1150px;
+}
+
+/* figures and pictures */
+.rst-content figure,
+.rst-content .figure {
+  margin: 1.2em 0 1.8em 0;
+}
+.rst-content figure img,
+.rst-content .figure img,
+.rst-content img.shot {
+  border-radius: 6px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+.rst-content figure figcaption,
+.rst-content .figure .caption {
+  font-size: 92%;
+  color: #404040;
+  margin-top: 0.6em;
+  line-height: 1.45;
+}
+.rst-content .credit {
+  display: block;
+  font-size: 85%;
+  font-style: italic;
+  color: #777;
+  margin-top: 0.25em;
+}
+
+/* tables: wrap long cells instead of scrolling sideways (the reference tables are wide) */
+.rst-content table.docutils td,
+.rst-content table.docutils th {
+  white-space: normal;
+  vertical-align: top;
+}
+.wy-table-responsive table td,
+.wy-table-responsive table th {
+  white-space: normal;
+}
+.rst-content table.docutils code {
+  white-space: normal;
+}
+
+/* keys */
+kbd,
+.rst-content kbd {
+  display: inline-block;
+  padding: 1px 6px;
+  font-size: 85%;
+  font-family: SFMono-Regular, Menlo, Consolas, monospace;
+  color: #24292f;
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-bottom-color: #afb8c1;
+  border-radius: 4px;
+  box-shadow: inset 0 -1px 0 #afb8c1;
+  line-height: 1.4;
+}
+kbd.compound {
+  border: none;
+  box-shadow: none;
+  background: transparent;
+  padding: 0;
+}
+
+/* feature cards of the home page */
+.sd-card {
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
+}
+.sd-card:hover {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18) !important;
+  transform: translateY(-1px);
+}
+.sd-card .sd-card-img-top {
+  background: #1c1c20;
+  object-fit: cover;
+  height: 170px;
+}
+.sd-card-title {
+  font-weight: 600;
+}
+
+/* hero block of the home page */
+.hero-lead {
+  font-size: 1.15em;
+  line-height: 1.55;
+}
+
+/* the 3D-script cheat sheet */
+.cheatsheet pre {
+  font-size: 92%;
+}
+
+/* nav header logo a little smaller */
+.wy-side-nav-search .wy-dropdown > a img.logo,
+.wy-side-nav-search > a img.logo {
+  width: 96px;
+}

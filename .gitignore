@@ -20,3 +20,6 @@ __pycache__/
 # editors
 .vscode/
 .idea/
+
+# documentation build (docs/requirements.txt, sphinx-build)
+docs/_build/

@@ -4,6 +4,12 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
 
 ## Unreleased: after 0.9.0
 
+- **Documentation site: <https://manuel-kunisch.github.io/imspector-msr-viewer/>.** Tutorials with screenshots
+  and explaining GIFs for every feature (2D viewing, measuring, mosaics and stitching, the 3D view, 3D animation
+  scripts, export, file formats), recipes for biologists, physicists and physicians, a lookup page of every
+  3D-script command, and all shortcuts and menus. Sphinx with the Read the Docs theme, sources in `docs/`, built
+  and published to GitHub Pages on every push to main (`.github/workflows/docs.yml`). The README is shorter: the
+  highlights with their pictures and a link to the documentation for each feature.
 - **The license texts of the code inside hdf5plugin's HDF5 filters are bundled.** The apps ship six of its filters
   (Blosc, Blosc2, bitshuffle, bzip2, LZ4 and Zstandard, for compressed Imaris files); 0.9.0 pointed to imagecodecs'
   license files for their libraries and linked the filters' licenses without their texts. Now the license files of
@@ -401,7 +407,7 @@ Fixes after 0.8.3, from the check on a Mac and the reviews that followed:
   Macros (`script` blocks) run with limits (steps, nesting, 3 s per frame) so a script cannot freeze the app;
   frame numbers go up to 100000; the preview follows an edit once typing pauses; New, Open and Examples ask
   before replacing unsaved edits.
-  See [Animations](README.md#animations).
+  See [Animations](https://manuel-kunisch.github.io/imspector-msr-viewer/animation/index.html).
 - **Scale bar in rotated views**: 3Dscript's scale bar positions. The *view* corners draw a bar in the screen
   plane, as before; the new *object* positions draw bars along the x, y and z edges of the box, which keep their
   true length in any rotation, also edge-on. Length can be set (Auto follows the zoom).
@@ -455,7 +461,7 @@ Fixes after 0.8.3, from the check on a Mac and the reviews that followed:
 - **Several channels in 3D through Composite.** The 3D view shows what the 2D view shows: with Composite off
   only the selected channel, with Composite on the channels of the composite. When a file has more channels
   of the same size, the 3D tab says how many are shown and offers *Show all N channels*; the status bar says
-  so when 3D is switched on. See [Several channels in 3D](README.md#several-channels-in-3d).
+  so when 3D is switched on. See [Several channels in 3D](https://manuel-kunisch.github.io/imspector-msr-viewer/3d/channels.html).
 - **Choose the channels of the composite**: the arrow ▾ next to the *Composite* button, View ▸ Composite
   channels and *Choose channels* in the 3D tab open a menu with a tick box per channel; the tick boxes of the
   composite table do the same. All channels of the same size are merged at first, one always stays.

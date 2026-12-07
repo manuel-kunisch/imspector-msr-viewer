@@ -18,6 +18,25 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   hdf5plugin's tag like the Qt and ffmpeg texts; `BUNDLED.txt` lists which filter contains what.
   THIRD_PARTY_NOTICES lists them, and Microsoft's OpenMP runtime `vcomp140.dll` that imagecodecs uses.
 - The build stops when it bundles an hdf5plugin version or filter the license table does not know.
+- **The macOS app builds again**: the license table now lists libvmaf for macOS too (it listed it for Windows
+  only; the macOS ffmpeg of imageio-ffmpeg 0.8.1 has libvmaf 3.0.0, whose texts are those of v3.2.1, without the
+  x86 assembly) and VVenC 1.13.1 with its VTM-derived code, SIMDe and nlohmann/json, which only the macOS ffmpeg
+  links. Without them `build_macos.sh` stopped at the license step (0.8.4 and 0.9.0).
+- **Becker & Hickl SDT files with padded images open with sdtfile 2026.12.4** (image curves stored padded to
+  powers of two, as `sdtfile.sdtwrite` and some SPCM files write them; also blocks of routing channels and decay
+  curves next to an image): sdtfile moved the private helper the adapter uses from SdtFile to DataBlock, and the
+  file was refused with an AttributeError. The adapter now finds it in either place, and requirements.txt pins
+  sdtfile to the tested versions (2026.11.6 to 2026.12.4). `tests/test_formats_sdt.py` writes such files.
+- **The file list keeps its width**: the rows under the image needed more room than the centre had at the
+  default window size (on macOS 810 px, which pushed the list down to 152 px and cut every label; less so on
+  Windows). Now the value label is as wide as the widest time or z position its row can show (measured at every
+  slider value, so none is cut, and fixed per stack, so the row no longer moves while it plays), the slider keeps
+  at least 60 px, the window box of a projection shows only while a projection is chosen and the *real time /
+  fixed fps* list only for stacks with frame times (both were greyed-out boxes otherwise), and the projection list
+  gives way to about "Maximum" when space is short. With a projection over a window the range "(28–30)" follows
+  the value when it fits, else it is in the label's tooltip (and in the status bar, as before). On macOS at
+  1480 × 900 the list keeps 322 px (300 px for a long timelapse); with a window projection about 300 px, about
+  160 px for a running mean of a long timelapse.
 
 ## v0.9.0 (2026-12-06): other microscopy formats with native Python readers
 

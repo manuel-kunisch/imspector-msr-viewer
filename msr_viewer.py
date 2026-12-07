@@ -1014,6 +1014,68 @@ class SettingsPanel(QtWidgets.QWidget):
                            + "   ·   Ctrl+C copies selected rows")
 
 
+class _ValueLabel(QtWidgets.QLabel):
+    """The value label of a frame row ('z = 186 µm', 't = 14.500 s  (28–30)'): as wide as the widest text its row can
+    show when there is room, and never narrower than its widest time or z position, so that only the window of a
+    projection '(28–30)' gives way when the window is narrow (FrameControls._fit_info sets both per stack and
+    projection, not per frame: the row does not move while playing).  It was a fixed 120 px, which cut long times
+    and, with the wider macOS font, helped push the file list down."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._fit = self._least = 120
+        self._full = self._short = ""
+
+    def set_texts(self, full: str, short: str) -> None:
+        """The text with the window of a projection, and without it for when the label is too narrow (then the
+        whole text is its tooltip; the status bar names the window too)."""
+        self._full, self._short = full, short
+        self._choose()
+
+    def full_text(self) -> str:
+        """The whole text, with the window of a projection, also while the label shows it without."""
+        return self._full
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._choose()
+
+    def _choose(self) -> None:
+        plain = re.sub(r"<[^>]+>", "", self._full)
+        fits = self.fontMetrics().horizontalAdvance(plain) <= self.contentsRect().width()
+        text = self._full if fits or not self._short else self._short
+        if text != self.text():
+            self.setText(text)
+        if not fits:                      # the whole text as tooltip; a tooltip of its own (Q axis) stays otherwise
+            self.setToolTip(plain)
+            self._own_tip = True
+        elif getattr(self, "_own_tip", False):
+            self.setToolTip("")
+            self._own_tip = False
+
+    def set_fit(self, width: int, least: int) -> None:
+        least = min(least, width)
+        if (width, least) != (self._fit, self._least):
+            self._fit, self._least = width, least
+            self.updateGeometry()
+
+    def sizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(self._fit, super().sizeHint().height())
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        return QtCore.QSize(self._least, super().minimumSizeHint().height())
+
+
+class _ShrinkCombo(QtWidgets.QComboBox):
+    """The projection list of a frame row: its whole text when there is room, down to about 'Maximum' (cut) when the
+    window is narrow (with the macOS font the full width pushed the file list down to 152 px)."""
+
+    def minimumSizeHint(self) -> QtCore.QSize:
+        s = super().minimumSizeHint()
+        s.setWidth(min(s.width(), self.fontMetrics().horizontalAdvance("Maximum") + 34))
+        return s
+
+
 class _WindowSpin(QtWidgets.QSpinBox):
     """Planes of a projection: "all" (value 1, or the maximum) or k >= 2."""
 
@@ -1115,7 +1177,7 @@ class FrameControls(QtWidgets.QWidget):
         # to stack, shown on the Z and T rows
         self.proj: dict[str, dict] = {}
         for letter, what, whats in (("Z", "Z plane", "planes"), ("T", "T frame", "frames")):
-            combo = QtWidgets.QComboBox()
+            combo = _ShrinkCombo()
             combo.addItem(what, "")
             for mode in mp.PROJECTIONS:
                 combo.addItem(f"{'SD' if mode == 'sd' else mp.PROJECTION_NAMES[mode]} projection", mode)
@@ -1165,13 +1227,13 @@ class FrameControls(QtWidgets.QWidget):
         for i, (letter, n) in enumerate(zip(axes, shape)):
             label = QtWidgets.QLabel(f"<b>{letter}</b>")
             slider = QtWidgets.QSlider(Qt.Horizontal)
+            slider.setMinimumWidth(60)   # room to drag also when the window is narrow (it was a 15 px stub)
             slider.setRange(0, n - 1)
             slider.setPageStep(max(1, n // 10))
             spin = QtWidgets.QSpinBox()
             spin.setRange(1, n)
             spin.setSuffix(f" / {n}")
-            info = QtWidgets.QLabel()
-            info.setMinimumWidth(120)
+            info = _ValueLabel()
             slider.valueChanged.connect(lambda v, i=i: self._on_slider(i, v))
             spin.valueChanged.connect(lambda v, i=i: self.rows[i]["slider"].setValue(v - 1))
             link = ""
@@ -1200,7 +1262,8 @@ class FrameControls(QtWidgets.QWidget):
                 self.grid.addWidget(d["combo"], i, 7)
                 self.grid.addWidget(d["window"], i, 8)
                 d["combo"].show()
-                d["window"].show()
+                # the window only with a projection (without one it was a greyed-out box taking room)
+                d["window"].setVisible(bool(d["combo"].currentData()))
                 d["window"].setEnabled(bool(d["combo"].currentData()) and d["combo"].isEnabled())
         self._times = None
         if self.rows:
@@ -1217,6 +1280,8 @@ class FrameControls(QtWidgets.QWidget):
                 w.setEnabled(True)
             self._configuring = True
             self.mode.setEnabled(self._times is not None)
+            # real time / fixed fps only for stacks with frame times: without, it was a greyed-out list taking room
+            self.mode.setVisible(self._times is not None)
             self.mode.setCurrentIndex(self._preferred_mode if self._times is not None else 1)
             self._configuring = False
         self._mode_widgets()
@@ -1254,6 +1319,8 @@ class FrameControls(QtWidgets.QWidget):
     def _projection_edited(self, *_) -> None:
         for d in self.proj.values():
             d["window"].setEnabled(bool(d["combo"].currentData()) and d["combo"].isEnabled())
+            if d["combo"].isVisible():
+                d["window"].setVisible(bool(d["combo"].currentData()))
         self._update_info()
         self.projectionChanged.emit()
 
@@ -1295,7 +1362,7 @@ class FrameControls(QtWidgets.QWidget):
                 w.blockSignals(True)
                 w.setValue(value)
                 w.blockSignals(False)
-        self._update_info()
+        self._update_info(fit=False)   # only the sliders moved: the widths stay
 
     def _on_slider(self, i: int, v: int) -> None:
         spin = self.rows[i]["spin"]
@@ -1380,28 +1447,52 @@ class FrameControls(QtWidgets.QWidget):
     def _set_icon(self) -> None:
         self.play_btn.setText("❚❚  Pause" if self.timer.isActive() else "▶  Play")
 
-    def _update_info(self, only: int | None = None) -> None:
-        s = self.stack
+    def _update_info(self, only: int | None = None, fit: bool = True) -> None:
+        """The value labels (one row, or all); *fit*: their widths anew (stack, projection or 3D changed)."""
         for i, r in enumerate(self.rows):
             if only is not None and i != only:
                 continue
-            v, text = r["slider"].value(), ""
-            if r["letter"] == "T":
-                ts = s.timestamps
-                if ts and len(ts) == r["n"]:
-                    text = f"t = {ts[v] - ts[0]:.3f} s"
-                elif s.time_increment:
-                    text = f"t = {v * s.time_increment:.3f} s"
-            elif r["letter"] == "Z" and s.step("Z"):
-                unit = (s.axis_info("Z") or {}).get("unit") or "µm"
-                text = f"z = {v * s.step('Z'):.3g} {unit}"
-            elif r["letter"] == "Q" and r.get("link"):   # short: the info column is 120 px wide
-                text = f"<a href='calibrate' style='color: {NOTICE_COLOR};'>{r['link']}</a>"
-            mode, k = self.projection_of(r["letter"]) if r["letter"] in self.proj else ("", 0)
-            if mode and k and self.proj[r["letter"]]["combo"].isEnabled():   # (off in 3D)
-                a, b = mp.window_bounds(v, r["n"], k)
-                text = f"{text}  ({a + 1}–{b})" if text else f"{a + 1}–{b}"
-            r["info"].setText(text)
+            v = r["slider"].value()
+            r["info"].set_texts(self._info_text(r, v), self._info_text(r, v, window=False))
+        if only is None and fit:
+            self._fit_info()
+
+    def _info_text(self, r: dict, v: int, window: bool = True) -> str:
+        """The value label of row *r* at slider value *v*: time or z position, and (*window*) the window of a
+        projection."""
+        s, text = self.stack, ""
+        if r["letter"] == "T":
+            ts = s.timestamps
+            if ts and len(ts) == r["n"]:
+                text = f"t = {ts[v] - ts[0]:.3f} s"
+            elif s.time_increment:
+                text = f"t = {v * s.time_increment:.3f} s"
+        elif r["letter"] == "Z" and s.step("Z"):
+            unit = (s.axis_info("Z") or {}).get("unit") or "µm"
+            text = f"z = {v * s.step('Z'):.3g} {unit}"
+        elif r["letter"] == "Q" and r.get("link"):   # short: the info column is narrow
+            text = f"<a href='calibrate' style='color: {NOTICE_COLOR};'>{r['link']}</a>"
+        mode, k = self.projection_of(r["letter"]) if r["letter"] in self.proj else ("", 0)
+        if window and mode and k and self.proj[r["letter"]]["combo"].isEnabled():   # (off in 3D)
+            a, b = mp.window_bounds(v, r["n"], k)
+            text = f"{text}  ({a + 1}–{b})" if text else f"{a + 1}–{b}"
+        return text
+
+    def _fit_info(self) -> None:
+        """Each value label as wide as the widest text of its row, measured at every slider value (up to 5000, else
+        the ends and an even sample: z positions in '.3g' differ in length from plane to plane), at least as wide
+        as its widest time or z position; so no time or z position is cut and the row keeps still while it plays."""
+        for r in self.rows:
+            n, fm = r["n"], r["info"].fontMetrics()
+            if n <= 5000:
+                values = range(n)
+            else:
+                values = sorted(set(range(200)) | set(range(n - 200, n)) | set(np.linspace(0, n - 1, 3000).astype(int)))
+
+            def widest(window: bool) -> int:
+                return max([fm.horizontalAdvance(re.sub(r"<[^>]+>", "", self._info_text(r, v, window))) for v in values]
+                           or [0])
+            r["info"].set_fit(widest(True) + 8, widest(False) + 8)
 
 
 class OverviewPage(QtWidgets.QWidget):

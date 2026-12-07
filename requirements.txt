@@ -18,4 +18,4 @@ obffile>=2026.10.20; python_version >= "3.12" # Abberior OBF
 h5py>=3.16.0              # Imaris IMS
 hdf5plugin>=7.1.0         # Imaris IMS compressed with LZ4 (Imaris 10) and other HDF5 filters
 mrc>=0.4.0                # DeltaVision
-sdtfile>=2026.11.6; python_version >= "3.12" # Becker & Hickl SDT
+sdtfile>=2026.11.6,<=2026.12.4; python_version >= "3.12" # Becker & Hickl SDT (the adapter uses a private helper: tested versions only)

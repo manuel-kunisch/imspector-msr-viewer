@@ -34,6 +34,18 @@ from ._spec import FormatInfo, SeriesSpec
 import sdtfile  # noqa: E402
 
 _m = importlib.import_module("sdtfile.sdtfile")
+
+
+def _padded_image_shape(contents: str, image_x: int, image_y: int, adc_re: int, dsize: int):
+    """sdtfile's (rows, columns) of image curves stored padded to powers of two, or None.  A private static method
+    of SdtFile up to sdtfile 2026.11.6 and of DataBlock from 2026.12.4 (requirements.txt pins the tested versions):
+    looked up where it is, so that a moved helper does not refuse every SDT file with padded images."""
+    for owner in (getattr(_m, "DataBlock", None), _m.SdtFile):
+        f = getattr(owner, "_padded_image_shape", None)
+        if f is not None:
+            return f(contents, image_x, image_y, adc_re, dsize)
+    raise RuntimeError(f"sdtfile {getattr(sdtfile, '__version__', '?')} has no _padded_image_shape (tested with "
+                       f"2026.11.6 and 2026.12.4)")
 _STORE_LIMIT = 3 << 30          # bytes of decoded block stores kept (at least the last one)
 _CHUNK = 32 << 20               # bytes per streaming step
 _IMAGE_CONTENTS = {"IMG_BLOCK", "IMG_MCS_BLOCK", "PAGE_BLOCK", "DECAY_BLOCK", "IMG_INT_BLOCK", "IMG_LIFE_BLOCK",
@@ -104,7 +116,7 @@ class _Block:
         self._shape()
 
     def _shape(self) -> None:
-        """SdtFile._init's reshape rules (sdtfile 2026.11.6), without reading the data."""
+        """SdtFile._init's reshape rules (sdtfile 2026.11.6 / 2026.12.4), without reading the data."""
         mi, bt, dsize = self.mi, self.bt, self.dsize
         adc = int(_f(mi, "adc_re", default=0) or 0) or 65536
         sx, sy = int(_f(mi, "scan_x", default=0) or 0), int(_f(mi, "scan_y", default=0) or 0)
@@ -128,9 +140,9 @@ class _Block:
             image(sy, sx)
         elif dsize == ix * iy * adc and ix * iy > 0:
             image(iy, ix)
-        elif (pad := _m.SdtFile._padded_image_shape(bt.contents, sx, sy, adc, dsize)) is not None:
+        elif (pad := _padded_image_shape(bt.contents, sx, sy, adc, dsize)) is not None:
             image(sy, sx, *pad)
-        elif (pad := _m.SdtFile._padded_image_shape(bt.contents, ix, iy, adc, dsize)) is not None:
+        elif (pad := _padded_image_shape(bt.contents, ix, iy, adc, dsize)) is not None:
             image(iy, ix, *pad)
         elif dsize == sx * sy * srx * sry * adc and sx * sy > 0:
             image(sy, sx, tiles=srx * sry)

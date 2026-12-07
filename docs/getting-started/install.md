@@ -113,7 +113,7 @@ $ xattr -dr com.apple.quarantine "/Applications/MSR Viewer.app"
 3. Add the readers of the other formats you need (each only for its format; most need Python 3.12 or newer):
 
    ```console
-   $ pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py hdf5plugin mrc sdtfile
+   $ pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py hdf5plugin mrc "sdtfile<=2026.12.4"
    ```
 
 4. Start the viewer, with or without files or folders to open:

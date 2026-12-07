@@ -182,9 +182,11 @@ See [Calibration](calibration.md).
 The ready-to-run apps include every reader. From Python, each format needs its package, only for that format:
 
 ```console
-pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py hdf5plugin mrc sdtfile
+pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py hdf5plugin mrc "sdtfile<=2026.12.4"
 ```
 
+- `pip install -r requirements.txt` installs them at the versions tested or newer; sdtfile only up to 2026.12.4
+  (the reader uses a private helper of sdtfile, which newer releases may move).
 - Most of them need **Python 3.12 or newer**; on an older Python those formats are not available.
 - Without its package a file does not open; the message names the package:
   *Could not open: … Zeiss CZI files need the Python package czifile (pip install czifile): No module named …*.
@@ -210,7 +212,7 @@ Versions tested:
 | h5py | ≥ 3.16.0 | Imaris IMS |
 | hdf5plugin | ≥ 7.1.0 | Imaris IMS compressed with LZ4 (Imaris 10) and other HDF5 filters |
 | mrc | ≥ 0.4.0 | DeltaVision |
-| sdtfile | ≥ 2026.11.6 | Becker & Hickl SDT |
+| sdtfile | 2026.11.6 – 2026.12.4 (pinned: the reader uses a private helper of sdtfile) | Becker & Hickl SDT |
 
 See [Install](../getting-started/install.md).
 

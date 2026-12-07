@@ -150,7 +150,7 @@ on PATH). scipy, scikit-image and matplotlib are optional (Gaussian fit, spline 
 plot export; scipy also speeds up the stitching filter). An existing environment gets them with
 `conda install -n msr -c conda-forge pyqtgraph imageio-ffmpeg scipy scikit-image matplotlib`.
 Other formats need their reader package, each only for its format (most need Python 3.12 or newer):
-`pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py hdf5plugin mrc sdtfile` (imagecodecs
+`pip install imagecodecs czifile liffile nd2 oiffile oirfile obffile h5py hdf5plugin mrc "sdtfile<=2026.12.4"` (imagecodecs
 also opens LZW / JPEG compressed TIFFs, hdf5plugin LZ4-compressed Imaris files as Imaris 10 writes them). Without one, files of that format say which package they need.
 Packages installed with `pip install --user` are seen by every environment of the same Python version and can
 hide what an environment itself lacks.
@@ -211,9 +211,10 @@ On Windows you can also drop files onto `MSR_Viewer.bat`. It uses the conda envi
 environment variable `MSR_VIEWER_ENV` points to.
 Wheel = zoom, drag = pan, double-click = fit, ←/→ = frame, ↑/↓ = Z plane (while ←/→ step a timelapse),
 Space = play.
-Next to the play button you choose *real time* (with a speed factor) or *fixed fps*; File ▸ Export video
-writes the same as MP4. In real time each frame is held for its recorded interval; the file itself has a
-constant frame rate (60 fps by default), so it plays everywhere and the timing is exact to one video frame.
+For a stack with frame times you choose next to the play button *real time* (with a speed factor) or *fixed
+fps*; other stacks play at a fixed rate. File ▸ Export video writes the same as MP4. In real time each
+frame is held for its recorded interval; the file itself has a constant frame rate (60 fps by default), so
+it plays everywhere and the timing is exact to one video frame.
 
 Everything else, step by step with pictures: the [documentation](https://manuel-kunisch.github.io/imspector-msr-viewer/), e.g. [first steps](https://manuel-kunisch.github.io/imspector-msr-viewer/getting-started/first-steps.html) and [keyboard shortcuts](https://manuel-kunisch.github.io/imspector-msr-viewer/reference/shortcuts.html).
 

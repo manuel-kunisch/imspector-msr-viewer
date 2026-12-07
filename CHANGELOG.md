@@ -22,21 +22,28 @@ Ready-to-run apps for each version: [releases](https://github.com/manuel-kunisch
   only; the macOS ffmpeg of imageio-ffmpeg 0.8.1 has libvmaf 3.0.0, whose texts are those of v3.2.1, without the
   x86 assembly) and VVenC 1.13.1 with its VTM-derived code, SIMDe and nlohmann/json, which only the macOS ffmpeg
   links. Without them `build_macos.sh` stopped at the license step (0.8.4 and 0.9.0).
-- **Becker & Hickl SDT files with padded images open with sdtfile 2026.12.4** (image curves stored padded to
-  powers of two, as `sdtfile.sdtwrite` and some SPCM files write them; also blocks of routing channels and decay
-  curves next to an image): sdtfile moved the private helper the adapter uses from SdtFile to DataBlock, and the
-  file was refused with an AttributeError. The adapter now finds it in either place, and requirements.txt pins
-  sdtfile to the tested versions (2026.11.6 to 2026.12.4). `tests/test_formats_sdt.py` writes such files.
-- **The file list keeps its width**: the rows under the image needed more room than the centre had at the
-  default window size (on macOS 810 px, which pushed the list down to 152 px and cut every label; less so on
-  Windows). Now the value label is as wide as the widest time or z position its row can show (measured at every
-  slider value, so none is cut, and fixed per stack, so the row no longer moves while it plays), the slider keeps
-  at least 60 px, the window box of a projection shows only while a projection is chosen and the *real time /
-  fixed fps* list only for stacks with frame times (both were greyed-out boxes otherwise), and the projection list
-  gives way to about "Maximum" when space is short. With a projection over a window the range "(28–30)" follows
-  the value when it fits, else it is in the label's tooltip (and in the status bar, as before). On macOS at
-  1480 × 900 the list keeps 322 px (300 px for a long timelapse); with a window projection about 300 px, about
-  160 px for a running mean of a long timelapse.
+- **Becker & Hickl SDT files with padded images open with sdtfile 2026.12.4** (image curves stored padded to powers
+  of two, as `sdtfile.sdtwrite` and some SPCM files write them; also blocks of routing channels and decay curves
+  next to an image): sdtfile moved the private helper the adapter uses from SdtFile to DataBlock, and the file was
+  refused with an AttributeError. The adapter now finds it in either place, and requirements.txt pins sdtfile to
+  the tested versions (2026.11.6 to 2026.12.4). The Windows app of 0.9.0 bundles sdtfile 2026.11.6 and was not
+  affected; the macOS app and installs from source with 2026.12.4 were. `tests/test_formats_sdt.py` writes such
+  files and also simulates the moved helper.
+- **The file list keeps its width**: the rows under the image needed more room than the centre had at the default
+  window size (on macOS 810 px, which pushed the list down to 152 px and cut every label; on Windows 0.9.0 left the
+  slider a 15 px stub, and with a running mean of a long timelapse the label cut its range to "(100–10" and the
+  list narrowed to 241 px). Now the value label is as wide as the widest time or z position its row can show
+  (measured over all slider values, beyond 20000 frames the ends, an even sample and the earliest and latest times,
+  so none is cut; fixed per stack and projection, so the row no longer moves while it plays), the slider keeps at
+  least 60 px, the window box of a projection shows only while a projection is chosen and the *real time / fixed
+  fps* list only for stacks with frame times (both were greyed-out boxes otherwise), and the projection list gives
+  way to about "Maximum" when space is short (its text then ends in "…"). With a projection over a window the range
+  "(28–30)" follows the value when it fits, else it is in the label's tooltip (and in the status bar, as before); a
+  stack without z step or frame interval shows the range alone, never cut. At 1480 × 900 the list keeps its full
+  width on Windows (281 px) in every case measured; on macOS (measured with the first version of this fix) 322 px,
+  300 px for a long timelapse, about 300 px with a window projection and about 160 px for a running mean of a long
+  timelapse. The image pane is then up to 40 px narrower in a window below about 1520 px, so a stack fitted to it
+  is shown 1–6 % smaller than in 0.9.0; the image itself is unchanged.
 
 ## v0.9.0 (2026-12-06): other microscopy formats with native Python readers
 

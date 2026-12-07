@@ -81,7 +81,7 @@ function rock(t) {
 
 ## Examples
 
-**Blink and breathe** (from the README):
+**Blink and breathe**:
 
 ```3dscript
 From frame 0 to frame 180 zoom by a factor of zoomf

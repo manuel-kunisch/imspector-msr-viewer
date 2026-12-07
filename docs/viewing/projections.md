@@ -21,7 +21,7 @@ On the Z row and on the T row of the frame sliders (when the axis has more than 
 |---|---|---|
 | List | *Z plane* / *T frame* | The plane of the slider (default) |
 | | *Maximum projection*, *Minimum projection*, *Mean projection*, *Sum projection*, *SD projection* | Per pixel, over the planes of the window |
-| Window box | *all planes* / *all frames* | Every plane of the axis (default) |
+| Window box (shown with a projection) | *all planes* / *all frames* | Every plane of the axis (default) |
 | | *k planes* / *k frames* | k planes around the slider: a slab (Z) or a running mean (T) |
 
 In the *Display* tab, group *Binning* (also **View ▸ Binning**):
@@ -37,7 +37,8 @@ The right end of the status bar says what the frame is, e.g. `max Z 21–30 · b
 
 1. Select a z-stack.
 2. In the list at the right end of the Z row, choose *Maximum projection*.
-3. Leave the window box at *all planes*. The Z slider is greyed out: every plane is used.
+3. Leave the window box that appears next to the list at *all planes*. The Z slider is greyed out: every plane is
+   used.
 4. Set the contrast ([Auto](contrast.md#auto-imspector-full)) and save it with **File ▸ Save view as PNG…**
    ({kbd}`Ctrl+Shift+S`).
 
@@ -46,7 +47,7 @@ The right end of the status bar says what the frame is, e.g. `max Z 21–30 · b
 1. Choose *Maximum projection* on the Z row.
 2. Type `10` into the window box and press {kbd}`Enter`: it reads *10 planes*.
 3. Drag the Z slider: the slab moves through the stack. The text next to the slider shows the planes, e.g.
-   `z = 26.9 µm  (21–30)`.
+   `z = 26.9 µm  (21–30)` (in a narrow window in the tooltip of that text; the status bar shows them too).
 
 A maximum of about 10 planes is the usual view of vessels or neurons in a deep stack: thick enough to follow them,
 thin enough not to stack everything on top of each other.
@@ -77,13 +78,14 @@ thin enough not to stack everything on top of each other.
 
 - The window box goes from 1 to the number of planes; 1 and the full number both read *all planes*. So the smallest
   real window is 2 planes.
-- The box is greyed out while the list shows *Z plane* / *T frame*.
+- The box appears only while the list shows a projection; with *Z plane* / *T frame* it is hidden. In the 3D view
+  it is greyed out together with the list.
 - A window of k planes is centred on the plane of the slider. For an even k there is one more plane after the
   slider than before it.
 - At the ends of the stack the window is shifted inwards, so it always has k planes (the same noise and, for a sum,
   the same brightness on every frame).
-- With a window the info text of the row adds the planes used, e.g. `(21–30)`; the status bar shows e.g.
-  `max Z 21–30`.
+- With a window the info text of the row adds the planes used, e.g. `(21–30)`, when there is room; in a narrow
+  window they move into the tooltip of that text. The status bar always shows them, e.g. `max Z 21–30`.
 - A projection over **all** planes greys out the slider of that axis. Its tooltip says why, e.g. "The maximum
   projection uses every Z plane".
 

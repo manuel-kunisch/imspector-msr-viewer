@@ -129,7 +129,7 @@ The numbers refer to the picture at the top of this page.
 | 1 | File list | open files, their stacks and thumbnails; drop files or folders here | [above](#the-file-list) |
 | 2 | Toolbar | *Open…*, *Save TIFF…*, *Export all stacks as OME-TIFF…*, *Export video (MP4)…*, *Fit to window*, *Actual pixels*, *Scale bar*, *Composite* ▾, *3D view*, *PSF analysis*, *Line scan / correlation…* | [Menus](../reference/menus.md) |
 | 3 | Image view | the stack as an image: wheel zooms, drag pans, double-click fits | [Navigate](../viewing/navigate.md) |
-| 4 | Frame sliders | one row per axis (Z, T, …) with *Play*, *real time* / *fixed fps*, and the projection list (*Z plane*, *Maximum projection*, …) | [Navigate](../viewing/navigate.md), [Projections](../viewing/projections.md) |
+| 4 | Frame sliders | one row per axis (Z, T, …) with *Play*, *real time* / *fixed fps* (stacks with frame times), and the projection list (*Z plane*, *Maximum projection*, …) | [Navigate](../viewing/navigate.md), [Projections](../viewing/projections.md) |
 | 5 | Tabs | *Display* (lookup table, histogram, *Min* / *Max* / *Gamma*, *Auto*, *ImSpector*, *Full*, *Binning*, *Crop*), *Measure*, *Info*, *Settings*; *Mosaic*, *3D* and *PSF* appear when needed | [Contrast](../viewing/contrast.md), [Metadata](../viewing/metadata.md) |
 | 6 | Status bar | pixel position, position in µm and value under the cursor; the zoom at the right | [Navigate](../viewing/navigate.md) |
 
@@ -199,7 +199,7 @@ Any z-stack with two or more channels will do: an `.msr`, a multi-channel TIFF, 
    in the *Composite* table to set its *Min* / *Max*; *Auto all* sets every channel.
    ([Composite](../viewing/composite.md#how-to-merge-channels))
 4. **Projection**: in the list next to the Z slider, choose *Maximum projection*: all planes in one image. The box
-   next to it (*all planes*) turns it into a slab of a few planes.
+   that then appears next to it (*all planes*) turns it into a slab of a few planes.
    ([Projections](../viewing/projections.md#how-to-make-a-maximum-projection))
 5. **3D**: press {kbd}`3`. Drag to turn the volume, {kbd}`Shift`+drag to move it, wheel to zoom. Press {kbd}`3`
    again to go back to 2D. ([3D view](../3d/index.md#how-to-show-a-stack-in-3d))

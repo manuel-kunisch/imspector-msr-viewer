@@ -75,7 +75,7 @@ no rows.
 | Slider | Drag it, or click into it, to change the plane |
 | `k / n` box | The plane, counted from 1; type a number and press {kbd}`Enter` |
 | Info text | `t = 1.234 s` on T (time since the first frame), `z = 3.2 µm` on Z (distance from the first plane) |
-| List and window box (Z and T rows) | One plane, or a projection over all or k planes: see [Projections](projections.md) |
+| List, and the window box while a projection is chosen (Z and T rows) | One plane, or a projection over all or k planes: see [Projections](projections.md) |
 
 Axis letters you may meet:
 
@@ -96,9 +96,10 @@ Channels and RGB samples are no sliders: every channel is a stack of its own in 
 
 - **t** has 3 decimals and comes from the recorded time of each frame, or from the frame interval when the file
   stores only that. **z** has 3 significant digits: plane index × z step, in the unit of the Z axis.
-- No time or z step in the file: the info text stays empty. Set the values in
-  [Tools ▸ Calibration…](../formats/calibration.md).
-- With a projection window the info text adds the planes used, e.g. `z = 26.9 µm  (21–30)`.
+- No time or z step in the file: the info text stays empty (with a projection window it shows only the planes,
+  e.g. `21–30`, always in full). Set the values in [Tools ▸ Calibration…](../formats/calibration.md).
+- With a projection window the info text adds the planes used, e.g. `z = 26.9 µm  (21–30)`, when it fits; in a
+  narrow window they are in the tooltip of the info text. The status bar always shows them, e.g. `max Z 21–30`.
 - A row is greyed out while the [3D view](../3d/index.md) shows all its planes, or while a projection over all planes
   uses them. Its tooltip says why.
 
@@ -130,7 +131,7 @@ SDT stack its TCSPC bins.
 | Control | What it does |
 |---|---|
 | *▶ Play* / *❚❚ Pause* | Start / stop ({kbd}`Space` in the image, or {kbd}`P`: **View ▸ Play / pause**) |
-| *real time* | Each frame is held for its recorded interval, divided by the speed |
+| *real time* | Each frame is held for its recorded interval, divided by the speed (stacks with frame times) |
 | speed box (`1.00 ×`) | 1 = as recorded, 0.25 = four times slower, 2 = twice as fast |
 | *fixed fps* | One frame per tick, at the rate of the fps box |
 | fps box (`10 fps`) | Frames per second in *fixed fps* mode |
@@ -154,7 +155,7 @@ A slow process sped up: a Leica `.lif` live-cell timelapse (3 channels in [Compo
 ### Details
 
 - **Real time** is offered only on a T axis whose times are usable: one recorded time per frame, or a frame interval.
-  Otherwise the list is greyed out and *fixed fps* is used.
+  Otherwise the *real time* / *fixed fps* list is not shown, and *Play* runs at the rate of the fps box.
 - Real time follows the clock: when drawing cannot keep up, frames are skipped, so the movie keeps its timing
   (recorded time ÷ speed) instead of slowing down.
 - **Speed**: 0.01 to 100; the arrows step 0.25. **fps**: 1 to 240. For each stack the fps box starts at the recorded

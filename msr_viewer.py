@@ -1018,8 +1018,8 @@ class _ValueLabel(QtWidgets.QLabel):
     """The value label of a frame row ('z = 186 µm', 't = 14.500 s  (28–30)'): as wide as the widest text its row can
     show when there is room, and never narrower than its widest time or z position, so that only the window of a
     projection '(28–30)' gives way when the window is narrow (FrameControls._fit_info sets both per stack and
-    projection, not per frame: the row does not move while playing).  It was a fixed 120 px, which cut long times
-    and, with the wider macOS font, helped push the file list down."""
+    projection, not per frame: the row does not move while playing).  It had a minimum of 120 px, at which long
+    times were cut, and with the wider macOS font it helped push the file list down."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -1067,13 +1067,36 @@ class _ValueLabel(QtWidgets.QLabel):
 
 
 class _ShrinkCombo(QtWidgets.QComboBox):
-    """The projection list of a frame row: its whole text when there is room, down to about 'Maximum' (cut) when the
-    window is narrow (with the macOS font the full width pushed the file list down to 152 px)."""
+    """The projection list of a frame row: its whole text when there is room, down to about 'Maximum' when the
+    window is narrow (with the macOS font the full width pushed the file list down to 152 px); a text that does not
+    fit then ends in '…' ('Mean proj…') instead of being cut off ('Mean projec')."""
 
     def minimumSizeHint(self) -> QtCore.QSize:
         s = super().minimumSizeHint()
-        s.setWidth(min(s.width(), self.fontMetrics().horizontalAdvance("Maximum") + 34))
+        s.setWidth(min(s.width(), self.fontMetrics().horizontalAdvance("Maximum…") + 34))
         return s
+
+    def shown_text(self, opt: QtWidgets.QStyleOptionComboBox | None = None) -> str:
+        """The current text as painted: whole when it fits its field, else elided with '…'."""
+        if opt is None:
+            opt = QtWidgets.QStyleOptionComboBox()
+            self.initStyleOption(opt)
+        field = self.style().subControlRect(QtWidgets.QStyle.CC_ComboBox, opt,
+                                            QtWidgets.QStyle.SC_ComboBoxEditField, self)
+        fm = self.fontMetrics()
+        if fm.horizontalAdvance(opt.currentText) <= field.width() - 2:
+            return opt.currentText
+        return fm.elidedText(opt.currentText, Qt.ElideRight, field.width() - 2)
+
+    def paintEvent(self, event) -> None:
+        # QComboBox.paintEvent, with the current text elided to its field
+        painter = QtWidgets.QStylePainter(self)
+        painter.setPen(self.palette().color(QtGui.QPalette.Text))
+        opt = QtWidgets.QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        painter.drawComplexControl(QtWidgets.QStyle.CC_ComboBox, opt)
+        opt.currentText = self.shown_text(opt)
+        painter.drawControl(QtWidgets.QStyle.CE_ComboBoxLabel, opt)
 
 
 class _WindowSpin(QtWidgets.QSpinBox):
@@ -1319,7 +1342,7 @@ class FrameControls(QtWidgets.QWidget):
     def _projection_edited(self, *_) -> None:
         for d in self.proj.values():
             d["window"].setEnabled(bool(d["combo"].currentData()) and d["combo"].isEnabled())
-            if d["combo"].isVisible():
+            if not d["combo"].isHidden():   # its row is there (isVisible would also be False while it is hidden)
                 d["window"].setVisible(bool(d["combo"].currentData()))
         self._update_info()
         self.projectionChanged.emit()
@@ -1460,39 +1483,108 @@ class FrameControls(QtWidgets.QWidget):
     def _info_text(self, r: dict, v: int, window: bool = True) -> str:
         """The value label of row *r* at slider value *v*: time or z position, and (*window*) the window of a
         projection."""
-        s, text = self.stack, ""
+        text = self._value_format(r)(v)
+        k = self._shown_window(r) if window else 0
+        return self._with_window(text, v, r["n"], k) if k else text
+
+    def _value_format(self, r: dict):
+        """v -> the time or z position text of row *r* (without a projection's window).  The stack's values are
+        looked up once, not per value: on long stacks that cost a lot."""
+        s = self.stack
         if r["letter"] == "T":
             ts = s.timestamps
             if ts and len(ts) == r["n"]:
-                text = f"t = {ts[v] - ts[0]:.3f} s"
-            elif s.time_increment:
-                text = f"t = {v * s.time_increment:.3f} s"
-        elif r["letter"] == "Z" and s.step("Z"):
-            unit = (s.axis_info("Z") or {}).get("unit") or "µm"
-            text = f"z = {v * s.step('Z'):.3g} {unit}"
+                t0 = ts[0]
+                return lambda v: f"t = {ts[v] - t0:.3f} s"
+            dt = s.time_increment
+            if dt:
+                return lambda v: f"t = {v * dt:.3f} s"
+        elif r["letter"] == "Z":
+            dz = s.step("Z")
+            if dz:
+                unit = (s.axis_info("Z") or {}).get("unit") or "µm"
+                return lambda v: f"z = {v * dz:.3g} {unit}"
         elif r["letter"] == "Q" and r.get("link"):   # short: the info column is narrow
-            text = f"<a href='calibrate' style='color: {NOTICE_COLOR};'>{r['link']}</a>"
-        mode, k = self.projection_of(r["letter"]) if r["letter"] in self.proj else ("", 0)
-        if window and mode and k and self.proj[r["letter"]]["combo"].isEnabled():   # (off in 3D)
-            a, b = mp.window_bounds(v, r["n"], k)
-            text = f"{text}  ({a + 1}–{b})" if text else f"{a + 1}–{b}"
-        return text
+            link = f"<a href='calibrate' style='color: {NOTICE_COLOR};'>{r['link']}</a>"
+            return lambda v: link
+        return lambda v: ""
+
+    def _shown_window(self, r: dict) -> int:
+        """The window (k planes) of the projection on row *r* that its label names, 0 for none (all planes, no
+        projection, or the 3D view, where the list is off)."""
+        if r["letter"] not in self.proj:
+            return 0
+        mode, k = self.projection_of(r["letter"])
+        return k if mode and k and self.proj[r["letter"]]["combo"].isEnabled() else 0
+
+    @staticmethod
+    def _with_window(text: str, v: int, n: int, k: int) -> str:
+        a, b = mp.window_bounds(v, n, k)
+        return f"{text}  ({a + 1}–{b})" if text else f"{a + 1}–{b}"
+
+    def _fit_key(self, r: dict) -> tuple:
+        """What the widths of row *r* depend on besides its slider range: the font, the values behind its texts
+        and the window its label names."""
+        s = self.stack
+        if r["letter"] == "T":
+            ts = s.timestamps
+            values = (("ts", hash(np.asarray(ts, dtype=float).tobytes())) if ts and len(ts) == r["n"]
+                      else ("dt", s.time_increment))
+        elif r["letter"] == "Z":
+            values = ("z", s.step("Z"), (s.axis_info("Z") or {}).get("unit"))
+        else:
+            values = (r["letter"], r.get("link"))
+        f = r["info"].font()   # key() leaves out spacing, stretch and capitalization
+        font = (f.key(), f.letterSpacing(), f.wordSpacing(), f.stretch(), int(f.capitalization()))
+        return r["n"], font, values, self._shown_window(r)
 
     def _fit_info(self) -> None:
-        """Each value label as wide as the widest text of its row, measured at every slider value (up to 5000, else
-        the ends and an even sample: z positions in '.3g' differ in length from plane to plane), at least as wide
-        as its widest time or z position; so no time or z position is cut and the row keeps still while it plays."""
+        """Each value label as wide as the widest text of its row, at least as wide as its widest time or z
+        position (or, on a row without them, its widest window), so that no time or z position is cut and the row
+        keeps still while it plays.  Every slider value counts (beyond 20000 the ends, an even sample and the
+        extreme times); each digit is counted as the font's widest digit, so only the few distinct shapes of the
+        texts are measured.  Kept per row until the font, the values or the window change, so a second fit for
+        the same state (projection edited, then the Z row synced) costs nothing."""
         for r in self.rows:
-            n, fm = r["n"], r["info"].fontMetrics()
-            if n <= 5000:
+            key = self._fit_key(r)
+            if r.get("fit_key") == key:
+                continue
+            n, info = r["n"], r["info"]
+            fm = info.fontMetrics()
+            if n <= 20000:
                 values = range(n)
             else:
-                values = sorted(set(range(200)) | set(range(n - 200, n)) | set(np.linspace(0, n - 1, 3000).astype(int)))
+                picks = set(range(200)) | set(range(n - 200, n)) | set(np.linspace(0, n - 1, 3000).astype(int).tolist())
+                ts = self.stack.timestamps if r["letter"] == "T" else None
+                if ts and len(ts) == n:   # times need not grow: the latest and earliest one too (NaN aside)
+                    t = np.asarray(ts, dtype=float)
+                    finite = np.isfinite(t)
+                    if finite.any():
+                        picks |= {int(np.nanargmax(np.where(finite, t, np.nan))),
+                                  int(np.nanargmin(np.where(finite, t, np.nan)))}
+                    if not finite.all():
+                        picks.add(int(np.argmin(finite)))   # and one that is not ('t = nan s')
+                values = sorted(picks)
+            digit = max("0123456789", key=fm.horizontalAdvance)
+            as_widest = str.maketrans("0123456789", digit * 10)
+            measured: dict[str, int] = {}
 
-            def widest(window: bool) -> int:
-                return max([fm.horizontalAdvance(re.sub(r"<[^>]+>", "", self._info_text(r, v, window))) for v in values]
-                           or [0])
-            r["info"].set_fit(widest(True) + 8, widest(False) + 8)
+            def width(text: str) -> int:
+                if "<" in text:
+                    text = re.sub(r"<[^>]+>", "", text)
+                shape = text.translate(as_widest)
+                w = measured.get(shape)
+                if w is None:
+                    w = measured[shape] = fm.horizontalAdvance(shape)
+                return w
+
+            fmt, k = self._value_format(r), key[-1]
+            texts = [fmt(v) for v in values]
+            least = max(map(width, texts), default=0)
+            full = max((width(self._with_window(t, v, n, k)) for t, v in zip(texts, values)), default=0) if k else least
+            # without a time or z position the label shows the window alone: it must not be cut to a lone digit
+            info.set_fit(full + 8, (least or full) + 8)
+            r["fit_key"] = key
 
 
 class OverviewPage(QtWidgets.QWidget):

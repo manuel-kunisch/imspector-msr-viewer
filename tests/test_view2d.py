@@ -126,6 +126,13 @@ class TestView2D(unittest.TestCase):
         # the window of frames: in the label when it fits, else in its tooltip (and in the status bar, as above)
         self.assertIn("(4–6)", trow["info"].full_text())
         self.assertIn("(4–6)", trow["info"].text() + trow["info"].toolTip())
+        win.resize(2400, 800)          # with room the label itself shows it
+        lab = trow["info"]
+        _wait(self.app, lambda: "(4–6)" in lab.text())
+        if lab.width() >= lab.sizeHint().width():   # (offscreen Qt without QT_QPA_FONTDIR draws far wider glyphs)
+            self.assertIn("(4–6)", lab.text())
+            self.assertEqual(lab.toolTip(), "")
+        win.resize(1200, 800)
         win.display.gamma.setValue(0.5)
         st = win._member_state(win.cur_key)
         self.assertEqual(st.gamma, 0.5)
